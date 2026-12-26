@@ -2,6 +2,7 @@
 // Edge is driven over the DevTools protocol so the viewport is exact (plain --window-size has a
 // minimum width) and a shot can type or click first. Output: <repo>/.orchestra/shots/*.png.
 // Usage: pnpm shots [name-filter]
+// The pictures in docs/images come from `pnpm shots readme`, converted with `cwebp -q 82`.
 import { execFileSync, spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -13,7 +14,11 @@ const repoDir = resolve(webDir, "../..");
 const outDir = join(repoDir, ".orchestra", "shots");
 const distDir = join(webDir, "dist-mock");
 const profileDir = join(repoDir, ".orchestra", "tmp", "edge-profile");
-const edge = process.env.EDGE_PATH ?? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+const edge =
+  process.env.EDGE_PATH ??
+  (process.platform === "darwin"
+    ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    : "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe");
 const filter = process.argv[2];
 
 const id = (value) => encodeURIComponent(value);
@@ -34,6 +39,21 @@ const app = { ...desktop, app: true };
 const APP_SHIM = `window.__VERRE_DESKTOP__ = { platform: "windows", chrome: "custom", embeddedCore: true };
 window.__TAURI_INTERNALS__ = { invoke: async (command) => (command === "launch_at_login" ? true : command === "list_font_families" ? [] : null) };`;
 
+const SWARM = id("antigravity:7c1f0a52-4be8-4d0e-9a63-2f5d18c7b9e4");
+const wide = { width: 1360, height: 850, scale: 2, mobile: false };
+const wait = (ms) => ({ type: "wait", ms });
+/** The pictures of the README, in English and in Chinese. */
+const readme = [
+  ["en", "Board"],
+  ["zh", "消息板"],
+].flatMap(([lang, board]) => [
+  [`readme-hero-${lang}`, `/t/${SWARM}?theme=light&lang=${lang}&panel=swarm`, wide, [wait(900)]],
+  [`readme-board-${lang}`, `/t/${SWARM}?theme=dark&lang=${lang}&panel=swarm`, wide, [wait(600), { type: "click", tab: board }, wait(900)]],
+  [`readme-overview-${lang}`, `/t/${SWARM}?theme=light&lang=${lang}`, wide, [wait(900)]],
+  [`readme-files-${lang}`, `/t/${SWARM}?theme=dark&lang=${lang}&panel=files`, wide, [wait(600), { type: "click", tab: "Implementation Plan" }, wait(900)]],
+  [`readme-phone-${lang}`, `/t/${SWARM}?theme=light&lang=${lang}`, phone, [wait(900)]],
+]);
+
 const send = (text, waitMs) => [
   { type: "focus", selector: "textarea" },
   { type: "text", text },
@@ -42,6 +62,7 @@ const send = (text, waitMs) => [
 ];
 
 const shots = [
+  ...readme,
   ["thread-dark", `/t/${MAIN}?theme=dark`, desktop],
   ["thread-light", `/t/${MAIN}?theme=light`, desktop],
   ["streaming", `/t/${MAIN}?theme=dark`, desktop, send("Check the working tree, then build the web app.", 1100)],
@@ -271,6 +292,8 @@ async function capture(name, path, view, actions = []) {
       if (action.type === "focus")
         await cdp("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(action.selector)})?.focus()` }, sessionId);
       if (action.type === "click" && action.selector) await cdp("Runtime.evaluate", { expression: `document.querySelector(${JSON.stringify(action.selector)})?.click()` }, sessionId);
+      else if (action.type === "click" && action.tab)
+        await cdp("Runtime.evaluate", { expression: `[...document.querySelectorAll("[role=tab], button")].find((b) => b.textContent.trim().startsWith(${JSON.stringify(action.tab)}))?.click()` }, sessionId);
       else if (action.type === "click")
         await cdp("Runtime.evaluate", { expression: `[...document.querySelectorAll("button, [role=menuitem], [role=menuitemradio]")].find((b) => [...b.childNodes].filter((n) => n.nodeName !== "KBD").map((n) => n.textContent).join("").trim() === ${JSON.stringify(action.text)})?.click()` }, sessionId);
       if (action.type === "text") await cdp("Input.insertText", { text: action.text }, sessionId);

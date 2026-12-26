@@ -1083,7 +1083,7 @@ export class MockTransport implements Transport {
     "fs.list": (params) => this.list(params),
     "fs.find": (params) => this.find(params),
     "workspace.gitStatus": (params) => {
-      if (!/[\\/]verre$/i.test(params.cwd)) return { isRepo: false, root: null, branch: null, dirty: false, files: [] };
+      if (!/[\\/]agy-ui$/i.test(params.cwd)) return { isRepo: false, root: null, branch: null, dirty: false, files: [] };
       return { isRepo: true, root: params.cwd, branch: "main", dirty: true, files: MOCK_GIT_FILES };
     },
     "workspace.gitDiff": (params) => {
@@ -1104,7 +1104,7 @@ export class MockTransport implements Transport {
         return { path, resolvedPath, sizeBytes: 4096, content: { kind: "pdf" } };
       }
       if (/\.svg$/i.test(path)) {
-        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80" viewBox="0 0 160 80"><rect width="160" height="80" rx="12" fill="#2563eb"/><text x="80" y="46" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="18">Verre SVG</text></svg>';
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80" viewBox="0 0 160 80"><rect width="160" height="80" rx="12" fill="#2563eb"/><text x="80" y="46" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="18">AgyUI SVG</text></svg>';
         return { path, resolvedPath, sizeBytes: svg.length, content: { kind: "text", text: svg, language: "xml", truncated: false } };
       }
       if (/\.(?:bin|woff2?)$/i.test(path)) {
@@ -1112,7 +1112,7 @@ export class MockTransport implements Transport {
       }
       const markdown = /\.(?:md|markdown)$/i.test(path);
       const text = markdown
-        ? "# Verre\n\nA thin client for the coding agents already on your machine.\n\n- Zero injection\n- Zero footprint\n\n```ts\nconst answer = 42;\n```\n"
+        ? "# AgyUI\n\nA window over the Antigravity CLI already on your machine.\n\n- What you type is what `agy` receives\n- Your conversations stay where `agy` keeps them\n\n```ts\nconst answer = 42;\n```\n"
         : MOCK_NEW_FILE + MOCK_DIFF.replace(/^[+-]/gm, "");
       const language = markdown ? "markdown" : (path.split(".").at(-1) ?? null);
       return { path, resolvedPath, sizeBytes: new TextEncoder().encode(text).length, content: { kind: "text", text, language, truncated: false } };

@@ -309,7 +309,7 @@ export const agentOptions: Record<string, { options: ConfigOption[]; commands: S
 };
 
 export const projects: Project[] = [
-  { path: "D:\\Dev\\Projects\\verre", name: "verre", exists: true, pinned: true, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
+  { path: "D:\\Dev\\Projects\\agy-ui", name: "agy-ui", exists: true, pinned: true, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
   { path: "D:\\Dev\\Projects\\atlas-api", name: "atlas-api", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
   { path: "D:\\Dev\\Projects\\field-notes", name: "field-notes", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
   { path: `${HOME}\\scratch\\tauri-spike`, name: "tauri-spike", exists: false, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
@@ -443,8 +443,8 @@ const RAW_LOG_PANEL_DIFF = `@@ -1,9 +1,14 @@
    );
  }`;
 
-const CARGO_TEST_OUTPUT = `   Compiling verre-proto v0.1.0 (D:\\Dev\\Projects\\verre\\crates\\verre-proto)
-   Compiling verre-core v0.1.0 (D:\\Dev\\Projects\\verre\\crates\\verre-core)
+const CARGO_TEST_OUTPUT = `   Compiling verre-proto v0.1.0 (D:\\Dev\\Projects\\agy-ui\\crates\\verre-proto)
+   Compiling verre-core v0.1.0 (D:\\Dev\\Projects\\agy-ui\\crates\\verre-core)
     Finished \`test\` profile [unoptimized + debuginfo] target(s) in 14.82s
      Running unittests src\\lib.rs (target\\debug\\deps\\verre_core-4f1c2a9e.exe)
 
@@ -545,7 +545,7 @@ function mainThread(): MockThread {
           type: "terminal",
           command: "pnpm --dir apps/web typecheck",
           cwd: VERRE,
-          output: "> @verre/web@0.1.0 typecheck D:\\Dev\\Projects\\verre\\apps\\web\n> tsc -b --noEmit\n",
+          output: "> @verre/web@0.1.0 typecheck D:\\Dev\\Projects\\agy-ui\\apps\\web\n> tsc -b --noEmit\n",
           exitCode: 0,
         },
       ],
@@ -714,7 +714,7 @@ function childThreads(): { parent: MockThread; child: MockThread } {
           type: "terminal",
           command: 'codex exec "Review crates/verre-core/src/adapters/acp.rs for prompt injection. Reply with findings only."',
           cwd: VERRE,
-          output: "OpenAI Codex v0.98.0\n--------\nworkdir: D:\\Dev\\Projects\\verre\nmodel: gpt-5.5-codex\nsession id: 019a7c21-exec-review\n--------\n[codex] No injection found. One note: `session/new` passes `mcpServers: []` explicitly, which is correct.\ntokens used: 18,204",
+          output: "OpenAI Codex v0.98.0\n--------\nworkdir: D:\\Dev\\Projects\\agy-ui\nmodel: gpt-5.5-codex\nsession id: 019a7c21-exec-review\n--------\n[codex] No injection found. One note: `session/new` passes `mcpServers: []` explicitly, which is correct.\ntokens used: 18,204",
           exitCode: 0,
         },
       ],
