@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Verre",
-  "short_name": "Verre",
-  "description": "One window over the coding agents installed on your computer.",
+  "name": "AgyUI",
+  "short_name": "AgyUI",
+  "description": "Local-first Antigravity CLI GUI powered by agy acp.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

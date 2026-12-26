@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Verre",
+  "productName": "AgyUI",
   "version": "0.8.7",
-  "identifier": "io.github.eveningstudy.verre",
+  "identifier": "dev.winbeau.agy-ui",
   "build": {
     "frontendDist": "../frontend"
   },
@@ -12,9 +12,7 @@
   "plugins": {
     "updater": {
       "pubkey": "",
-      "endpoints": [
-        "https://github.com/EveningStudy/verre/releases/latest/download/latest.json"
-      ],
+      "endpoints": [],
       "windows": {
         "installMode": "passive"
       }

@@ -1,12 +1,12 @@
-# Claude Code 提示词：1:1 复刻 Google Antigravity 官方 GUI（专供本地 `agy` CLI 用户态）
+# Claude Code 提示词：1:1 复刻 Google Antigravity 官方 GUI — AgyUI（专供本地 `agy` CLI 用户态）
 
-> 将本文件全文（或直接让 Claude Code 读取本文件）发给 Claude Code，即可在本仓库 `/Users/winbeau/Developer/tools/verre-agy` 中**只改造前端 `apps/web/`（以及必要的 `apps/desktop/src-tauri/tauri.conf.json` 应用名/标题）**，构建 1:1 还原 Google Antigravity 官方桌面端体验的专属 GUI。
+> 将本文件全文（或直接让 Claude Code 读取本文件）发给 Claude Code，即可在本仓库 `/Users/winbeau/Developer/tools/agy-ui` 中**只改造前端 `apps/web/`**，打造 1:1 还原 Google Antigravity 官方桌面端体验的专属客户端 **AgyUI**。
 
 ---
 
 ## 给 Claude Code 的完整指令
 
-请你阅读当前仓库 `/Users/winbeau/Developer/tools/verre-agy` 的结构，并在**尽量不改动 Rust 后端核心逻辑的前提下**，将 `apps/web/` 彻底重构/临摹为 **1:1 复刻 Google Antigravity 官方桌面端（Antigravity App 2.x）的视觉设计、信息架构与交互体验** 的专属 `agy` CLI 桌面/网页前端。
+请你阅读当前仓库 `/Users/winbeau/Developer/tools/agy-ui` 的结构，并在**尽量不改动 Rust 后端核心逻辑的前提下**，将 `apps/web/` 彻底重构/临摹为 **1:1 复刻 Google Antigravity 官方桌面端（Antigravity App 2.x）的视觉设计、信息架构与交互体验** 的专属 `agy` CLI 客户端 **AgyUI**。
 
 ### 0. 核心前提与不可违背约束
 
@@ -15,7 +15,7 @@
    - 后端默认只扫描 `~/.gemini/antigravity-cli/`（`StoreKind::Cli`），已与桌面版 `~/.gemini/antigravity/` 彻底隔离（仅当 `VERRE_INCLUDE_ANTIGRAVITY_DESKTOP=1` 才读桌面端）。
    - 界面默认聚焦 **Antigravity (`agy`)**，隐藏/弱化其他 20+ 无关 Agent 的视觉噪音（可在设置里折叠保留或隐藏，新建对话默认直接用 `antigravity`）。
 2. **品牌标识与图标资产（已内置，直接使用）**：
-   - 品牌名：`agy`（或 `Antigravity CLI`）
+   - 品牌名：**`AgyUI`**（`apps/desktop/src-tauri/tauri.conf.json` 已改为 `productName: "AgyUI"` / `identifier: "dev.winbeau.agy-ui"`，`apps/web/index.html` 与 `manifest.webmanifest` 已同步改为 `AgyUI`）
    - 6×5 像素风官方 Antigravity CLI Logo 资产全部放在 `assets/agy-pixel-logo/`，并已同步替换到 `apps/web/public/`、`apps/desktop/src-tauri/icons/` 以及 `apps/web/src/components/VerreMark.tsx`：
      - 透明底矢量像素 Logo：`assets/agy-pixel-logo/agy-pixel-logo.svg`
      - 圆角暗底 App 图标 SVG：`assets/agy-pixel-logo/agy-pixel-app-icon.svg`
@@ -81,7 +81,7 @@
 #### 三栏核心信息架构（完全对齐 Antigravity App 2.x）
 
 1. **左侧导航栏（可折叠，宽度约 `260px`）**：
-   - 顶部：`agy` 像素风 Logo（`VerreMark`）+ **New Conversation** 主按钮（快捷键 `Cmd+N`）+ 全局搜索入口（`Cmd+K`）。
+   - 顶部：**AgyUI** 像素风 Logo（`VerreMark`）+ **New Conversation** 主按钮（快捷键 `Cmd+N`）+ 全局搜索入口（`Cmd+K`）。
    - **Swarms 快捷入口 / 分区**：展示 `swarm.list` 中的活跃与历史 Swarm（带活跃 worker 数量绿点徽章），点击直接打开该 Swarm 会话并自动展开右侧 **Swarm 看板**！
    - **Projects / Workspaces 分组树**：按项目折叠展示全部 `agy` CLI 会话；支持状态点（运行中呼吸蓝点、待审批琥珀色角标、已完成未读圆点）、右键菜单（重命名、Fork、删除、在终端 `agy -r <id>` 续聊）、展开子代理树（`ThreadParent`）。
    - 底部固定区：实时 **Model Quota** 进度条（5h / Weekly，来自 `agents.list` 的 `agy usage --json` 数据）+ 主题切换 + Settings 入口。
@@ -121,32 +121,32 @@
 
 - **前端开发（Mock 模式快速调 UI）**：
   ```bash
-  cd /Users/winbeau/Developer/tools/verre-agy/apps/web
+  cd /Users/winbeau/Developer/tools/agy-ui/apps/web
   pnpm install
   pnpm dev:mock
   ```
 - **真实后端 + 前端联调（自动直连本机 `agy acp` 与 `~/.gemini/antigravity-cli/`）**：
   ```bash
   # 终端 1：启动 Rust 后端（严格限制并发 -j 4）
-  cd /Users/winbeau/Developer/tools/verre-agy
+  cd /Users/winbeau/Developer/tools/agy-ui
   nice -n 10 env CARGO_BUILD_JOBS=4 cargo run -j 4 -p verre-cli --features acp,antigravity-store -- serve --port 4410
 
   # 终端 2：启动 Vite 前端代理到后端
-  cd /Users/winbeau/Developer/tools/verre-agy/apps/web
+  cd /Users/winbeau/Developer/tools/agy-ui/apps/web
   pnpm dev
   ```
 - **前端类型检查与构建**：
   ```bash
-  cd /Users/winbeau/Developer/tools/verre-agy/apps/web
+  cd /Users/winbeau/Developer/tools/agy-ui/apps/web
   pnpm typecheck && pnpm build
   ```
 - **重新导出 Rust -> TypeScript 绑定（仅在修改 `crates/verre-proto` 后需要）**：
   ```bash
-  cd /Users/winbeau/Developer/tools/verre-agy
+  cd /Users/winbeau/Developer/tools/agy-ui
   nice -n 10 env CARGO_BUILD_JOBS=4 TS_RS_EXPORT_DIR="$PWD/apps/web/src/api/bindings" cargo test -j 4 -p verre-proto -- --test-threads=4
   ```
-- **macOS 桌面 App 打包（`apps/desktop/src-tauri/` 已内置像素风 `icon.icns`）**：
-  修改 `apps/desktop/src-tauri/tauri.conf.json` 的 `productName` 为 `agy` 后使用 Tauri 构建即可直接生成带像素风图标的原生 `.app` 放上 Dock。
+- **macOS 桌面 App 打包（`apps/desktop/src-tauri/` 已配置好 `productName: "AgyUI"`、`identifier: "dev.winbeau.agy-ui"` 及像素风 `icon.icns`）**：
+  使用 Tauri 构建即可直接生成带像素风图标的原生 `AgyUI.app` 放上 Dock。
 
 ---
 
