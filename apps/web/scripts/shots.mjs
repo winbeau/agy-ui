@@ -28,7 +28,8 @@ const QUESTION = id("claude:9a8b7c6d-rate-limit");
 const ASKED = id("codex:019b-open-question");
 const PARENT = id("claude:6c1d2e4f-acp-review");
 const LONG = id("codex:0199e0aa-index-hardening");
-const READONLY = id("antigravity:conv-3f9e-landing");
+const READONLY = id("codex:0199c2-ci");
+const PROJECT = id("/Users/alex/Projects/agy-ui");
 
 const HOST = "a1b2c3d4e5f60718";
 
@@ -72,14 +73,13 @@ const shots = [
   ["new-thread-started", `/new?theme=light`, desktop, send("Reply with one word.", 1500)],
   ["new-thread-dark", `/new?theme=dark`, desktop],
   ["new-thread-light", `/new?theme=light&agent=antigravity`, desktop],
-  ["mention-popup", `/new?theme=dark`, desktop, [{ type: "focus", selector: "textarea" }, { type: "text", text: "Explain @comp" }, { type: "wait", ms: 600 }]],
+  ["mention-popup", `/new?theme=dark&project=${PROJECT}`, desktop, [{ type: "focus", selector: "textarea" }, { type: "text", text: "Explain @comp" }, { type: "wait", ms: 600 }]],
   ["mention-popup-skills", `/t/${MAIN}?theme=dark`, desktop, [{ type: "focus", selector: "textarea" }, { type: "text", text: "Use @" }, { type: "wait", ms: 600 }]],
   ["mention-popup-skills-narrow", `/t/${MAIN}?theme=light&lang=zh`, { width: 360, height: 800, scale: 2, mobile: true }, [{ type: "focus", selector: "textarea" }, { type: "text", text: "@re" }, { type: "wait", ms: 600 }]],
   ["settings-agents", `/settings/agents?theme=dark`, desktop],
   ["settings-agents-narrow", `/settings/agents?theme=light`, { width: 320, height: 900, scale: 2, mobile: true }],
   ["composer-more-options", `/t/${MAIN}?theme=dark`, desktop, [{ type: "click", selector: 'button[aria-label="More options"]' }, { type: "wait", ms: 400 }]],
   ["usage-overview", `/t/${MAIN}?theme=dark`, desktop, [{ type: "click", selector: 'button[aria-label="Rate limits"]' }, { type: "wait", ms: 400 }]],
-  ["settings-custom-agent", `/settings/agents?theme=light`, desktop, [{ type: "click", text: "Add agent" }, { type: "wait", ms: 400 }, { type: "focus", selector: "#custom-name" }, { type: "text", text: "Echo ACP" }, { type: "wait", ms: 300 }]],
   ["signin-device-code", `/new?theme=dark&agent=antigravity`, desktop, [{ type: "click", text: "Sign in with a code" }, { type: "wait", ms: 1500 }]],
   ["remote-client-settings", `/settings/remote?theme=dark&remote=1`, desktop],
   ["new-thread-load-options", `/new?theme=light&agent=devin`, desktop],

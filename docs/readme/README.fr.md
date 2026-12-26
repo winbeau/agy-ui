@@ -11,7 +11,7 @@
 [![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-000000?logo=apple&logoColor=white)](#installer)
 [![License: MIT](https://img.shields.io/github/license/winbeau/agy-ui?color=985CA7)](../../LICENSE)
 
-**[Télécharger pour macOS](https://github.com/winbeau/agy-ui/releases/latest)** · [L'utiliser depuis un téléphone](../remote.md) · [Compiler depuis les sources](#compiler-depuis-les-sources)
+**[Télécharger pour macOS](https://github.com/winbeau/agy-ui/releases/latest)** · **[L’essayer dans le navigateur](https://winbeau.github.io/agy-ui/)** · [L'utiliser depuis un téléphone](../remote.md) · [Compiler depuis les sources](#compiler-depuis-les-sources)
 
 [English](../../README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · Français
 
