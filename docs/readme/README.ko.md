@@ -61,7 +61,7 @@ AgyUI는 Google의 Antigravity CLI를 보여 주는 창입니다. 사용자의 �
 
 Apple 실리콘 Mac과 로그인이 된 [Antigravity CLI](https://antigravity.google/)가 필요합니다. 확인하려면 터미널에서 `agy`를 한 번 실행하십시오.
 
-1. [최신 릴리스](https://github.com/winbeau/agy-ui/releases/latest)에서 **AgyUI-0.9.1.dmg**를 내려받아 열고, **AgyUI**를 **Applications**로 끌어다 놓습니다.
+1. [최신 릴리스](https://github.com/winbeau/agy-ui/releases/latest)에서 **AgyUI-0.9.2.dmg**를 내려받아 열고, **AgyUI**를 **Applications**로 끌어다 놓습니다.
 2. 다음을 한 번 실행합니다. 앱이 Apple의 공증을 받지 않아, 그냥 두면 macOS가 첫 실행을 차단합니다:
 
    ```bash
@@ -75,7 +75,7 @@ Intel Mac, Windows, Linux용 빌드는 아직 없습니다. 코드는 이들을 
 
 ### 업데이트
 
-새 dmg를 내려받아 앱을 교체합니다. AgyUI는 스스로 업데이트를 확인하지 않습니다.
+AgyUI가 새 버전을 스스로 확인해 오른쪽 위에 표시합니다. 한 번만 클릭하면 됩니다. 작업은 계속되면서 몇 초 안에 새 화면으로 바뀌고, 나머지는 실행 중인 작업이 없을 때나 종료할 때 적용됩니다. 0.9.1 이하에서는 dmg를 한 번 더 내려받아 앱을 교체하세요.
 
 ## 데이터
 

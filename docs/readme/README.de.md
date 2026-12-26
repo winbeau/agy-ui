@@ -61,7 +61,7 @@ Die Oberfläche gibt es hell und dunkel und in acht Sprachen.
 
 Du brauchst einen Mac mit Apple Silicon und die [Antigravity CLI](https://antigravity.google/), angemeldet. Zum Prüfen starte `agy` einmal in einem Terminal.
 
-1. Lade **AgyUI-0.9.1.dmg** von der [neuesten Version](https://github.com/winbeau/agy-ui/releases/latest) herunter, öffne sie und zieh **AgyUI** in **Programme**.
+1. Lade **AgyUI-0.9.2.dmg** von der [neuesten Version](https://github.com/winbeau/agy-ui/releases/latest) herunter, öffne sie und zieh **AgyUI** in **Programme**.
 2. Führe das einmal aus. Die App ist nicht von Apple beglaubigt, deshalb blockiert macOS sonst den ersten Start:
 
    ```bash
@@ -75,7 +75,7 @@ Für Intel-Macs, Windows und Linux gibt es noch keine Builds. Der Code unterstü
 
 ### Aktualisieren
 
-Lade das neue dmg herunter und ersetze die App. AgyUI sucht nicht selbst nach Updates.
+AgyUI sucht selbst nach einer neuen Version und bietet sie oben rechts an. Ein Klick genügt: Die neue Oberfläche erscheint in wenigen Sekunden, während deine Aufgaben weiterlaufen; der Rest wird übernommen, sobald nichts mehr läuft oder wenn du AgyUI beendest. Von 0.9.1 oder älter aus lade noch einmal das dmg herunter und ersetze die App.
 
 ## Deine Daten
 
