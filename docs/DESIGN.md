@@ -1,19 +1,19 @@
-# Verre design & anti-bloat guide
+# AgyUI design & anti-bloat guide
 
-Verre is a thin, calm, glass-like window over native coding agents. Features are easy to add one by one; coherence is lost one shortcut at a time. Read this before adding a feature, control, or setting.
+AgyUI is a thin, calm, glass-like window over native coding agents. Features are easy to add one by one; coherence is lost one shortcut at a time. Read this before adding a feature, control, or setting.
 
 ## Decision hierarchy
 
 When two goals pull in opposite directions, resolve them in this strict order:
 
-1. **Verre's product philosophy (`AGENTS.md`):** zero injection, native data sovereignty (strict read-only on other tools' stores; user-requested session management only through the agent's own interface; no silent workspace files), native runtimes only, no orphans, light in both runtime and scope, capability-driven equality across agents, progressive disclosure, bounded and visible data, and no silent failure. Nothing overrides this.
+1. **AgyUI's product philosophy (`AGENTS.md`):** zero injection, native data sovereignty (strict read-only on other tools' stores; user-requested session management only through the agent's own interface; no silent workspace files), native runtimes only, no orphans, light in both runtime and scope, capability-driven equality across agents, progressive disclosure, bounded and visible data, and no silent failure. Nothing overrides this.
 2. **T3 Code as the concrete UI/UX baseline:** for how controls look, where buttons live, how layouts respond to width, and how settings are grouped, follow T3 Code rather than inventing ad-hoc patterns.
 3. **The specific feature request:** fit it cleanly into (1) and (2). If it cannot fit cleanly, stop and propose a simpler shape before writing code.
 
 ## Scope guardrails & priority
 
 - **Core experience always wins over side features.** Polishing conversation flow, composer ergonomics, approval interactions, history reliability, and agent stability always takes priority over adding peripheral features.
-- **Explicit non-goals:** Verre does not become a code editor, embedded browser, or multi-agent workflow/schedule orchestrator. File previews are read-only, and the terminal is one plain tab in the side panel; keep editing and longer shell work delegated to the user's external tools.
+- **Explicit non-goals:** AgyUI does not become a code editor, embedded browser, or multi-agent workflow/schedule orchestrator. File previews are read-only, and the terminal is one plain tab in the side panel; keep editing and longer shell work delegated to the user's external tools.
 - **T3 Code is a UI reference, not a feature checklist.** T3 Code ships 25+ settings pages and harness features (scheduled tasks, workflows, secrets, cloud, labs, MCP). Adopt its visual restraint and layout grammar; reject its harness scope creep.
 
 ## Using the T3 Code reference
@@ -29,7 +29,7 @@ A read-only checkout lives at `.orchestra/ref/t3code` during development (not sh
 
 - **Adopt:** visual restraint, spacing, typography, component ergonomics, muted treatment of secondary/danger indicators, responsive collapse behavior, clear domain grouping in Settings.
 - **Reject:** anything tied to T3 Code's agent harness role — prompt or MCP injection, bundled orchestration workflows, scheduled tasks/cloud harness tabs, Electron/Node weight, agent-specific UI favoritism, or copying T3 Code's name, trademarks, and icons.
-- **Verre-only features** (cross-agent history, parent/child session links, raw wire log, offline voice, private remote pairing) must reuse T3 Code's visual grammar and progressive-disclosure layering instead of inventing a new style.
+- **AgyUI-only features** (cross-agent history, parent/child session links, raw wire log, offline voice, private remote pairing) must reuse T3 Code's visual grammar and progressive-disclosure layering instead of inventing a new style.
 
 ## Anti-bloat rules by surface
 
@@ -37,7 +37,7 @@ A read-only checkout lives at `.orchestra/ref/t3code` during development (not sh
 
 - The conversation canvas belongs to user intent, pending human actions, and final answers. Secondary details (reasoning, tool logs, diffs, raw wire traffic, child threads) stay collapsed or in on-demand drawers by default.
 - The composer footer has a strict visual budget. Keep option slots in a fixed order across all agents (`agent -> model -> thinking -> permissions/mode -> overflow`) so muscle memory never breaks when switching agents.
-- Agents name their settings in English. Wording that several agents share, or that Verre writes itself, is translated by its text through `optionText` (`option.*` in `apps/web/src/i18n`), whichever agent sends it. Anything else, and every model name, is shown as the agent wrote it.
+- Agents name their settings in English. Wording that several agents share, or that AgyUI writes itself, is translated by its text through `optionText` (`option.*` in `apps/web/src/i18n`), whichever agent sends it. Anything else, and every model name, is shown as the agent wrote it.
 - Every control added to the composer must degrade gracefully at narrow widths (wrap, truncate labels cleanly, or fold into an overflow menu) and never overlap neighboring buttons.
 
 ### Settings information architecture
@@ -51,8 +51,8 @@ A read-only checkout lives at `.orchestra/ref/t3code` during development (not sh
 
 Before adding a feature, control, or setting, verify all four:
 
-1. Does it respect Verre's product rules without expanding scope into an IDE, terminal, or agent harness?
-2. How does T3 Code place and style the closest equivalent? If Verre differs, is the reason justified by Verre's philosophy?
+1. Does it respect AgyUI's product rules without expanding scope into an IDE, terminal, or agent harness?
+2. How does T3 Code place and style the closest equivalent? If AgyUI differs, is the reason justified by AgyUI's philosophy?
 3. Does the whole surrounding screen still feel calm and balanced after the change, or should adjacent items be regrouped/simplified at the same time?
 4. Could this be done with less UI, fewer states, or a cleaner default?
 

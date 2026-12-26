@@ -1,4 +1,4 @@
-# Contributing to Verre
+# Contributing to AgyUI
 
 Thanks for helping out. Before changing the core, read `docs/ARCHITECTURE.md`;
 before touching the UI protocol, read `docs/API.md`; before adding features or
@@ -32,15 +32,15 @@ Every change must keep the rules in `AGENTS.md`. In short:
 
 1. **Zero injection** — what the user typed reaches the agent unchanged. No
    added prompts, instructions, tools, MCP servers, or settings. The only
-   request Verre writes itself is the opt-in automatic title, a side request
+   request AgyUI writes itself is the opt-in automatic title, a side request
    that never enters the conversation.
-2. **Native data sovereignty** — Verre writes its own data only under
+2. **Native data sovereignty** — AgyUI writes its own data only under
    `~/.agy-ui`, opens other agents' stores read-only, and never silently writes
    hidden files into workspaces. A rename or delete the user asks for goes
    through the agent's own interface, never through its files.
 3. **Native runtimes only** — run the official agent binaries installed on the
    machine. Never download an agent binary, never read or store credentials.
-4. **No orphans** — every managed agent process dies when Verre exits, and
+4. **No orphans** — every managed agent process dies when AgyUI exits, and
    active background work is surfaced before release.
 5. **Light (runtime and scope)** — one Rust process, small dependency tree, and
    a thin-client scope (not an IDE, terminal emulator, or workflow harness).
@@ -48,7 +48,7 @@ Every change must keep the rules in `AGENTS.md`. In short:
    every agent; native protocol capabilities surface through unified slots.
 7. **Progressive disclosure** — primary canvas focuses on user intent, pending
    actions, and final answers; secondary details stay collapsed or in drawers.
-8. **Bounded, visible data** — everything Verre stores has a limit or a cleanup
+8. **Bounded, visible data** — everything AgyUI stores has a limit or a cleanup
    trigger and shows up in Settings → Storage; user work files are never removed.
 9. **No silent failure** — failed reads, an unavailable index, drafts that cannot
    be kept and unrecognised commands are shown, not hidden.

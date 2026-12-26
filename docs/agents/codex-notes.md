@@ -4,7 +4,7 @@
 
 Verified on Windows with `codex-cli 0.169.0`. The npm installation puts the
 native executable in a platform package under `@openai/codex/node_modules`.
-Verre launches that executable with `app-server` through the shared process
+AgyUI launches that executable with `app-server` through the shared process
 transport and Windows Job Object.
 
 The local reference under `.orchestra/ref/codex-schema` was generated with
@@ -15,7 +15,7 @@ for collaboration presets, permission profile selection, and approval choices.
 Trimmed handshake and history probe from the installed server:
 
 ```text
-> {"id":1,"method":"initialize","params":{"clientInfo":{"name":"verre","title":"Verre","version":"0.1.0"},"capabilities":{"experimentalApi":true}}}
+> {"id":1,"method":"initialize","params":{"clientInfo":{"name":"verre","title":"AgyUI","version":"0.1.0"},"capabilities":{"experimentalApi":true}}}
 < {"id":1,"result":{"userAgent":"verre/0.169.0 (…)","platformOs":"windows",…}}
 > {"method":"initialized"}
 > {"id":2,"method":"thread/list","params":{"limit":3,"modelProviders":[],"sourceKinds":["cli","vscode","exec","appServer","subAgent","subAgentReview","subAgentCompact","subAgentThreadSpawn","subAgentOther","unknown"],"useStateDbOnly":true}}
@@ -27,7 +27,7 @@ Trimmed handshake and history probe from the installed server:
 - `initialize.clientInfo.name` became `originator: "verre"` on live scratch
   threads, which the server classified with `source: "vscode"`. Older
   sub-agent records can contain `source.subagent.thread_spawn.parent_thread_id`.
-- `thread/list` defaults to interactive sources. Verre sets all known source
+- `thread/list` defaults to interactive sources. AgyUI sets all known source
   kinds and `modelProviders: []` on every cursor page. `useStateDbOnly` keeps the
   listing from scanning rollouts to repair metadata. Archived history is outside
   this listing because `SessionRecord` has no archived state.
@@ -49,7 +49,7 @@ Trimmed handshake and history probe from the installed server:
   `[$name](path)` so Codex picks the exact file. No structured input is sent.
 - `UserInput::Mention` selects skills, plugins, apps and MCP servers by path
   (`plugin://`, `app://`, `mcp://`, `skill://`, or a path ending in
-  `SKILL.md`). It is not a file mention, so Verre drops `file` hints for Codex
+  `SKILL.md`). It is not a file mention, so AgyUI drops `file` hints for Codex
   and the mentioned path stays in the text, as in the Codex TUI.
 - The app-server reports no slash commands. `/compact` and `/review` of the
   Codex TUI exist as `thread/compact/start` and `review/start`, so the adapter
@@ -57,14 +57,14 @@ Trimmed handshake and history probe from the installed server:
   also as the first message of a new thread. `/review` reviews the uncommitted
   changes, and `/review <text>` uses the text as custom instructions, delivered
   inline. A review reports its reviewer's turn on the parent thread with
-  `turn/started`, so the turn Verre tracks is the one `review/start` returned.
+  `turn/started`, so the turn AgyUI tracks is the one `review/start` returned.
   Any other `/word` goes out as typed and the composer says so.
 - `thread/name/set`, `thread/archive`, `thread/unarchive` and `thread/delete`
   work on stored threads without resuming them. `thread/resume` refuses an
   archived thread, so continuing one unarchives it first. Unarchiving a thread
   that is still loaded fails with an active-writer error, which is not
   transient. `thread/delete` keeps the review sub-threads a thread spawned, so
-  Verre deletes those exact sub-sessions with it. The opt-in automatic title
+  AgyUI deletes those exact sub-sessions with it. The opt-in automatic title
   runs an isolated `codex exec --ephemeral --skip-git-repo-check -s read-only`
   request in an empty temporary folder with hooks, plugins, apps, connectors,
   and configured MCP servers disabled, using only the opening prompt and a fast
@@ -74,10 +74,10 @@ Trimmed handshake and history probe from the installed server:
   method makes `agents.options` fail instead of returning, and caching, a
   partial set of choices.
 - `thread/sample` answers side questions (`/btw`) against the thread's latest
-  turn without injecting instructions or modifying thread history; Verre sends
+  turn without injecting instructions or modifying thread history; AgyUI sends
   `allowInProgressTurn: true` only while a turn is active so idle side questions
   remain compatible with older Codex builds. When the latest turn ID was not
-  hydrated on resume (such as right after `thread/fork`), Verre reads the newest
+  hydrated on resume (such as right after `thread/fork`), AgyUI reads the newest
   turn via `thread/turns/list` (`sortDirection: "desc"`, `limit: 1`).
 - `accountSession/add` (multi-account ChatGPT sign-in) is left to Codex's own
   account flow; `thread/images/read` (on-demand history image readback) is
@@ -128,9 +128,9 @@ after exit. The test now also checks the associated command item and prints a
 trimmed approval envelope on failure. Those diagnostics are pending a future
 live run.
 
-## Native settings in Verre
+## Native settings in AgyUI
 
-What a Codex user can choose, and where it is in Verre. Verre passes a choice to Codex only
+What a Codex user can choose, and where it is in AgyUI. AgyUI passes a choice to Codex only
 after the user changes it.
 
 The new-thread preview reads `model` and `model_reasoning_effort` from the working
@@ -139,7 +139,7 @@ configured model is unavailable or the chosen model lacks the configured effort,
 the preview falls back to the corresponding default from `model/list`. Previewing
 these defaults does not add overrides to `thread/start` or `turn/start`.
 
-| Setting | Codex field | In Verre |
+| Setting | Codex field | In AgyUI |
 |---|---|---|
 | Model | `model` | Composer model picker |
 | Reasoning effort | `effort`, per model `supportedReasoningEfforts` | Composer thinking level |
@@ -154,8 +154,8 @@ these defaults does not add overrides to `thread/start` or `turn/start`.
 `node scripts/check-native-options.mjs codex` compares the installed app-server schema (with
 `--experimental`) with the decision recorded for every field of `thread/start`, `thread/resume`,
 `turn/start`, `thread/settings/update` and `Model`, and checks that each request still has the fields
-Verre sends in it. It also compares every app-server request, notification and server request with
-`scripts/native-surface.json`, so a new native capability shows up even where Verre has no decision
+AgyUI sends in it. It also compares every app-server request, notification and server request with
+`scripts/native-surface.json`, so a new native capability shows up even where AgyUI has no decision
 table yet; record it with `--update-surface` once decided. Run it after Codex updates; a new or
 missing field or method fails the check until it is recorded. The weekly
 `.github/workflows/native-drift.yml` runs it against the latest Codex and opens or updates an issue

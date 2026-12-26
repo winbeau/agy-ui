@@ -1,166 +1,145 @@
-<p align="center">
-  <img src="../../apps/desktop/icon.svg" width="80" height="80" alt="Verre アイコン">
-</p>
+<div align="center">
 
-<h1 align="center">Verre</h1>
+<img src="../../apps/desktop/icon.png" width="128" alt="AgyUI icon">
 
-<p align="center">
-  手元のマシンに導入済みのコーディングエージェントを、ひとつの軽快なウィンドウで。
-</p>
+# AgyUI
 
-<p align="center">
-  <a href="https://github.com/EveningStudy/verre/releases"><strong>ダウンロード</strong></a> ·
-  <a href="../remote.md">リモートアクセス</a> ·
-  <a href="../ARCHITECTURE.md">アーキテクチャ</a> ·
-  <a href="../../CONTRIBUTING.md">コントリビュート</a>
-</p>
+**お使いの `agy` コマンドラインのための、Antigravity アプリのインターフェース。**
 
-<p align="center">
-  <a href="../../README.md">English</a> ·
-  <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="README.zh-Hant.md">繁體中文</a> ·
-  <strong>日本語</strong> ·
-  <a href="README.ko.md">한국어</a> ·
-  <a href="README.es.md">Español</a> ·
-  <a href="README.de.md">Deutsch</a> ·
-  <a href="README.fr.md">Français</a>
-</p>
+[![Release](https://img.shields.io/github/v/release/winbeau/agy-ui?color=3783F9&label=release)](https://github.com/winbeau/agy-ui/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/winbeau/agy-ui/total?color=61C27D)](https://github.com/winbeau/agy-ui/releases)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-000000?logo=apple&logoColor=white)](#インストール)
+[![License: MIT](https://img.shields.io/github/license/winbeau/agy-ui?color=985CA7)](../../LICENSE)
 
-<p align="center">
-  <img src="../images/ja/hero.webp" width="100%" alt="T3 Chat ダークテーマで Codex スレッドを表示している Verre">
-</p>
+**[macOS 版をダウンロード](https://github.com/winbeau/agy-ui/releases/latest)** · [スマートフォンから使う](../remote.md) · [ソースからビルド](#ソースからのビルド)
 
-**Verre**（フランス語で「ガラス」、発音は vair）は、**24 の組み込みコーディングエージェント**（**Claude Code**、**Codex**、**Cursor**、**Antigravity**、**Gemini CLI**、**DeepSeek Harness**、**Grok**、**GitHub Copilot**、**OpenCode**、**Cline**、**CodeBuddy / WorkBuddy**、**Kiro**、**Devin**、**Pi**、**TRAE CLI**、**Rovo CLI** など）とあらゆる [Agent Client Protocol](https://agentclientprotocol.com)（ACP）ツールに対応した軽量ネイティブ UI です。[T3 Code](https://github.com/pingdotgg/t3code) をベースに設計されています。
+[English](../../README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-Hant.md) · 日本語 · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
 
-## なぜ「ガラス（Verre）」なのか
+<img src="../images/en/hero.webp" width="920" alt="AgyUI での、Swarm が動いている会話：会話内のメンバーと、サイドパネルのゴール・実行中のタスク・スレッド">
 
-- **ガラスのように透過。** 入力したテキストを公式バイナリへそのまま届けます。システムプロンプトやラッパー、余計な MCP サーバーは一切注入せず、`CLAUDE.md`・`config.toml`・hooks・skills・独自ゲートウェイやレート制限も端末どおりに動き、生ログパネルで全フレームを確認できます。Verre が自ら書くリクエストは、既定でオフの自動タイトルだけです。
-- **軽量ネイティブ構成。** 単一 Rust コア（約 14 MB）と OS 標準 WebView（待機時約 40 MB、Electron / Node 不使用）で動作し、読み取り専用 Git 差分、10 種のテーマ、オフライン音声入力、8 言語 UI を備えています。
-- **痕跡ゼロ・後腐れなし。** Verre が書くのは `~/.agy-ui`（`AGY_UI_HOME` で変更可）と、**設定 → ストレージ**で選んだフォルダーだけ。他ツールの履歴 DB は読み取り専用で開き、プロジェクトを汚さず、終了時は子プロセスツリーもすべて停止します。会話の名前変更や削除はそのエージェント自身のコマンドで行うので、本家で操作したのと同じ結果になります。Verre 自身のデータは自動で整理され、**設定 → ストレージ**に内訳が表示されます。アンインストールはアプリとこれらのフォルダーを消すだけです（**サインイン時にバックグラウンドで起動**をオンにしている場合は先にオフにしてください）。
-- **ツール横断の単一サイドバー。** Verre や各社公式アプリ・CLI のローカル履歴をまとめて表示し、英語・CJK の全文検索や、Claude Code が起動した `codex exec` のような子セッションへのジャンプも行えます。
-- **プライベートなリモート操作。** ローカル Wi-Fi、Tailscale Serve、自前の HTTPS リバースプロキシ経由でスマートフォン・タブレット・別の PC からセッション閲覧、承認、割り込み送信が可能。HTTPS 接続時はホーム画面アプリ化とプッシュ通知にも対応します（詳細は[スマートフォンや別の端末から接続する](#スマートフォンや別の端末から接続する)を参照）。
+<sub>画像はすべて組み込みのデモデータです。</sub>
 
-## スクリーンショット
+</div>
 
-**10 種類の組み込み・カスタムテーマ**
+AgyUI は Google の Antigravity CLI のためのウィンドウです。お使いのマシンで公式の `agy` を起動し、その会話、Swarm、ファイルを Antigravity デスクトップアプリを模したインターフェースで表示します。ターミナルで `agy` が動くなら、AgyUI も動きます。二重のサインインも、アカウントも、間に入るサーバーもありません。
 
-![全 10 種類の組み込みテーマを表示した外観設定画面](../images/ja/themes.webp)
+## できること
 
-<details>
-<summary>その他のスクリーンショットを見る（生ログ・承認カード・子セッション）</summary>
+| | |
+|---|---|
+| **会話** | `agy` が保持するすべての会話を、プロジェクトごとにまとめて検索できます。ここで始めた会話をターミナルで続けることも、その逆もできます。 |
+| **Swarm** | 実行中の Swarm の概要、ボード、メンバー、グラフをライブで更新：誰が何をしているか、誰が行き詰まっているか、誰があなたを必要としているかがわかります。 |
+| **サイドパネル** | 変更されたファイルのレビュー、ファイルとアーティファクト、ターミナル、サイドの質問のためのタブ。 |
+| **ファイルプレビュー** | Markdown、Word、Excel、PowerPoint、PDF、ノートブック、HTML、CSV、画像、音声、動画を、会話を離れずに表示。 |
+| **引用** | 回答、ドキュメント、ターミナルのテキストを選択して <kbd>⌘</kbd><kbd>L</kbd> で引用、または <kbd>⌘</kbd><kbd>E</kbd> でサイドで質問。 |
+| **サイドの質問** | `/btw` はすばやい質問に専用のタブで答えます。メインの会話には表示されません。 |
+| **モデルとクォータ** | モデルとその思考レベルをひとつのメニューから選べます。サイドバーにクォータの残量が表示されます。 |
+| **他のデバイス** | スマートフォンや 2 台目のコンピューターを、自宅のネットワークや Tailscale 経由でペアリングできます。 |
 
-#### 生プロトコルログと起動コマンド
+インターフェースはライトとダークの 2 テーマ、8 言語に対応しています。
 
-![Codex スレッド横に開いた生ログパネル](../images/ja/raw-log.webp)
-
-#### 承認カードとウォームペーパーテーマ
-
-![ウォームペーパーテーマ上の Devin 権限リクエスト](../images/ja/permission.webp)
-
-#### リンクされた子セッション
-
-![Claude Code スレッド内で展開した Codex 子セッション](../images/ja/linked-child.webp)
-
-</details>
-
-## 対応エージェント
-
-Verre は各エージェントの公式プロトコルを既存の設定・認証のまま直接起動します：
-
-| エージェント | プロトコル | 維持されるローカル設定 |
-|---|---|---|
-| **Claude Code** | `claude -p`（双方向 `stream-json`） | `CLAUDE.md`、hooks、skills、プラグイン、MCP、サインイン |
-| **Codex** | `codex app-server` | `~/.codex/config.toml`、ChatGPT / API ログイン、独自プロバイダー、MCP |
-| **22 の組み込み ACP エージェント**<br>Cursor、Antigravity、Gemini CLI、GitHub Copilot、DeepSeek Harness、Grok、OpenCode、Cline、CodeBuddy / WorkBuddy、Qwen Code、Kimi Code、Kiro、Devin、Pi、TRAE CLI、Rovo CLI、Goose、Factory Droid、Amp、Auggie、Mistral Vibe、Kilo | 公式 ACP（`acp` / `--acp` / `acp serve` / `--profile acp`）およびコミュニティ ACP アダプター（`amp-acp`、`pi-acp`） | 各エージェントのネイティブツール・設定・認証 |
-| **カスタム ACP** | 任意の stdio ACP コマンド | **設定 → エージェント**から追加 |
+<table>
+<tr>
+<td><img src="../images/en/overview.webp" alt="パネル、サブエージェント、バックグラウンドタスク、アーティファクトを並べた概要カード"></td>
+<td><img src="../images/en/files.webp" alt="ファイルタブで開いた実装計画"></td>
+</tr>
+<tr>
+<td align="center"><sub>会話の概要</sub></td>
+<td align="center"><sub>ファイルとアーティファクト</sub></td>
+</tr>
+<tr>
+<td><img src="../images/en/board.webp" alt="ダークテーマでの Swarm のメッセージボード"></td>
+<td align="center"><img src="../images/en/phone.webp" width="230" alt="同じ会話をスマートフォンで"></td>
+</tr>
+<tr>
+<td align="center"><sub>Swarm のボード</sub></td>
+<td align="center"><sub>スマートフォンで</sub></td>
+</tr>
+</table>
 
 ## インストール
 
-[Releases](https://github.com/EveningStudy/verre/releases) からインストーラーまたはヘッドレス版 `verre` CLI をダウンロードしてください：
+Apple シリコンの Mac と、サインイン済みの [Antigravity CLI](https://antigravity.google/) が必要です。確認するには、ターミナルで一度 `agy` を実行してください。
 
-- **Windows:** NSIS インストーラー（`*-setup.exe`）および単体 `verre` CLI。
-- **macOS:** Apple Silicon / Intel 向け `.dmg`・`.app` および `verre` CLI。
-- **Linux:** `.deb`・`.AppImage`（x86_64）と、静的リンクの `verre` CLI（x86_64・ARM64。Alpine などの musl 環境でもそのまま動きます）。
+1. [最新リリース](https://github.com/winbeau/agy-ui/releases/latest) から **AgyUI-<version>.dmg** をダウンロードして開き、**AgyUI** を **Applications** にドラッグします。
+2. 次のコマンドを一度実行します。このアプリは Apple の公証を受けていないため、実行しないと macOS が初回起動をブロックします：
 
-Verre のデータは `~/.agy-ui` にあります。クイックチャットと音声モデルは**設定 → ストレージ**で別のドライブに移せます。残りも移す方法や、Windows でアンインストール時に一緒に削除する方法は[データフォルダー](../desktop.md#data-folder)を参照してください。
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/AgyUI.app
+   ```
 
-バイナリにはアプリ内アップデーター用の署名のみが付与されており、商用の OS コード署名証明書はまだ組み込まれていません：
+   コマンドを実行しない場合は、AgyUI を一度開き、**システム設定 › プライバシーとセキュリティ › このまま開く** で許可してください。
+3. AgyUI を開きます。プロジェクトと会話はすでに表示されています。
 
-- **Windows SmartScreen:** **詳細情報** → **実行** を選択してください。
-- **macOS Gatekeeper:** 未確認の開発元と表示される場合は `xattr -cr /Applications/Verre.app` を実行してください。
+Intel Mac、Windows、Linux 向けのビルドはまだありません。コードには対応が含まれていますが、テストされているのは Apple シリコンの macOS のみです。
 
-### ヘッドレスモード
+### 更新
 
-ウィンドウを開かず同じコアを起動し、ブラウザーから利用します：
+新しい dmg をダウンロードしてアプリを置き換えます。AgyUI は自動ではアップデートを確認しません。
 
-```sh
+## データについて
+
+- **入力した内容はそのまま `agy` に届きます。** AgyUI はプロンプト、指示、ツール、MCP サーバーを一切追加しません。AgyUI が自ら行える唯一のリクエストはタイトルの自動生成で、これは有効にするまでオフになっています。
+- **サインインは `agy` のままです。** AgyUI は認証情報を読んだり、コピーしたり、保存したりしません。
+- **会話は `agy` が保管している場所、`~/.gemini/antigravity-cli` に残ります。** AgyUI はそれを読み取り専用で開きます。会話の削除は、確認したうえで `agy` 自身のコマンドを実行します。
+- **AgyUI 自身のファイル** は `~/.agy-ui` にあり、設定、検索インデックス、ログが含まれます。**設定 › ストレージ** で使用容量を確認できます。`AGY_UI_HOME` で別の場所に移動できます。
+- **Antigravity デスクトップアプリには手を付けません。** その会話は表示も変更もされません。
+
+AgyUI を削除するには、アプリと `~/.agy-ui` を削除します。`agy` には何も影響しません。
+
+## ショートカット
+
+| | |
+|---|---|
+| <kbd>⌘</kbd><kbd>N</kbd> | 新しい会話 |
+| <kbd>⌘</kbd><kbd>K</kbd> | 会話とコマンドを検索 |
+| <kbd>⌘</kbd><kbd>B</kbd> | サイドバーの表示／非表示 |
+| <kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd> | サイドパネルの表示／非表示 |
+| <kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd> | 概要 |
+| <kbd>⌥</kbd><kbd>S</kbd> | Swarm |
+| <kbd>⌘</kbd><kbd>L</kbd> / <kbd>⌘</kbd><kbd>E</kbd> | 選択範囲を引用／サイドで質問 |
+
+すべてのショートカットは **設定 › キーボード** で変更できます。ブラウザーでは、新しい会話は <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> です。
+
+## アプリを使わない場合
+
+同じインターフェースはブラウザーでも動作します。たとえば SSH で接続するマシンなどです。コマンドラインを [ソースからビルド](#ソースからのビルド) してから、次を実行します：
+
+```bash
 agy-ui serve --open
 ```
 
-主なサブコマンド：`agy-ui agents`、`agy-ui threads`、`agy-ui show <thread-id>`、`agy-ui probe`。利用前に少なくとも 1 つの対応エージェントをインストールしてサインインしておいてください。
-
-## スマートフォンや別の端末から接続する
-
-Verre とコーディングエージェントはホスト PC（またはサーバー）上で動作するため、**専用のモバイルアプリをダウンロードする必要はありません**。ホストの **設定 → リモートアクセス** を開き、接続方式を選んで QR コードまたはペアリングコードで別の端末を接続します：
-
-| 用途 | Verre での選択 | 特徴 |
-|---|---|---|
-| **同じ Wi-Fi（最速・設定不要）** | **ローカルネットワーク** | 信頼できる Wi-Fi 上でスマートフォンのブラウザーから QR を読み取るだけ（プッシュ通知は非対応） |
-| **外出先・モバイル回線（推奨）** | **Tailscale Serve** | プライベートな暗号化ネットワーク（HTTPS）経由でどこからでも接続でき、**ホーム画面追加・プッシュ通知・音声入力**に対応 |
-| **独自ドメイン・Linux サーバー** | **HTTPS リバースプロキシ** | Caddy / Nginx から `127.0.0.1:47600` へ転送（ヘッドレス環境では `agy-ui serve --remote-url https://your-domain`） |
-
-- **スマートフォン / タブレット（iOS・Android）:** QR コードを読み取るか URL を開いてペアリングコードを入力します。**Tailscale または HTTPS プロキシ**経由なら、全画面アプリとして追加してプッシュ通知を受け取れます：
-  - **iPhone / iPad（Safari）:** **共有 → ホーム画面に追加** を選び、アイコンから開いて必要なら再度ペアリングした後、**設定 → 通知 → このデバイスへの通知** をオンにします。
-  - **Android（Chrome）:** 右上の `⋮` → **アプリをインストール**（またはホーム画面に追加）を選び、**このデバイスへの通知** をオンにします。
-- **別の PC（Windows / macOS / Linux）:** 任意のブラウザーでホスト URL を開くか、デスクトップ版の **設定 → リモートアクセス → ほかのホスト** に追加して、同じウィンドウのサイドバー上部で切り替えられます（HTTPS 下ではホスト側で任意の **ホスト管理** ペアリングコードを発行し、信頼済み端末からプロジェクト追加やエージェント切替を行うことも可能です）。
-
-<p align="center">
-  <img src="../images/ja/phone.webp" width="220" alt="モバイルレイアウトの対話式質問カード">
-</p>
-
-> 詳しい手順（Tailscale の初期設定、Caddy 設定例、ヘッドレスサーバー向け SSH トンネル、権限境界）は **[リモートアクセスガイド](../remote.md)** をご覧ください。
+`agy-ui pair` は別のデバイスをペアリングするためのコードを表示します。[リモートアクセス](../remote.md) では、Tailscale、独自の HTTPS プロキシ、ヘッドレスサーバー、スマートフォンへの通知について説明しています。
 
 ## ソースからのビルド
 
-安定版 Rust（[rust-toolchain.toml](../../rust-toolchain.toml)）、Node.js 24、pnpm 10 が必要です（Linux の依存パッケージは [docs/desktop.md](../desktop.md) を参照）。
+安定版の Rust、Node.js 24、pnpm 10 が必要です。
 
-```sh
-# 1. Web UI をビルド（コンパイル時に Rust コアへ埋め込まれます）
+```bash
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. デスクトップ版をビルド（ヘッドレス版のみの場合は下段を実行）
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
+# デスクトップアプリとその dmg（target/release/bundle に出力）
+(cd apps/desktop && pnpm dlx @tauri-apps/cli build)
 
-# ヘッドレス CLI のみ
+# コマンドラインだけをビルドする場合
 cargo build --release -p verre-cli --features acp,antigravity-store
 ./target/release/agy-ui serve --open
 ```
 
-PR 前のチェックコマンド：
+クレート名は、AgyUI の元になったプロジェクトにちなんで今も `verre-*` です。プルリクエストの前に実行するチェックは [CONTRIBUTING.md](../../CONTRIBUTING.md) にまとめています。
 
-```sh
-pnpm --dir apps/web check:i18n
-pnpm --dir apps/web typecheck
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
+## その他
 
-## ドキュメント
+[リモートアクセス](../remote.md) · [デスクトップアプリ](../desktop.md) · [アーキテクチャ](../ARCHITECTURE.md) · [インターフェース](../UI.md) · [API](../API.md) · [Antigravity のメモ](../agents/antigravity.md) · [セキュリティ](../../SECURITY.md)
 
-- [リモートアクセス](../remote.md) — Tailscale Serve、HTTPS リバースプロキシ、ローカルネットワーク、ペアリング権限制御
-- [アーキテクチャ](../ARCHITECTURE.md) — コア構造、ストレージ設計、テスト構成（英語）
-- [WebSocket / RPC API](../API.md) — UI 通信仕様（英語）
-- [デスクトップシェル](../desktop.md) — Tauri 2 ビルドとプラットフォーム別パッケージ（英語）
-- [セキュリティポリシー](../../SECURITY.md) — データ境界、マスキング規則、脆弱性報告（英語）
-- [Antigravity ノート](../agents/antigravity.md) & [受け入れテスト項目](../ACCEPTANCE.md)（英語）
+## クレジット
 
-## 謝辞
+- [Verre](https://github.com/EveningStudy/verre)（EveningStudy 作）。AgyUI はそのフォークであり、Rust コアの大部分は作者によるものです。
+- [T3 Code](https://github.com/pingdotgg/t3code)：[THIRD_PARTY_NOTICES.md](../../apps/web/THIRD_PARTY_NOTICES.md) に記載された MIT ライセンスのインターフェースコンポーネント。
+- [Agent Client Protocol](https://agentclientprotocol.com)：`agy` と AgyUI がやり取りに使うプロトコル。
 
-- [T3 Code](https://github.com/pingdotgg/t3code) — UI/UX の基準であり、MIT ライセンスで移植したプレゼンテーションコンポーネントは [THIRD_PARTY_NOTICES.md](../../apps/web/THIRD_PARTY_NOTICES.md) に記載しています。
-- [Agent Client Protocol](https://agentclientprotocol.com) — エージェント間を共通プロトコルで接続する仕組みを提供しています。
+AgyUI は独立したプロジェクトです。Google によって制作、承認、サポートされているものではありません。Antigravity および Gemini は Google LLC の商標です。
 
 ## ライセンス
 

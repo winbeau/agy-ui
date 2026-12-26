@@ -1,166 +1,145 @@
-<p align="center">
-  <img src="../../apps/desktop/icon.svg" width="80" height="80" alt="Icône de Verre">
-</p>
+<div align="center">
 
-<h1 align="center">Verre</h1>
+<img src="../../apps/desktop/icon.png" width="128" alt="AgyUI icon">
 
-<p align="center">
-  Une fenêtre rapide et épurée pour tous les agents de code sur votre machine.
-</p>
+# AgyUI
 
-<p align="center">
-  <a href="https://github.com/EveningStudy/verre/releases"><strong>Télécharger</strong></a> ·
-  <a href="../remote.md">Accès distant</a> ·
-  <a href="../ARCHITECTURE.md">Architecture</a> ·
-  <a href="../../CONTRIBUTING.md">Contribuer</a>
-</p>
+**L'interface de l'application Antigravity, pour la ligne de commande `agy` que vous utilisez déjà.**
 
-<p align="center">
-  <a href="../../README.md">English</a> ·
-  <a href="README.zh-CN.md">简体中文</a> ·
-  <a href="README.zh-Hant.md">繁體中文</a> ·
-  <a href="README.ja.md">日本語</a> ·
-  <a href="README.ko.md">한국어</a> ·
-  <a href="README.es.md">Español</a> ·
-  <a href="README.de.md">Deutsch</a> ·
-  <strong>Français</strong>
-</p>
+[![Release](https://img.shields.io/github/v/release/winbeau/agy-ui?color=3783F9&label=release)](https://github.com/winbeau/agy-ui/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/winbeau/agy-ui/total?color=61C27D)](https://github.com/winbeau/agy-ui/releases)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-000000?logo=apple&logoColor=white)](#installer)
+[![License: MIT](https://img.shields.io/github/license/winbeau/agy-ui?color=985CA7)](../../LICENSE)
 
-<p align="center">
-  <img src="../images/fr/hero.webp" width="100%" alt="Verre avec le thème sombre T3 Chat affichant un fil Codex">
-</p>
+**[Télécharger pour macOS](https://github.com/winbeau/agy-ui/releases/latest)** · [L'utiliser depuis un téléphone](../remote.md) · [Compiler depuis les sources](#compiler-depuis-les-sources)
 
-**Verre** est une interface native légère pour **24 agents de code intégrés** — dont **Claude Code**, **Codex**, **Cursor**, **Antigravity**, **Gemini CLI**, **DeepSeek Harness**, **Grok**, **GitHub Copilot**, **OpenCode**, **Cline**, **CodeBuddy / WorkBuddy**, **Kiro**, **Devin**, **Pi**, **TRAE CLI** et **Rovo CLI** — ainsi que tout outil compatible avec le [Agent Client Protocol](https://agentclientprotocol.com) (ACP), dans une interface inspirée de [T3 Code](https://github.com/pingdotgg/t3code).
+[English](../../README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Deutsch](README.de.md) · Français
 
-## Pourquoi « Verre »
+<img src="../images/en/hero.webp" width="920" alt="Une conversation dans AgyUI avec un swarm au travail : les membres dans la conversation, et l'objectif, les tâches en cours et les fils dans le panneau latéral">
 
-- **Transparent comme le verre.** Vos messages arrivent intacts au binaire officiel : aucune instruction système ajoutée, aucun enrobage, aucun serveur MCP injecté. Vos fichiers `CLAUDE.md`, `config.toml`, hooks, skills, passerelles et quotas fonctionnent comme dans le terminal, et le journal brut montre chaque trame échangée. La seule requête que Verre rédige lui-même est le titre automatique facultatif, désactivé par défaut.
-- **Socle natif léger.** Un seul cœur Rust (~14 Mo) et la WebView du système (~40 Mo de RAM au repos, sans Electron ni Node), avec diffs Git en lecture seule, 10 thèmes intégrés et personnalisés, dictée vocale hors ligne optionnelle et 8 langues d’interface.
-- **Zéro trace, sortie propre.** Verre écrit uniquement dans `~/.agy-ui` (`AGY_UI_HOME` permet de changer ce dossier) et dans les dossiers choisis dans **Paramètres → Stockage**, lit les autres bases en lecture seule, laisse vos projets intacts et ferme toute son arborescence de sous-processus à la sortie. Renommer ou supprimer une conversation passe par la commande de l’agent lui-même, comme si vous le faisiez chez lui, et Verre nettoie ses propres données et les détaille dans **Paramètres → Stockage**. Supprimer l’app et ces dossiers suffit pour tout désinstaller ; si **Démarrer à l’ouverture de session** est activé, désactivez-le d’abord.
-- **Une barre latérale unifiée.** Parcourez les sessions locales issues de Verre, des apps officielles et des CLI, recherchez en anglais et CJC, et ouvrez directement les sous-sessions liées (par exemple quand Claude Code lance `codex exec`).
-- **Accès distant privé.** Pilotez vos agents depuis un téléphone, une tablette ou un autre ordinateur via le Wi-Fi local, Tailscale Serve ou votre propre proxy inverse HTTPS — avec installation mobile, notifications push, approbations à distance et intervention en cours de tour (voir [Se connecter depuis un téléphone ou un autre appareil](#se-connecter-depuis-un-téléphone-ou-un-autre-appareil)).
+<sub>Toutes les images montrent des données de démonstration intégrées.</sub>
 
-## Captures d’écran
+</div>
 
-**10 thèmes intégrés et personnalisés**
+AgyUI est une fenêtre sur la CLI Antigravity de Google. Elle lance l'outil officiel `agy` sur votre machine et affiche ses conversations, ses swarms et ses fichiers dans une interface inspirée de l'application de bureau Antigravity. Si `agy` fonctionne dans votre terminal, AgyUI fonctionne : pas de seconde connexion, pas de compte et aucun serveur entre les deux.
 
-![Réglages d’apparence présentant les 10 thèmes intégrés](../images/fr/themes.webp)
+## Ce qu'il fait
 
-<details>
-<summary>Plus de captures — journal brut, autorisations et sous-sessions liées</summary>
+| | |
+|---|---|
+| **Conversations** | Toutes les conversations conservées par `agy`, regroupées par projet et interrogeables. Commencez-en une ici et poursuivez-la dans le terminal, ou l'inverse. |
+| **Swarms** | Vue d'ensemble, Tableau, Membres et Graphe d'un swarm en cours d'exécution, mis à jour en direct : qui travaille sur quoi, qui est bloqué et qui a besoin de vous. |
+| **Panneau latéral** | Des onglets pour relire les fichiers modifiés, les fichiers et artefacts, un terminal, et des questions annexes. |
+| **Aperçu des fichiers** | Markdown, Word, Excel, PowerPoint, PDF, notebooks, HTML, CSV, images, audio et vidéo, sans quitter la conversation. |
+| **Citations** | Sélectionnez du texte dans une réponse, un document ou le terminal et appuyez sur <kbd>⌘</kbd><kbd>L</kbd> pour le citer, ou sur <kbd>⌘</kbd><kbd>E</kbd> pour poser une question à côté. |
+| **Questions annexes** | `/btw` répond à une question rapide dans son propre onglet. La conversation principale ne le voit jamais. |
+| **Modèles et quota** | Choisissez le modèle et son niveau de réflexion dans un seul menu. La barre latérale indique ce qu'il reste de votre quota. |
+| **Autres appareils** | Associez un téléphone ou un second ordinateur via votre propre réseau ou Tailscale. |
 
-#### Journal brut et ligne de commande
+L'interface existe en clair et en sombre, et en huit langues.
 
-![Panneau de journal brut à côté d’un fil Codex](../images/fr/raw-log.webp)
+<table>
+<tr>
+<td><img src="../images/en/overview.webp" alt="La carte d'aperçu liste les panneaux, les sous-agents, les tâches en arrière-plan et les artefacts"></td>
+<td><img src="../images/en/files.webp" alt="Un plan d'implémentation ouvert dans l'onglet Fichiers"></td>
+</tr>
+<tr>
+<td align="center"><sub>Vue d'ensemble d'une conversation</sub></td>
+<td align="center"><sub>Fichiers et artefacts</sub></td>
+</tr>
+<tr>
+<td><img src="../images/en/board.webp" alt="Le tableau de messages d'un swarm dans le thème sombre"></td>
+<td align="center"><img src="../images/en/phone.webp" width="230" alt="La même conversation sur un téléphone"></td>
+</tr>
+<tr>
+<td align="center"><sub>Le tableau d'un swarm</sub></td>
+<td align="center"><sub>Sur un téléphone</sub></td>
+</tr>
+</table>
 
-#### Demande d’autorisation et thème Papier chaud
+## Installer
 
-![Demande d’autorisation Devin avec le thème clair Papier chaud](../images/fr/permission.webp)
+Il vous faut un Mac à puce Apple et l'[Antigravity CLI](https://antigravity.google/), avec une session ouverte. Pour vérifier, lancez `agy` une fois dans un terminal.
 
-#### Sous-session liée
+1. Téléchargez **AgyUI-<version>.dmg** depuis la [dernière version](https://github.com/winbeau/agy-ui/releases/latest), ouvrez-la et glissez **AgyUI** dans **Applications**.
+2. Lancez ceci une fois. L'application n'est pas notariée par Apple, macOS bloque donc son premier lancement sinon :
 
-![Fil Claude Code inspectant une sous-session Codex](../images/fr/linked-child.webp)
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/AgyUI.app
+   ```
 
-</details>
+   Sans cette commande, ouvrez AgyUI une fois puis autorisez-la dans **Réglages Système › Confidentialité et sécurité › Ouvrir quand même**.
+3. Ouvrez AgyUI. Vos projets et conversations sont déjà là.
 
-## Agents pris en charge
+Il n'existe pas encore de version pour les Mac Intel, Windows ou Linux. Le code les prend en charge, mais seul macOS sur Apple silicon a été testé.
 
-Verre lance directement l’interface CLI officielle de chaque agent tout en conservant votre configuration et votre session :
+### Mise à jour
 
-| Agent | Protocole | Ce qui reste actif |
-|---|---|---|
-| **Claude Code** | `claude -p` (`stream-json`) | `CLAUDE.md`, hooks, skills, extensions, MCP, connexion |
-| **Codex** | `codex app-server` | `~/.codex/config.toml`, compte ChatGPT / API, fournisseurs personnalisés, MCP |
-| **22 agents ACP intégrés**<br>Cursor, Antigravity, Gemini CLI, GitHub Copilot, DeepSeek Harness, Grok, OpenCode, Cline, CodeBuddy / WorkBuddy, Qwen Code, Kimi Code, Kiro, Devin, Pi, TRAE CLI, Rovo CLI, Goose, Factory Droid, Amp, Auggie, Mistral Vibe, Kilo | ACP officiel (`acp` / `--acp` / `acp serve` / `--profile acp`) et adaptateurs ACP communautaires (`amp-acp`, `pi-acp`) | Outils, réglages et authentification propres à chaque agent |
-| **ACP personnalisé** | Toute commande ACP stdio | Ajoutée dans **Paramètres → Agents** |
+Téléchargez le nouveau dmg et remplacez l'application. AgyUI ne cherche pas les mises à jour par elle-même.
 
-## Installation
+## Vos données
 
-Téléchargez les installeurs de bureau ou le binaire `verre` CLI depuis [Releases](https://github.com/EveningStudy/verre/releases) :
+- **Ce que vous tapez est ce que `agy` reçoit.** AgyUI n'ajoute aucun prompt, aucune instruction, aucun outil ni serveur MCP. La seule requête qu'elle peut faire d'elle-même est un titre automatique, et il est désactivé tant que vous ne l'activez pas.
+- **La connexion reste avec `agy`.** AgyUI ne lit, ne copie et ne stocke jamais vos identifiants.
+- **Les conversations restent là où `agy` les garde,** dans `~/.gemini/antigravity-cli`. AgyUI les ouvre en lecture seule. Supprimer une conversation exécute la commande propre à `agy`, après une confirmation.
+- **Les fichiers propres à AgyUI** sont dans `~/.agy-ui` : réglages, index de recherche et journaux. **Réglages › Stockage** indique l'espace qu'ils occupent. `AGY_UI_HOME` les déplace ailleurs.
+- **L'application de bureau Antigravity n'est pas touchée.** Ses conversations ne sont ni affichées ni modifiées.
 
-- **Windows :** installeur NSIS (`*-setup.exe`) et CLI portable `verre`.
-- **macOS :** `.dmg` / `.app` Apple Silicon et Intel, plus CLI `verre`.
-- **Linux :** `.deb` et `.AppImage` (x86_64), plus une CLI `verre` statique pour x86_64 et ARM64 qui fonctionne aussi sur Alpine et les autres systèmes musl.
+Pour supprimer AgyUI, effacez l'application et `~/.agy-ui`. Rien de `agy` n'est affecté.
 
-Verre stocke ses données dans `~/.agy-ui`. Les chats rapides et les modèles vocaux peuvent aller sur un autre disque depuis **Paramètres → Stockage**. Pour déplacer le reste ou le supprimer lors de la désinstallation sous Windows, voir [Dossier de données](../desktop.md#data-folder).
+## Raccourcis
 
-Les exécutables sont signés pour la mise à jour intégrée de Verre, sans certificat commercial de signature OS pour l’instant :
+| | |
+|---|---|
+| <kbd>⌘</kbd><kbd>N</kbd> | Nouvelle conversation |
+| <kbd>⌘</kbd><kbd>K</kbd> | Rechercher des conversations et des commandes |
+| <kbd>⌘</kbd><kbd>B</kbd> | Afficher ou masquer la barre latérale |
+| <kbd>⌥</kbd><kbd>⌘</kbd><kbd>B</kbd> | Afficher ou masquer le panneau latéral |
+| <kbd>⌥</kbd><kbd>⌘</kbd><kbd>O</kbd> | Vue d'ensemble |
+| <kbd>⌥</kbd><kbd>S</kbd> | Swarm |
+| <kbd>⌘</kbd><kbd>L</kbd> / <kbd>⌘</kbd><kbd>E</kbd> | Citer la sélection / poser une question à côté |
 
-- **Windows SmartScreen :** cliquez sur **Informations complémentaires** → **Exécuter quand même**.
-- **macOS Gatekeeper :** si macOS bloque l’ouverture, exécutez `xattr -cr /Applications/Verre.app`.
+Tous sont modifiables dans **Réglages › Clavier**. Dans un navigateur, une nouvelle conversation est <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd>.
 
-### Serveur sans interface
+## Sans l'application
 
-Lancez le même cœur sans fenêtre bureau et ouvrez l’UI dans votre navigateur :
+La même interface fonctionne aussi dans un navigateur, par exemple sur une machine à laquelle vous accédez en SSH. Compilez la ligne de commande [depuis les sources](#compiler-depuis-les-sources), puis :
 
-```sh
+```bash
 agy-ui serve --open
 ```
 
-Commandes utiles : `agy-ui agents`, `agy-ui threads`, `agy-ui show <thread-id>` et `agy-ui probe`. Assurez-vous qu’au moins un agent compatible est installé et connecté sur votre machine.
-
-## Se connecter depuis un téléphone ou un autre appareil
-
-Verre et vos agents de code tournent sur la machine hôte (ordinateur ou serveur) — **aucune application mobile dédiée n’est à télécharger**. Sur l’hôte, ouvrez **Paramètres → Accès distant**, choisissez un mode de connexion puis associez votre autre appareil par QR code ou code d’association :
-
-| Cas d’usage | Mode dans Verre | Ce que vous obtenez |
-|---|---|---|
-| **Même Wi-Fi (le plus rapide, zéro configuration)** | **Réseau local** | Scannez le QR code dans le navigateur du téléphone sur un Wi-Fi de confiance (sans notifications push) |
-| **En déplacement / données mobiles (recommandé)** | **Tailscale Serve** | HTTPS chiffré sur votre réseau privé tailnet ; fonctionne partout avec **ajout à l’écran d’accueil, notifications push et dictée vocale** |
-| **Votre domaine / serveur Linux** | **Proxy inverse HTTPS** | Transférez votre domaine vers `127.0.0.1:47600` (serveur sans interface : `agy-ui serve --remote-url https://votre-domaine`) |
-
-- **Téléphone ou tablette (iOS / Android) :** Scannez le QR code (ou ouvrez l’URL et saisissez le code). Via **Tailscale ou un proxy HTTPS**, vous pouvez installer Verre en plein écran et recevoir des notifications :
-  - **iPhone / iPad (Safari) :** Touchez **Partager → Sur l’écran d’accueil**, ouvrez depuis l’icône (réassociez si demandé), puis activez **Paramètres → Notifications → Notifications sur cet appareil**.
-  - **Android (Chrome) :** Touchez `⋮` → **Installer l’application** (ou **Ajouter à l’écran d’accueil**), puis activez **Notifications sur cet appareil**.
-- **Autre ordinateur (Windows / macOS / Linux) :** Ouvrez l’URL de l’hôte dans un navigateur, ou ajoutez-le dans l’application bureau via **Paramètres → Accès distant → Autres hôtes**, puis passez-y en haut de la barre latérale, dans la même fenêtre. En HTTPS, l’hôte peut aussi générer un code optionnel **Gestion de l’hôte** permettant à un appareil de confiance d’ajouter des projets et d’activer/désactiver des agents.
-
-<p align="center">
-  <img src="../images/fr/phone.webp" width="220" alt="Interface mobile affichant des choix interactifs">
-</p>
-
-> Guide complet (configuration Tailscale, exemple Caddy, tunnel SSH pour serveur sans interface et limites de permissions) : **[Guide d’accès distant](../remote.md)**.
+`agy-ui pair` affiche un code pour associer un autre appareil. [Accès distant](../remote.md) traite de Tailscale, de votre propre proxy HTTPS, d'un serveur sans écran et des notifications sur téléphone.
 
 ## Compiler depuis les sources
 
-Nécessite Rust stable ([rust-toolchain.toml](../../rust-toolchain.toml)), Node.js 24 et pnpm 10 (paquets système Linux listés dans [docs/desktop.md](../desktop.md)).
+Il vous faut Rust stable, Node.js 24 et pnpm 10.
 
-```sh
-# 1. Compiler l’interface Web (intégrée au cœur Rust à la compilation)
+```bash
 pnpm --dir apps/web install --frozen-lockfile
 pnpm --dir apps/web build
 
-# 2. Générer les paquets bureau (ou compiler uniquement le CLI ci-dessous)
-cd apps/desktop
-pnpm dlx @tauri-apps/cli build
+# L'application de bureau et son dmg, dans target/release/bundle
+(cd apps/desktop && pnpm dlx @tauri-apps/cli build)
 
-# CLI sans interface uniquement
+# Ou seulement la ligne de commande
 cargo build --release -p verre-cli --features acp,antigravity-store
 ./target/release/agy-ui serve --open
 ```
 
-Vérifications avant d’ouvrir une PR :
+Les crates s'appellent toujours `verre-*`, du nom du projet dont AgyUI est issu. [CONTRIBUTING.md](../../CONTRIBUTING.md) liste les vérifications à lancer avant une pull request.
 
-```sh
-pnpm --dir apps/web check:i18n
-pnpm --dir apps/web typecheck
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
+## Pour aller plus loin
 
-## Documentation
+[Accès distant](../remote.md) · [Application de bureau](../desktop.md) · [Architecture](../ARCHITECTURE.md) · [Interface](../UI.md) · [API](../API.md) · [Notes sur Antigravity](../agents/antigravity.md) · [Sécurité](../../SECURITY.md)
 
-- [Accès distant](../remote.md) — Tailscale Serve, proxy inverse HTTPS personnel, réseau local et règles d’association
-- [Architecture](../ARCHITECTURE.md) — Conception du cœur, stockage et tests de propreté (en anglais)
-- [API WebSocket / RPC](../API.md) — Contrat d’interface (en anglais)
-- [Application bureau](../desktop.md) — Compilation Tauri 2, empaquetage et icônes (en anglais)
-- [Politique de sécurité](../../SECURITY.md) — Frontières des données, masquage et signalement de failles (en anglais)
-- [Notes Antigravity](../agents/antigravity.md) & [liste de validation](../ACCEPTANCE.md) (en anglais)
+## Crédits
 
-## Remerciements
+- [Verre](https://github.com/EveningStudy/verre) par EveningStudy. AgyUI en est un fork, et le cœur Rust est en grande partie le leur.
+- [T3 Code](https://github.com/pingdotgg/t3code), pour les composants d'interface sous licence MIT listés dans [THIRD_PARTY_NOTICES.md](../../apps/web/THIRD_PARTY_NOTICES.md).
+- [Agent Client Protocol](https://agentclientprotocol.com), que `agy` et AgyUI utilisent pour dialoguer.
 
-- [T3 Code](https://github.com/pingdotgg/t3code) — référence UI/UX et composants de présentation sous licence MIT listés dans [THIRD_PARTY_NOTICES.md](../../apps/web/THIRD_PARTY_NOTICES.md).
-- [Agent Client Protocol](https://agentclientprotocol.com) — protocole client unifié sur stdio entre agents de code.
+AgyUI est un projet indépendant. Il n'est ni réalisé, ni approuvé, ni soutenu par Google. Antigravity et Gemini sont des marques de Google LLC.
 
 ## Licence
 

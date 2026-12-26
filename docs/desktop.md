@@ -1,18 +1,18 @@
 # Desktop shell (`apps/desktop`)
 
-A Tauri 2 application named Verre (`io.github.eveningstudy.verre`). The shell owns the
-window, the tray icon and single-instance behaviour; the Verre core serves the
+A Tauri 2 application named AgyUI (`dev.winbeau.agy-ui`). The shell owns the
+window, the tray icon and single-instance behaviour; the AgyUI core serves the
 UI over `http://127.0.0.1:<port>` and the window loads that URL. There is no
 JavaScript frontend of its own — `frontend/` is only a placeholder page shown
 before the core URL is known or when the core fails to start.
 
 ## Data folder
 
-Verre keeps what it writes in `~/.agy-ui` (`%USERPROFILE%\.agy-ui` on Windows).
+AgyUI keeps what it writes in `~/.agy-ui` (`%USERPROFILE%\.agy-ui` on Windows).
 The agents keep their own sessions in their own folders (`~/.claude`,
-`~/.codex`, ...), which Verre never moves.
+`~/.codex`, ...), which AgyUI never moves.
 
-**Settings → Storage** lists the folders Verre uses and the space each takes.
+**Settings → Storage** lists the folders AgyUI uses and the space each takes.
 Most of it usually goes to two of them, and both can be moved there:
 
 - **Quick chats**: new quick chats are created in the folder you choose. Quick
@@ -29,16 +29,16 @@ the default folder inside `~/.agy-ui`.
 The rest of the folder holds settings, the search index and logs. To move it
 too, point the `AGY_UI_HOME` environment variable at another folder:
 
-1. Quit Verre from its tray icon. Closing the window can leave it running in the tray.
-2. Move the `.agy-ui` folder from your user folder to a folder that only Verre
-   uses, for example `D:\VerreData`. Skip this to start with empty settings and
+1. Quit AgyUI from its tray icon. Closing the window can leave it running in the tray.
+2. Move the `.agy-ui` folder from your user folder to a folder that only AgyUI
+   uses, for example `D:\AgyUI-data`. Skip this to start with empty settings and
    history. A folder inside the install location, such as
-   `D:\Software\Verre\userdata`, also works: updates and the uninstaller only
+   `D:\Software\AgyUI\userdata`, also works: updates and the uninstaller only
    remove the files they installed.
 3. Set the user environment variable `AGY_UI_HOME` to the full path of that
-   folder: run `setx AGY_UI_HOME "D:\VerreData"`, or use **Edit environment
+   folder: run `setx AGY_UI_HOME "D:\AgyUI-data"`, or use **Edit environment
    variables for your account** in Windows search (type the path without quotes).
-4. Start Verre and check **Verre data** in **Settings → Storage**.
+4. Start AgyUI and check **AgyUI data** in **Settings → Storage**.
 
 The installed app keeps updating itself, showing notifications and starting at
 sign-in, and `agy-ui serve` uses the same folder.
@@ -48,7 +48,7 @@ folder after such a move. To keep continuing them, leave a link at the old
 place instead of setting `AGY_UI_HOME` in step 3:
 
 ```bat
-mklink /J "%USERPROFILE%\.agy-ui" "D:\VerreData"
+mklink /J "%USERPROFILE%\.agy-ui" "D:\AgyUI-data"
 ```
 
 ### macOS and Linux
@@ -58,14 +58,14 @@ shell, but apps opened from the Dock, Finder or a desktop launcher do not see
 shell variables. Move the folder and leave a symbolic link instead:
 
 ```sh
-mv ~/.agy-ui /Volumes/Data/Verre && ln -s /Volumes/Data/Verre ~/.agy-ui
+mv ~/.agy-ui /Volumes/Data/AgyUI && ln -s /Volumes/Data/AgyUI ~/.agy-ui
 ```
 
 ### Removing the data
 
 On Windows, ticking **Delete the application data** in the uninstaller also
 removes the data folder: the `AGY_UI_HOME` folder and `%USERPROFILE%\.agy-ui`. A
-folder is removed only when everything in it is something Verre creates;
+folder is removed only when everything in it is something AgyUI creates;
 otherwise the uninstaller leaves it and names it in a message. The default
 quick chat folder (`scratch`) holds work the agents made for you, so it is
 removed only when it is empty; otherwise the uninstaller keeps it and names it
@@ -86,15 +86,15 @@ AGY_UI_DESKTOP_URL=http://127.0.0.1:8080 cargo run -p verre-desktop
 
 With the embedded core, turn on **Keep running when the window closes** under
 **Settings → General → Running in the background**. The setting takes effect immediately and is saved
-as `closeToTray` in the Verre data directory's `config.json`. **Start at sign-in**
+as `closeToTray` in the AgyUI data directory's `config.json`. **Start at sign-in**
 next to it registers a login entry for the current user that launches the binary
 with `--autostart` (Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
-macOS `~/Library/LaunchAgents/Verre.plist`, Linux `~/.config/autostart/Verre.desktop`;
-the entry is named `Verre`, which the Windows uninstaller also removes). Such a launch
-creates the window hidden, so Verre waits in the tray. The switch reads the system's
+macOS `~/Library/LaunchAgents/AgyUI.plist`, Linux `~/.config/autostart/AgyUI.desktop`;
+the entry is named `AgyUI`, which the Windows uninstaller also removes). Such a launch
+creates the window hidden, so AgyUI waits in the tray. The switch reads the system's
 entry each time, so removing it in Task Manager or System Settings shows up as off.
-The tray's **Open Verre** action restores the window, and **Quit** stops the core
-and exits the application. On macOS, opening Verre again from the Dock also
+The tray's **Open AgyUI** action restores the window, and **Quit** stops the core
+and exits the application. On macOS, opening AgyUI again from the Dock also
 restores its window while the core continues running. The window closes
 normally in development URL mode.
 
@@ -128,12 +128,12 @@ NSIS on Windows, `.app` + `.dmg` on macOS, AppImage + deb on Linux.
 
 - MSVC toolchain (`rustup target add x86_64-pc-windows-msvc`) and the WebView2
   runtime (present on Windows 11; the NSIS installer bootstraps it).
-- Output: `src-tauri/target/desktop/release/bundle/nsis/Verre_*.exe`.
+- Output: `src-tauri/target/desktop/release/bundle/nsis/AgyUI_*.exe`.
 
 ### macOS
 
 - `xcode-select --install` for the toolchain; nothing else is needed.
-- Output: `bundle/macos/Verre.app` and `bundle/dmg/Verre_*.dmg`.
+- Output: `bundle/macos/AgyUI.app` and `bundle/dmg/AgyUI_*.dmg`.
 
 ### Linux
 
@@ -154,7 +154,7 @@ the resulting AppImage on distros without FUSE 3.
 The Linux release workflow builds on Ubuntu 24.04 and launches the resulting AppImage before uploading it. To check the native window, Python ACP handshake, default file opener, and listener shutdown, run:
 
 ```sh
-APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- node .github/scripts/smoke-appimage.mjs path/to/Verre.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dbus-run-session -- node .github/scripts/smoke-appimage.mjs path/to/AgyUI.AppImage
 ```
 
 ## GitHub release
@@ -188,7 +188,7 @@ macOS ask everyone once more, so make it long-lived and keep a backup:
 
 ```sh
 openssl req -x509 -newkey rsa:2048 -sha256 -days 10950 -keyout key.pem -out cert.pem \
-  -subj "/CN=Verre self-signed" -addext "basicConstraints=critical,CA:false" \
+  -subj "/CN=AgyUI self-signed" -addext "basicConstraints=critical,CA:false" \
   -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning"
 openssl pkcs12 -export -inkey key.pem -in cert.pem -out verre.p12 \
   -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
