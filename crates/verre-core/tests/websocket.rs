@@ -188,6 +188,7 @@ async fn browser_fixture(path: &Path, cwd: &Path) {
         items: Default::default(),
         rolled_back: Default::default(),
         open_elsewhere: Default::default(),
+        outdated: Default::default(),
         ended_side_chats: Default::default(),
     });
     let authenticated = fake.authenticated.clone();
@@ -283,6 +284,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         items: Default::default(),
         rolled_back: Default::default(),
         open_elsewhere: Default::default(),
+        outdated: Default::default(),
         ended_side_chats: Default::default(),
     });
     let home = Home::discover().unwrap();
@@ -1189,6 +1191,13 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     assert_eq!(attached["items"], dormant["items"]);
     assert_eq!(attached["options"], dormant["options"]);
     assert_eq!(fake.attaches.load(Ordering::Relaxed), 1);
+    fake.outdated.store(true, Ordering::Relaxed);
+    first.call("threads.attach", json!({"threadId": id})).await;
+    assert!(!fake.outdated.load(Ordering::Relaxed));
+    assert_eq!(fake.attaches.load(Ordering::Relaxed), 2);
+    let read_anew = second.call("threads.open", json!({"threadId": id})).await;
+    assert_eq!(read_anew["thread"]["live"], true);
+    assert_eq!(read_anew["items"], dormant["items"]);
     fake.open_elsewhere.store(true, Ordering::Relaxed);
     let held = first
         .send_request(
@@ -1216,7 +1225,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         .events
         .iter()
         .all(|event| event["event"] != "thread.event"));
-    assert_eq!(fake.attaches.load(Ordering::Relaxed), 1);
+    assert_eq!(fake.attaches.load(Ordering::Relaxed), 2);
     for (question, answer) in [
         ("One?", "Side answer: One? after []"),
         ("Two?", "Side answer: Two? after [\"One?\"]"),
@@ -1241,7 +1250,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         .await;
     exercise_side_chats(&mut first, &mut second, id, &fake).await;
     assert_eq!(resumed["options"][0]["currentValue"], "updated");
-    assert_eq!(fake.detaches.load(Ordering::Relaxed), 1);
+    assert_eq!(fake.detaches.load(Ordering::Relaxed), 2);
     let resumed_items = resumed["items"].as_array().unwrap();
     let resumed_ids: std::collections::HashSet<&str> = resumed_items
         .iter()

@@ -215,7 +215,7 @@ export const en = {
   "composer.leavesThread": "{command} starts another conversation, which this thread cannot follow. Create a new thread instead.",
   "composer.optionsFailed": "Couldn't read options · Retry",
   "composer.resendAnyway": "Send anyway",
-  "elsewhere.notice": "This conversation is also open in a terminal. Working from both sides cancels tool calls that are still waiting.",
+  "elsewhere.notice": "This conversation is still loaded in another agy, such as one in a terminal. If both go on, they write over each other’s messages. Quit that agy first.",
   "elsewhere.copy": "Continue in a copy",
   "elsewhere.sendAnyway": "Send anyway",
   "composer.steer": "Steer now",

@@ -2371,6 +2371,7 @@ async fn suites() {
 
     a_rejected_mid_turn_message_is_reported().await;
     per_workspace_runtime_isolation().await;
+    a_session_read_anew_leaves_the_others().await;
 
     println!("ACP fake-agent suites passed");
 }
@@ -2405,6 +2406,64 @@ async fn a_rejected_mid_turn_message_is_reported() {
         event,
         SessionEvent::Item(item) if matches!(item.kind, ItemKind::Notice { .. })
     )));
+    agent.shutdown().await;
+}
+
+async fn a_session_read_anew_leaves_the_others() {
+    async fn process_of(
+        session: &Arc<dyn verre_agent_api::Session>,
+        events: &mut mpsc::UnboundedReceiver<SessionEvent>,
+    ) -> String {
+        session.send(vec![text("where")]).await.unwrap();
+        let (_, seen) = until_end(events).await;
+        seen.iter()
+            .find_map(|event| match event {
+                SessionEvent::Item(item) => match &item.kind {
+                    ItemKind::AgentMessage { text, .. } => {
+                        Some(text.split_once('|')?.0.strip_prefix("pid=")?.to_owned())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap()
+    }
+    let agent = agent("workspace-echo");
+    assert_eq!(agent.last_heard("one"), None);
+    let (sink, mut events_one) = mpsc::unbounded_channel();
+    let one = agent.attach("one", None, sink).await.unwrap();
+    let (sink, mut events_two) = mpsc::unbounded_channel();
+    let two = agent.attach("two", None, sink).await.unwrap();
+    let first = process_of(&one, &mut events_one).await;
+    assert_eq!(process_of(&two, &mut events_two).await, first);
+    two.detach().await;
+    drop(two);
+    assert!(agent.last_heard("two") >= agent.last_heard("one"));
+
+    agent.renew("two").await;
+    assert_eq!(agent.last_heard("two"), None);
+    assert!(agent.last_heard("one").is_some());
+    let (sink, mut events_two) = mpsc::unbounded_channel();
+    let two = agent.attach("two", None, sink).await.unwrap();
+    let second = process_of(&two, &mut events_two).await;
+    assert_ne!(second, first);
+    agent.renew("one").await;
+    assert_eq!(process_of(&one, &mut events_one).await, first);
+    assert_eq!(process_of(&two, &mut events_two).await, second);
+
+    one.detach().await;
+    drop(one);
+    agent.maintain().await;
+    #[cfg(unix)]
+    for (process, runs) in [(&first, false), (&second, true)] {
+        let asked = std::process::Command::new("kill")
+            .args(["-0", process])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(asked.success(), runs);
+    }
+    assert_eq!(process_of(&two, &mut events_two).await, second);
     agent.shutdown().await;
 }
 

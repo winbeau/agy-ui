@@ -143,7 +143,7 @@ check("a link into settings opens the dialog", "/settings/appearance", async ({ 
 check("a conversation open in a terminal holds the message back", `${SWARM}?elsewhere=1`, async ({ type, press, evaluate, textOnScreen, click }) => {
   await type("One more thing");
   await click('button[aria-label="Send"]');
-  await textOnScreen("This conversation is also open in a terminal.");
+  await textOnScreen("This conversation is still loaded in another agy");
   assert.equal(await evaluate(`document.querySelector("textarea[data-composer]").value`), "One more thing");
   await click('[role="alert"] button', "Send anyway");
   await waitFor(() => evaluate(`!document.querySelector('[role="alert"]') && document.querySelector("textarea[data-composer]").value === ""`), "the sent message");

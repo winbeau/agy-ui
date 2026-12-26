@@ -217,7 +217,7 @@ export const de: Record<MessageKey, string> = {
   "composer.leavesThread": "{command} beginnt eine andere Unterhaltung, der dieser Thread nicht folgen kann. Erstelle stattdessen einen neuen Thread.",
   "composer.optionsFailed": "Optionen nicht lesbar · Erneut versuchen",
   "composer.resendAnyway": "Trotzdem senden",
-  "elsewhere.notice": "Diese Unterhaltung ist auch in einem Terminal geöffnet. Arbeit von beiden Seiten bricht wartende Werkzeugaufrufe ab.",
+  "elsewhere.notice": "Diese Unterhaltung ist noch in einem anderen agy geladen, etwa in einem Terminal. Geht es auf beiden Seiten weiter, überschreiben sie gegenseitig ihre Nachrichten. Beende zuerst das andere agy.",
   "elsewhere.copy": "In einer Kopie fortfahren",
   "elsewhere.sendAnyway": "Trotzdem senden",
   "composer.steer": "Jetzt steuern",

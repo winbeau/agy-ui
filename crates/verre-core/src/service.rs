@@ -318,10 +318,13 @@ impl Core {
         .map_err(internal)?
     }
 
-    pub(crate) fn open_elsewhere(&self, thread: &ThreadSummary) -> bool {
-        self.registry()
-            .get(&thread.agent_id)
-            .is_ok_and(|agent| agent.open_elsewhere(&thread.native_id))
+    pub(crate) async fn open_elsewhere(&self, thread: ThreadSummary) -> bool {
+        let Ok(agent) = self.registry().get(&thread.agent_id) else {
+            return false;
+        };
+        tokio::task::spawn_blocking(move || agent.open_elsewhere(&thread.native_id))
+            .await
+            .unwrap_or_default()
     }
 
     pub(crate) async fn side_question(

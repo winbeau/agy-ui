@@ -217,7 +217,7 @@ export const ja: Record<MessageKey, string> = {
   "composer.leavesThread": "{command} は別の会話を始めるため、このスレッドでは使えません。新しいスレッドを作成してください。",
   "composer.optionsFailed": "オプションを読み込めませんでした · 再試行",
   "composer.resendAnyway": "このまま送信",
-  "elsewhere.notice": "この会話はターミナルでも開かれています。両方から操作すると、待機中のツール呼び出しが取り消されます。",
+  "elsewhere.notice": "この会話は、ターミナルなど別の agy にまだ読み込まれています。両方で続けると、互いのメッセージを上書きします。先にその agy を終了してください。",
   "elsewhere.copy": "コピーで続ける",
   "elsewhere.sendAnyway": "それでも送信",
   "composer.steer": "今すぐ割り込む",

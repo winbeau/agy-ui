@@ -757,6 +757,23 @@ impl Store {
         })
     }
 
+    /// When the newest step of a conversation was added, in Unix milliseconds.
+    pub fn last_step_at(&self, conversation_id: &str) -> Option<i64> {
+        if !valid_id(conversation_id) {
+            return None;
+        }
+        let conn = sqlite::open_readonly(&self.conversation_path(conversation_id)).ok()?;
+        let payload: Vec<u8> = conn
+            .query_row(
+                "SELECT step_payload FROM steps WHERE step_payload IS NOT NULL
+                 ORDER BY idx DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .ok()?;
+        Msg(&payload).msg(5)?.msg(1).and_then(timestamp_ms)
+    }
+
     /// One of the latest tool calls of a conversation, as `read` shows it.
     pub fn tool_call(&self, conversation_id: &str, call_id: &str) -> Option<ToolCall> {
         if !valid_id(conversation_id) {

@@ -955,7 +955,7 @@ export class MockTransport implements Transport {
       const content = await resolve(params.content);
       await this.starting(params.clientMessageId);
       const thread = this.thread(params.threadId);
-      if (!params.force && new URLSearchParams(location.search).has("elsewhere")) throw new RpcFailure("open_elsewhere", "This conversation is also open in a terminal");
+      if (!params.force && new URLSearchParams(location.search).has("elsewhere")) throw new RpcFailure("open_elsewhere", "This conversation is still loaded in another agy");
       if (!thread.summary.resumable) throw new RpcFailure("not_resumable", "This session is read-only history");
       if (this.runs.has(params.threadId) || thread.summary.status === "awaiting_input") {
         this.setQueue(params.threadId, [...this.queueOf(params.threadId), { id: `queued-${++this.counter}`, content }]);

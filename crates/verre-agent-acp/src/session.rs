@@ -590,6 +590,7 @@ impl AcpSession {
 
     fn complete_prompt(&self, prompt_id: &str, reply: Reply) {
         self.connection.observe_auth("session/prompt", &reply);
+        self.connection.hear(&self.id);
         let mut state = self.state.lock().unwrap();
         if !state
             .turn

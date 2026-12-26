@@ -69,6 +69,8 @@ pub struct AcpAgent {
     runtimes: Mutex<HashMap<RuntimeKey, RuntimeSlot>>,
     directories: Mutex<HashMap<String, PathBuf>>,
     connections: Mutex<Vec<Weak<Connection>>>,
+    /// Processes that get no new sessions and end with the ones they have.
+    retired: Mutex<Vec<Arc<Runtime>>>,
     /// Whether the last runtime that started can load or resume sessions; kept after it exits.
     resumes: Mutex<Option<bool>>,
     /// Whether the last runtime that started advertises `session/delete`; kept after it exits.
@@ -149,6 +151,7 @@ impl AcpAgent {
             runtimes: Mutex::new(HashMap::new()),
             directories: Mutex::new(HashMap::new()),
             connections: Mutex::new(Vec::new()),
+            retired: Mutex::new(Vec::new()),
             resumes: Mutex::new(None),
             deletes: Mutex::new(None),
             refused: Mutex::default(),
@@ -273,6 +276,66 @@ impl AcpAgent {
         let mut connections = self.connections.lock().unwrap();
         connections.retain(|entry| entry.upgrade().is_some_and(|conn| conn.alive()));
         connections.push(Arc::downgrade(connection));
+    }
+
+    /// When the process that serves the session, or would if it were attached now, last heard of
+    /// it, in Unix milliseconds. `None` when that process has not loaded it.
+    pub fn last_heard(&self, native_id: &str) -> Option<i64> {
+        let alive: Vec<_> = self
+            .connections
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|connection| connection.alive())
+            .collect();
+        alive
+            .iter()
+            .find(|connection| connection.session(native_id).is_some())
+            .or_else(|| {
+                alive.iter().find(|connection| {
+                    !connection.retired() && connection.last_heard(native_id).is_some()
+                })
+            })
+            .and_then(|connection| connection.last_heard(native_id))
+    }
+
+    /// Lets the session start in a new process next time, as an agent may answer from what it
+    /// keeps in memory when it is asked to load a session again.
+    pub async fn renew(&self, native_id: &str) {
+        let slots: Vec<RuntimeSlot> = self.runtimes.lock().unwrap().values().cloned().collect();
+        for slot in slots {
+            let mut current = slot.lock().await;
+            let knows =
+                |runtime: &mut Arc<Runtime>| runtime.connection.last_heard(native_id).is_some();
+            let Some(runtime) = current.take_if(knows) else {
+                continue;
+            };
+            runtime.connection.retire();
+            let prepared = runtime.prepared.lock().unwrap().take();
+            if let Some((_, session)) = prepared {
+                let _ =
+                    tokio::time::timeout(Duration::from_secs(2), runtime.discard_prepared(session))
+                        .await;
+            }
+            self.retired.lock().unwrap().push(runtime);
+        }
+        self.stop_retired().await;
+    }
+
+    async fn stop_retired(&self) {
+        let unused: Vec<_> = {
+            let mut retired = self.retired.lock().unwrap();
+            let (used, unused) = retired.drain(..).partition(|runtime| {
+                runtime.connection.alive()
+                    && (Arc::strong_count(runtime) > 1 || runtime.connection.has_sessions())
+            });
+            *retired = used;
+            unused
+        };
+        for runtime in unused {
+            runtime.connection.stop().await;
+        }
     }
 
     async fn runtime(&self, cwd: Option<&Path>) -> Result<Arc<Runtime>> {
@@ -1498,7 +1561,7 @@ impl Agent for AcpAgent {
 
     async fn shutdown(&self) {
         let slots: Vec<RuntimeSlot> = self.runtimes.lock().unwrap().values().cloned().collect();
-        let mut taken = Vec::new();
+        let mut taken = std::mem::take(&mut *self.retired.lock().unwrap());
         for slot in slots {
             let mut current = slot.lock().await;
             if let Some(runtime) = current.take() {
@@ -1566,6 +1629,7 @@ impl Agent for AcpAgent {
     }
 
     async fn maintain(&self) {
+        self.stop_retired().await;
         let slots: Vec<(RuntimeKey, RuntimeSlot)> = self
             .runtimes
             .lock()

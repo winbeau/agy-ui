@@ -1024,11 +1024,11 @@ impl Core {
             } else {
                 None
             };
-            if self
-                .sessions
-                .get(&thread.id)
-                .is_some_and(|thread| thread.is_live() || thread.history_reload_needed())
-            {
+            let open = self.sessions.get(&thread.id);
+            if let Some(open) = &open {
+                open.follow().await;
+            }
+            if open.is_some_and(|thread| thread.is_live() || thread.history_reload_needed()) {
                 synced.scanned += 1;
                 continue;
             }

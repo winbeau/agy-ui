@@ -518,10 +518,10 @@ async fn call(
             // Asked first, because a message that is held back must keep its attachments.
             if !params.force.unwrap_or_default() {
                 if let Ok(thread) = core.thread(&params.thread_id).await {
-                    if core.open_elsewhere(&thread.summary()) {
+                    if core.open_elsewhere(thread.summary()).await {
                         return Err(AgentError::new(
                             ErrorCode::OpenElsewhere,
-                            "This conversation is also open in a terminal",
+                            "This conversation is still loaded in another agy",
                         ));
                     }
                 }

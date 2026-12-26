@@ -217,7 +217,7 @@ export const es: Record<MessageKey, string> = {
   "composer.leavesThread": "{command} inicia otra conversación que este hilo no puede seguir. Crea un hilo nuevo.",
   "composer.optionsFailed": "No se pudieron leer las opciones · Reintentar",
   "composer.resendAnyway": "Enviar de todos modos",
-  "elsewhere.notice": "Esta conversación también está abierta en una terminal. Trabajar desde ambos lados cancela las llamadas a herramientas en espera.",
+  "elsewhere.notice": "Esta conversación sigue cargada en otro agy, por ejemplo en una terminal. Si ambos continúan, cada uno sobrescribe los mensajes del otro. Cierra primero ese agy.",
   "elsewhere.copy": "Continuar en una copia",
   "elsewhere.sendAnyway": "Enviar de todos modos",
   "composer.steer": "Guiar ahora",

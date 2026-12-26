@@ -30,6 +30,7 @@ pub(crate) struct Fake {
     pub items: Arc<Mutex<Vec<ItemDraft>>>,
     pub rolled_back: AtomicBool,
     pub open_elsewhere: AtomicBool,
+    pub outdated: AtomicBool,
     pub ended_side_chats: Arc<Mutex<Vec<String>>>,
 }
 
@@ -127,6 +128,18 @@ impl Agent for Fake {
 
     fn open_elsewhere(&self, _: &str) -> bool {
         self.open_elsewhere.load(Ordering::Relaxed)
+    }
+
+    async fn outdated(&self, _: &str) -> bool {
+        self.outdated.load(Ordering::Relaxed)
+    }
+
+    async fn renew(&self, _: &str) {
+        assert_eq!(
+            self.detaches.load(Ordering::Relaxed),
+            self.starts.load(Ordering::Relaxed) + self.attaches.load(Ordering::Relaxed)
+        );
+        self.outdated.store(false, Ordering::Relaxed);
     }
 
     fn options_need_session(&self) -> bool {

@@ -217,7 +217,7 @@ export const zhHant: Record<MessageKey, string> = {
   "composer.leavesThread": "{command} 會另開一個對話，之後的內容不會留在這裡。請直接新增對話。",
   "composer.optionsFailed": "選項讀取失敗 · 重試",
   "composer.resendAnyway": "仍要傳送",
-  "elsewhere.notice": "這個對話也在終端機裡開啟著。兩邊同時使用，會取消還在排隊的工具呼叫。",
+  "elsewhere.notice": "另一個 agy（例如某個終端機裡的）還留著這個對話。兩邊都繼續的話，會互相覆蓋訊息。請先結束那個 agy。",
   "elsewhere.copy": "在副本中繼續",
   "elsewhere.sendAnyway": "仍要傳送",
   "composer.steer": "立即引導",

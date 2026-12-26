@@ -818,6 +818,27 @@ fn subagent_prompt_from_parent_is_the_first_user_message() {
 }
 
 #[test]
+fn the_newest_step_tells_when_a_conversation_last_grew() {
+    let tmp = TempDir::new("last-step");
+    let folder = tmp.0.join("conversations");
+    std::fs::create_dir_all(&folder).unwrap();
+    let store = Store::open(&tmp.0);
+    let id = "11111111-2222-3333-4444-555555555555";
+    assert_eq!(store.last_step_at(id), None);
+    let mut steps: Vec<_> = (0..3).map(|idx| user_step(idx, "Hello")).collect();
+    let conn = create_conversation(&folder.join(format!("{id}.db")), None, &steps);
+    assert_eq!(store.last_step_at(id), Some(T0 + 2_000));
+    steps[1] = user_step(90, "Written over an older step");
+    conn.execute(
+        "UPDATE steps SET step_payload = ?1 WHERE idx = 1",
+        [&steps[1].3],
+    )
+    .unwrap();
+    assert_eq!(store.last_step_at(id), Some(T0 + 2_000));
+    assert_eq!(store.last_step_at("../x"), None);
+}
+
+#[test]
 fn rejects_bad_and_missing_ids() {
     let (_tmp, store) = desktop_store();
     assert_eq!(

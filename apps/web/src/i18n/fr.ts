@@ -217,7 +217,7 @@ export const fr: Record<MessageKey, string> = {
   "composer.leavesThread": "{command} démarre une autre conversation que ce fil ne peut pas suivre. Créez plutôt un nouveau fil.",
   "composer.optionsFailed": "Options illisibles · Réessayer",
   "composer.resendAnyway": "Envoyer quand même",
-  "elsewhere.notice": "Cette conversation est aussi ouverte dans un terminal. Travailler des deux côtés annule les appels d’outils en attente.",
+  "elsewhere.notice": "Cette conversation est encore chargée dans un autre agy, par exemple dans un terminal. Si les deux continuent, chacun écrase les messages de l’autre. Quittez d’abord cet agy.",
   "elsewhere.copy": "Continuer dans une copie",
   "elsewhere.sendAnyway": "Envoyer quand même",
   "composer.steer": "Guider maintenant",

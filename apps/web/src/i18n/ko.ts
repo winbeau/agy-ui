@@ -217,7 +217,7 @@ export const ko: Record<MessageKey, string> = {
   "composer.leavesThread": "{command} 명령은 다른 대화를 시작하므로 이 스레드에서 사용할 수 없습니다. 새 스레드를 만드세요.",
   "composer.optionsFailed": "옵션을 읽지 못함 · 다시 시도",
   "composer.resendAnyway": "그대로 전송",
-  "elsewhere.notice": "이 대화가 터미널에서도 열려 있습니다. 양쪽에서 함께 쓰면 대기 중인 도구 호출이 취소됩니다.",
+  "elsewhere.notice": "이 대화가 터미널 등 다른 agy에 아직 로드되어 있습니다. 양쪽에서 계속하면 서로의 메시지를 덮어씁니다. 먼저 그 agy를 종료하세요.",
   "elsewhere.copy": "사본에서 계속",
   "elsewhere.sendAnyway": "그래도 보내기",
   "composer.steer": "지금 바로 개입",

@@ -4,7 +4,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, Weak,
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{json, Value};
@@ -25,6 +25,9 @@ type Completion = Box<dyn FnOnce(Reply) + Send>;
 struct Dispatch {
     pending: HashMap<u64, Completion>,
     sessions: HashMap<String, Weak<AcpSession>>,
+    /// When the agent last did something in each session this process has loaded, in Unix
+    /// milliseconds. It keeps those in memory after they are closed.
+    heard: HashMap<String, i64>,
     early_updates: Option<VecDeque<(String, Value)>>,
 }
 
@@ -33,6 +36,7 @@ pub(crate) struct Connection {
     process: Process,
     next_id: AtomicU64,
     dead: AtomicBool,
+    retired: AtomicBool,
     dispatch: Mutex<Dispatch>,
     pub lifecycle: AsyncMutex<()>,
     pub auth: Mutex<AuthState>,
@@ -54,6 +58,7 @@ impl Connection {
             process,
             next_id: AtomicU64::new(1),
             dead: AtomicBool::new(false),
+            retired: AtomicBool::new(false),
             dispatch: Mutex::new(Dispatch::default()),
             lifecycle: AsyncMutex::new(()),
             auth: Mutex::new(AuthState::Unknown),
@@ -131,6 +136,7 @@ impl Connection {
         dispatch
             .sessions
             .insert(id.to_owned(), Arc::downgrade(session));
+        dispatch.heard.insert(id.to_owned(), unix_ms());
         if let Some(updates) = dispatch.early_updates.take() {
             for (_, update) in updates.into_iter().filter(|(target, _)| target == id) {
                 session.update(&update);
@@ -140,7 +146,27 @@ impl Connection {
     }
 
     pub fn unregister(&self, id: &str) {
-        self.dispatch.lock().unwrap().sessions.remove(id);
+        let mut dispatch = self.dispatch.lock().unwrap();
+        dispatch.sessions.remove(id);
+        dispatch.heard.insert(id.to_owned(), unix_ms());
+    }
+
+    pub fn hear(&self, id: &str) {
+        let mut dispatch = self.dispatch.lock().unwrap();
+        dispatch.heard.insert(id.to_owned(), unix_ms());
+    }
+
+    pub fn last_heard(&self, id: &str) -> Option<i64> {
+        self.dispatch.lock().unwrap().heard.get(id).copied()
+    }
+
+    /// Keeps serving the sessions it has, but gets no new ones.
+    pub fn retire(&self) {
+        self.retired.store(true, Ordering::Release);
+    }
+
+    pub fn retired(&self) -> bool {
+        self.retired.load(Ordering::Acquire)
     }
 
     /// Whether a session the agent opened in this process is still in use in Verre.
@@ -169,6 +195,7 @@ impl Connection {
         let session = {
             let mut dispatch = self.dispatch.lock().unwrap();
             if let Some(session) = dispatch.sessions.get(id).and_then(Weak::upgrade) {
+                dispatch.heard.insert(id.to_owned(), unix_ms());
                 Some(session)
             } else {
                 if let Some(updates) = &mut dispatch.early_updates {
@@ -351,6 +378,12 @@ impl Drop for Pending<'_> {
     fn drop(&mut self) {
         self.0.dispatch.lock().unwrap().pending.remove(&self.1);
     }
+}
+
+fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 async fn drain(connection: Weak<Connection>, mut stdout: Stdout) {

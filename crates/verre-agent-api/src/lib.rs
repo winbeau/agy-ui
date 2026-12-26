@@ -577,11 +577,20 @@ pub trait Agent: Send + Sync + 'static {
     fn recorded_step(&self, _native_id: &str, _call_id: &str) -> Option<ToolCall> {
         None
     }
-    /// Whether another program of the user has the session open, so that a message sent here would
-    /// get in the way of the work there.
+    /// Whether another program of the user has the session open or in memory, so that going on both
+    /// here and there would spoil one or the other. Reads files, so it must not run on an async
+    /// thread.
     fn open_elsewhere(&self, _native_id: &str) -> bool {
         false
     }
+    /// Whether another program went on with the session after this agent's own process last heard
+    /// of it, so that the process would continue from an old copy.
+    async fn outdated(&self, _native_id: &str) -> bool {
+        false
+    }
+    /// Has the session read anew the next time it is attached, by a process that does not know it
+    /// yet. Other sessions stay where they are.
+    async fn renew(&self, _native_id: &str) {}
     /// Commands implemented by the adapter regardless of folder or cached agent version.
     fn native_commands(&self) -> Option<Vec<SlashCommand>> {
         None

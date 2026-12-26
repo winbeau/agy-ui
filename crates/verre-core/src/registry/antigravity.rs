@@ -35,6 +35,9 @@ pub(crate) fn configured_roots(home: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// Our own `agy` reports each step as it adds it; this many milliseconds allow for a slow report.
+const REPORTED_WITHIN: i64 = 5_000;
+
 pub(crate) struct Antigravity {
     acp: AcpAgent,
     roots: Vec<PathBuf>,
@@ -348,9 +351,26 @@ impl Agent for Antigravity {
     }
 
     fn open_elsewhere(&self, native_id: &str) -> bool {
-        self.roots
-            .last()
-            .is_some_and(|root| super::presence::open_in_terminal(root, native_id))
+        self.roots.last().is_some_and(|root| {
+            super::presence::open_in_terminal(root, native_id)
+                || super::presence::kept_by_another(root, native_id)
+        })
+    }
+
+    async fn outdated(&self, native_id: &str) -> bool {
+        let (Some(heard), Some(root)) = (self.acp.last_heard(native_id), self.roots.last()) else {
+            return false;
+        };
+        let (store, id) = (Store::open(root), native_id.to_owned());
+        tokio::task::spawn_blocking(move || store.last_step_at(&id))
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|added| added > heard + REPORTED_WITHIN)
+    }
+
+    async fn renew(&self, native_id: &str) {
+        self.acp.renew(native_id).await;
     }
 
     async fn delete(&self, native_id: &str, cwd: Option<&Path>) -> Result<()> {

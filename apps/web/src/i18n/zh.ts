@@ -217,7 +217,7 @@ export const zh: Record<MessageKey, string> = {
   "composer.leavesThread": "{command} 会另开一个会话，之后的内容不会留在这里。请直接新建会话。",
   "composer.optionsFailed": "选项读取失败 · 重试",
   "composer.resendAnyway": "原样重发",
-  "elsewhere.notice": "这个对话也在终端里打开着。两边同时使用，会取消还在排队的工具调用。",
+  "elsewhere.notice": "另一个 agy（比如某个终端里的）还留着这个对话。两边都继续的话，会互相覆盖消息。请先退出那个 agy。",
   "elsewhere.copy": "在副本里继续",
   "elsewhere.sendAnyway": "仍然发送",
   "composer.steer": "立即引导",

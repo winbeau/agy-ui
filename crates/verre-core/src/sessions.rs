@@ -651,6 +651,10 @@ impl Core {
         params: ThreadForkParams,
     ) -> Result<(ThreadSummary, Arc<Thread>)> {
         let source = self.thread(&params.thread_id).await?;
+        {
+            let _operation = source.operations.lock().await;
+            source.catch_up().await?;
+        }
         let (source_summary, source_items, source_commands, source_session_items) = {
             let state = source.state.lock().unwrap();
             if state.active() || !state.pending.is_empty() {
@@ -1461,7 +1465,72 @@ impl Thread {
         still_live
     }
 
+    /// Reads the thread anew when another program went on with it since the agent's process here
+    /// last did. That process would continue from its old copy and write over what was added.
+    async fn catch_up(&self) -> Result<()> {
+        let summary = {
+            let state = self.state.lock().unwrap();
+            if state.active() {
+                return Ok(());
+            }
+            state.summary.clone()
+        };
+        let core = self.core();
+        let Ok(agent) = core.registry().get(&summary.agent_id) else {
+            return Ok(());
+        };
+        // A subagent's conversation grows in the process of the one that started it.
+        if summary.parent.is_some() || !agent.outdated(&summary.native_id).await {
+            return Ok(());
+        }
+        if self.background_processes() > 0 {
+            return Err(AgentError::new(
+                ErrorCode::BackgroundWork,
+                "This conversation went on in another program. Wait for the agent's background processes before continuing it here",
+            ));
+        }
+        self.release(Release::Restart).await?;
+        if self.is_live() {
+            return Err(AgentError::new(
+                ErrorCode::Busy,
+                "This conversation went on in another program. Wait for the side question before continuing it here",
+            ));
+        }
+        agent.renew(&summary.native_id).await;
+        core.home.log(&format!(
+            "{} went on in another program; reading it anew",
+            summary.id
+        ));
+        match core.read_history_items(&agent, &summary).await {
+            Ok(transcript) if !transcript.items.is_empty() => {
+                let mut state = self.state.lock().unwrap();
+                state.rebuild(transcript);
+                state.index_dirty = true;
+                let thread = core.overlay(state.summary.clone());
+                state.emit(&core, ThreadEvent::Summary { thread });
+            }
+            Ok(_) => {}
+            Err(error) => core
+                .home
+                .log(&format!("Could not read {} anew: {error}", summary.id)),
+        }
+        Ok(())
+    }
+
+    /// Shows what another program added while the thread is live here but at rest. Sending checks
+    /// again and reports what keeps the thread from being read anew.
+    pub(crate) async fn follow(&self) {
+        if let Ok(_operation) = self.operations.try_lock() {
+            if self.is_live() {
+                let _ = self.catch_up().await;
+            }
+        }
+    }
+
     async fn attach(self: &Arc<Self>, change: Option<(&str, &str)>) -> Result<Arc<dyn Session>> {
+        if change.is_none() {
+            self.catch_up().await?;
+        }
         let summary = {
             let state = self.state.lock().unwrap();
             if let Some(session) = &state.session {
@@ -2619,7 +2688,7 @@ impl Thread {
         let reason = match reason {
             Release::Shutdown => "shutdown",
             Release::Edit(_) => "history edit",
-            Release::Restart => "option change",
+            Release::Restart => "restart",
             Release::Idle(_) => "idle",
             Release::Detach { .. } => "user detach",
         };
