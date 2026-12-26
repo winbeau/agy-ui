@@ -582,7 +582,7 @@ impl Session for FakeSession {
         earlier: &[SideAnswer],
     ) -> Result<String> {
         chat.progress.send_replace(SideProgress {
-            answer: "Side".into(),
+            answer: format!("Thinking about {question}"),
             step: None,
         });
         if question == "Wait?" {

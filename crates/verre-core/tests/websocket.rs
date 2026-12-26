@@ -1920,7 +1920,7 @@ async fn exercise_side_chats(first: &mut Client, second: &mut Client, id: &str, 
         .await;
     assert_eq!(
         progress["data"],
-        json!({"threadId": id, "chat": "a", "answer": "Side", "step": null})
+        json!({"threadId": id, "chat": "a", "answer": "Thinking about One?", "step": null})
     );
     assert!(first
         .events
@@ -1943,7 +1943,7 @@ async fn exercise_side_chats(first: &mut Client, second: &mut Client, id: &str, 
         .send_request("threads.sideQuestion", ask("Wait?", "b"))
         .await;
     second
-        .take_event(|frame| frame["event"] == "thread.side" && frame["data"]["chat"] == "b")
+        .take_event(|frame| frame["data"]["answer"] == "Thinking about Wait?")
         .await;
     let busy = first
         .request("threads.sideQuestion", ask("Too soon?", "b"))
@@ -1976,7 +1976,7 @@ async fn exercise_side_chats(first: &mut Client, second: &mut Client, id: &str, 
         .send_request("threads.sideQuestion", ask("Wait?", "b"))
         .await;
     first
-        .take_event(|frame| frame["event"] == "thread.side" && frame["data"]["chat"] == "b")
+        .take_event(|frame| frame["data"]["answer"] == "Thinking about Wait?")
         .await;
     first
         .call(
