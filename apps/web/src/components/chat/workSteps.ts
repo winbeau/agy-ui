@@ -1,8 +1,8 @@
-import type { Item, ItemOf } from "~/api/types";
+import type { Item, ItemOf, ToolCall } from "~/api/types";
 import type { MessageKey, Translate } from "~/i18n";
 import { basename, tildePath } from "~/lib/format";
 
-type Call = ItemOf<"tool_call">;
+type Call = ToolCall;
 /** In the order a summary names them. */
 const WORK_KINDS = ["explored", "ran", "edited", "tools", "web"] as const;
 type WorkKind = (typeof WORK_KINDS)[number];
@@ -15,7 +15,7 @@ const WORDS: Record<WorkKind, [one: MessageKey, many: MessageKey]> = {
   web: ["step.searchedWeb", "step.searchedWeb"],
 };
 
-export function isStep(item: Item): item is ItemOf<"reasoning"> | Call {
+export function isStep(item: Item): item is ItemOf<"reasoning"> | ItemOf<"tool_call"> {
   return item.type === "reasoning" || item.type === "tool_call";
 }
 
@@ -134,12 +134,13 @@ export function stepText(call: Call, running: boolean): StepText {
   const [path, ...others] = pathsOf(call);
   switch (call.kind) {
     case "execute":
+      if (/^Cancell?ed /.test(call.title)) return { key: "step.cancelled", name: firstLine(call.title.replace(/^Cancell?ed /, "")) };
       return { key: running ? "step.running" : "step.ran", name: firstLine(unwrapShell(call.title.replace(/^(Ran|Running|Run) /, ""))) };
     case "edit":
     case "delete":
       return path ? { key: editKey(call), name: basename(path), path, more: others.length } : { key: null, name: firstLine(call.title) };
     case "read": {
-      const named = /^(?:Read|File|read_file|view_file)\s+(.+)$/.exec(call.title)?.[1];
+      const named = /^(?:Read|File|Analyz(?:ed|ing)|read_file|view_file)\s+(.+)$/.exec(call.title)?.[1];
       return named ? { key: "step.read", name: basename(path ?? named), path: path ?? undefined } : { key: null, name: firstLine(call.title) };
     }
     case "search": {
@@ -147,8 +148,28 @@ export function stepText(call: Call, running: boolean): StepText {
       return query ? { key: "step.searched", name: firstLine(query) } : { key: null, name: call.title };
     }
     default:
-      return { key: null, name: firstLine(call.title) };
+      return { key: null, name: firstLine(isBare(call) ? toolWords(call.name!) : call.title) };
   }
+}
+
+/** Until the agent has recorded a step, its title is only the tool's name. */
+export function isBare(call: Call) {
+  return !!call.name && (call.title === call.name || call.title === `Run ${call.name}`);
+}
+
+/** "read_board" → "Read board". */
+export function toolWords(name: string) {
+  const words = name.replace(/^mcp_/, "").replace(/_+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Names a call while it runs. Titles of finished work read wrong then, so those just say it works. */
+export function liveStepText(call: Call, t: Translate): string {
+  if (call.status === "pending") return t("item.pending");
+  if (call.status !== "in_progress") return t("step.working");
+  const { key, name } = stepText(call, true);
+  if (key === null) return name;
+  return key === "step.running" ? t(key, { name }) : t("step.working");
 }
 
 /** The folder a command ran in, as short as a prompt: `~/…/scratch`. */

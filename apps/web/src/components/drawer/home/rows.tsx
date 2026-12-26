@@ -39,7 +39,7 @@ export function HomeRow({
   const Icon = icon === "running" ? null : icon;
   return (
     <button type="button" data-entry {...props} className={cn(ROW, className)}>
-      {Icon ? <Icon className={cn("size-4 shrink-0", !strong && "text-muted-foreground")} /> : <Spinner className="shrink-0 text-muted-foreground" />}
+      {Icon ? <Icon className={cn("size-4 shrink-0", !strong && "text-muted-foreground")} /> : <Spinner className="shrink-0 text-info" />}
       <span className={cn("truncate", detail ? "max-w-[70%] shrink-0" : "min-w-0 flex-1")}>{label}</span>
       {detail ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{detail}</span> : null}
     </button>
@@ -70,10 +70,10 @@ export const ArtifactRow = memo(function ArtifactRow({ artifact, path = artifact
   );
 });
 
-export const SubagentRow = memo(function SubagentRow({ thread, className }: { thread: ThreadSummary; className?: string }) {
+export const SubagentRow = memo(function SubagentRow({ thread, working, className }: { thread: ThreadSummary; working: boolean; className?: string }) {
   return (
     <HomeRow
-      icon={thread.status === "running" ? "running" : thread.status === "error" ? CircleXIcon : CircleCheckIcon}
+      icon={working ? "running" : thread.status === "error" ? CircleXIcon : CircleCheckIcon}
       label={thread.title}
       title={thread.title}
       className={className}

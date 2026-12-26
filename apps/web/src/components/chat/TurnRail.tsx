@@ -12,6 +12,7 @@ import { Tip } from "../ui/overlay";
 
 const PREVIEW = 160;
 const SPACING = 8;
+const STRIPS = 40;
 const STRIP_LEFT = 16;
 const STRIP_WIDTH = 24;
 /** Free space the rail needs left of the conversation text. */
@@ -158,6 +159,8 @@ export function TurnRail({
   const previous = stepTarget(turns, view, -1, atEnd);
   const next = stepTarget(turns, view, 1, atEnd);
   const top = (index: number) => `${(index / (turns.length - 1)) * 100}%`;
+  /** A long conversation draws every nth strip, or they would run together into a wall. */
+  const stride = Math.ceil(turns.length / STRIPS);
   const indexAt = (element: HTMLElement, clientY: number) => {
     const rect = element.getBoundingClientRect();
     if (rect.height <= 0) return 0;
@@ -217,6 +220,7 @@ export function TurnRail({
           {turns.map((turn, index) => {
             const inView = !!view && index >= view.first && index <= view.last;
             const distance = activeIndex === null ? null : Math.abs(index - activeIndex);
+            if (index % stride !== 0 && !inView && (distance ?? 3) > 2) return null;
             return (
               <span
                 key={turn.itemId}

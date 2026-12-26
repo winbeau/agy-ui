@@ -52,8 +52,8 @@ export const MessageRow = memo(function MessageRow({
       data-seq={seq}
       data-marked={marked || undefined}
       className={cn(
-        "relative mt-0.5 grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 rounded-lg p-2.5 transition-colors hover:bg-muted [contain-intrinsic-size:auto_10rem] [content-visibility:auto]",
-        "after:pointer-events-none after:absolute after:inset-0 after:rounded-lg after:bg-info/10 after:opacity-0 after:transition-opacity after:duration-1000 data-marked:after:opacity-100 motion-reduce:after:transition-none",
+        "relative mt-0.5 grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 rounded-lg p-2.5 hover:bg-muted [contain-intrinsic-size:auto_10rem] [content-visibility:auto]",
+        marked && "after:pointer-events-none after:absolute after:inset-0 after:rounded-lg after:bg-info/10 motion-safe:after:animate-[mark-fade_1.6s_ease-in_forwards]",
       )}
     >
       <BeeTile name={agent} crown={coordinator} size="message" />

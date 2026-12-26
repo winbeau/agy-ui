@@ -8,7 +8,7 @@ import { actions } from "~/state/store";
 import { refreshSwarms } from "~/state/swarm";
 
 const rowClass =
-  "ms-5 my-px flex h-[30px] w-[calc(100%-20px)] items-center gap-2 rounded-lg ps-2.5 pe-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  "my-px flex h-[30px] w-full items-center gap-2 rounded-lg px-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 export const SwarmRow = memo(function SwarmRow({ swarm, live, clock, active }: { swarm: SwarmSummary; live: boolean; clock: number; active: boolean }) {
   const t = useT();

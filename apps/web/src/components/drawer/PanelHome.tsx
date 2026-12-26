@@ -14,7 +14,7 @@ import { PanelNotice } from "./files/PanelNotice";
 import { splitPath } from "./files/paths";
 import { SearchField } from "./files/SearchField";
 import { useFileSearch } from "./files/useFileSearch";
-import { useBackgroundTasks, useSubagents, useThreadArtifacts } from "./home/hooks";
+import { isAtWork, useBackgroundTasks, useSubagents, useThreadArtifacts } from "./home/hooks";
 import { ArtifactRow, BackgroundTaskRow, CountPill, HomeRow, SubagentRow } from "./home/rows";
 import { PANEL_KINDS, type PanelIcon } from "./PanelTabs";
 
@@ -60,7 +60,6 @@ function usePanelLinks(threadId: string, cwd: string | null): PanelLink[] {
 }
 
 const artifactRow = (artifact: SwarmArtifact) => <ArtifactRow key={artifact.relPath} artifact={artifact} />;
-const subagentRow = (thread: ThreadSummary) => <SubagentRow key={thread.id} thread={thread} />;
 const taskRow = (task: BackgroundTask) => <BackgroundTaskRow key={task.id} task={task} />;
 
 function Home({ threadId }: { threadId: string }) {
@@ -69,8 +68,9 @@ function Home({ threadId }: { threadId: string }) {
   const cwd = useStore((s) => (s.threads[threadId] ?? s.open[threadId]?.summary)?.cwd ?? null);
   const links = usePanelLinks(threadId, cwd);
   const artifacts = useThreadArtifacts(threadId);
-  const subagents = useSubagents(threadId);
   const tasks = useBackgroundTasks(threadId);
+  const subagents = useSubagents(threadId, tasks.working);
+  const subagentRow = (thread: ThreadSummary) => <SubagentRow key={thread.id} thread={thread} working={isAtWork(thread, tasks.working)} />;
   const files = useFileSearch(cwd, query, FILE_LIMIT);
 
   const text = query.trim().toLowerCase();

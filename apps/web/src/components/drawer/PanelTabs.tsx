@@ -19,7 +19,7 @@ import { type MessageKey, useT } from "~/i18n";
 import { docTitle } from "~/lib/docTitle";
 import { basename } from "~/lib/format";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
-import { messageParts } from "~/lib/quote";
+import { sideChatList } from "~/lib/sideChats";
 import { cn } from "~/lib/utils";
 import { actions, drawerKey, type PanelTabs, type RightDrawer, useStore } from "~/state/store";
 import { Button } from "../ui/button";
@@ -58,13 +58,10 @@ function Tab({ threadId, tab, active }: { threadId: string; tab: RightDrawer; ac
   const ref = useRef<HTMLDivElement>(null);
   const { icon: Icon, label } = PANEL_KINDS[tab.kind];
   const childTitle = useStore((s) => (tab.kind === "child" ? (s.threads[tab.threadId] ?? s.open[tab.threadId]?.summary)?.title : undefined));
-  const question = useStore((s) => {
-    if (tab.kind !== "side" || !tab.id) return undefined;
-    const answered = s.open[threadId]?.sideAnswers.find((answer) => s.sideChats[answer.id] === tab.id);
-    return (answered ?? s.sideQuestions[threadId]?.find((entry) => entry.chat === tab.id))?.question;
-  });
+  const asked = useStore((s) =>
+    tab.kind === "side" ? sideChatList(s.open[threadId]?.sideAnswers ?? [], s.sideQuestions[threadId] ?? []).find((chat) => chat.id === tab.id)?.title : undefined,
+  );
   const shell = useTerminal(tab.kind === "terminal" ? tab.id : "").shell || undefined;
-  const asked = question && messageParts(question).findLast((part) => part.kind === "text")?.text;
   const name = childTitle ?? shell ?? asked ?? (tab.kind === "side" ? t("side.new") : tab.kind === "artifact" ? docTitle(tab.path) : tab.kind === "file" ? basename(tab.path) : t(label));
   const key = drawerKey(tab);
   useEffect(() => {

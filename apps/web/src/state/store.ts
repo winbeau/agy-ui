@@ -27,15 +27,17 @@ import type {
   ThreadOpenResult,
   ThreadSummary,
   ThreadUsage,
+  ToolCall,
   VoiceStatus,
   WorktreesResult,
 } from "~/api/types";
 import { translate } from "~/i18n";
+import { withBase, withoutBase } from "~/lib/basePath";
 import { getDesktopChrome, subscribeDesktopChrome } from "~/lib/desktopChrome";
 import { basename, normalizePathKey } from "~/lib/format";
 import { isShownAgent, PRIMARY_AGENT } from "~/lib/primaryAgent";
 import { syncPush } from "~/lib/push";
-import { adoptSideChats } from "~/lib/sideChats";
+import { type PendingSideQuestion, sideChatOf } from "~/lib/sideChats";
 import { draftOfMessage, expandQuotes, insertQuote, type Quote } from "~/lib/quote";
 import { randomId } from "~/lib/utils";
 import {
@@ -135,6 +137,7 @@ export const nextAttachmentId = () => ++attachmentSeq;
 
 let sideQuestionSeq = 0;
 
+/** Where an address leads. Settings are no page of their own: they open over the one on screen. */
 export type Route =
   | { view: "empty" }
   | { view: "thread"; threadId: string }
@@ -194,13 +197,10 @@ export interface ThreadFind {
 }
 
 /** A side question without an answer. The core keeps the answered ones. */
-export interface SideQuestion {
+export interface SideQuestion extends PendingSideQuestion {
   id: number;
-  /** The side panel tab it was asked in. */
-  chat: string;
-  question: string;
-  /** Null while the agent is answering. */
-  error: string | null;
+  /** The answer so far and the tool call under way; null until the agent has the question. */
+  progress: { answer: string; step: ToolCall | null } | null;
 }
 
 export interface LightboxImage {
@@ -233,7 +233,10 @@ interface State {
   open: Record<string, OpenThread>;
   remote: RemoteStatus | null;
   storage: StorageStatus | null;
+  /** The page on screen, never the settings: it stays as it is while they are open over it. */
   route: Route;
+  /** The section the settings dialog shows, or null while it is closed. */
+  settingsSection: SettingsSection | null;
   filters: Filters;
   projectExpanded: Record<string, boolean>;
   /** The side panel tab on screen, or null while the panel is closed. */
@@ -252,10 +255,10 @@ interface State {
   drafts: Record<string, Draft>;
   outgoing: Record<string, Outgoing>;
   unconfirmedDrafts: Record<string, boolean>;
+  /** Threads whose last message was held back because a terminal has them open too. */
+  openElsewhere: Record<string, boolean>;
   draftNotices: Record<string, DraftNotice>;
   sideQuestions: Record<string, SideQuestion[]>;
-  /** The side panel tab each side answer belongs to, for those asked since the page opened. */
-  sideChats: Record<string, string>;
   authLost: boolean;
   /** Cursor of the newest-first list; null when everything is loaded. */
   threadsCursor: string | null;
@@ -274,9 +277,9 @@ interface State {
   voiceProgress: { stage: string; downloadedBytes: number; totalBytes: number; done: boolean; error: string | null } | null;
 }
 
-export function routeFromLocation(): Route {
-  const path = location.pathname.replace(/\/+$/, "");
-  const query = new URLSearchParams(location.search);
+export function routeFromLocation(at: Pick<Location, "pathname" | "search"> = location): Route {
+  const path = withoutBase(at.pathname).replace(/\/+$/, "");
+  const query = new URLSearchParams(at.search);
   const thread = /^\/t\/(.+)$/.exec(path);
   if (thread) return { view: "thread", threadId: decodeURIComponent(thread[1]!) };
   if (path === "/new") return { view: "new", projectPath: query.get("project"), agentId: query.get("agent") };
@@ -286,6 +289,19 @@ export function routeFromLocation(): Route {
     return { view: "settings", section: SETTINGS_SECTIONS.includes(section) ? section : "general" };
   }
   return { view: "empty" };
+}
+
+/** The page under settings that were opened by their address. */
+const NEW_CONVERSATION: Route = { view: "new", projectPath: null, agentId: null };
+
+function pageFromLocation(at?: Pick<Location, "pathname" | "search">): Route {
+  const route = routeFromLocation(at);
+  return route.view === "settings" ? NEW_CONVERSATION : route;
+}
+
+function settingsFromLocation(): SettingsSection | null {
+  const route = routeFromLocation();
+  return route.view === "settings" ? route.section : null;
 }
 
 function routeToUrl(route: Route) {
@@ -300,7 +316,7 @@ function routeToUrl(route: Route) {
     if (route.agentId) keep.set("agent", route.agentId);
   }
   const search = keep.toString();
-  return `${path}${search ? `?${search}` : ""}`;
+  return `${withBase(path)}${search ? `?${search}` : ""}`;
 }
 
 interface HostRecovery {
@@ -411,7 +427,7 @@ function storedLastThread() {
 /** A launch at the root reopens the thread this browser had open last. The fragment stays: the
  * sign-in token and pairing code are read from it after the store is created. */
 function launchRoute(): Route {
-  const route = routeFromLocation();
+  const route = pageFromLocation();
   const last = recovery ? recovery.threadId : storedLastThread();
   if (route.view !== "empty" || !last) return route;
   if (document.hidden) {
@@ -437,7 +453,6 @@ function resumeDeferred() {
 
 function rememberRoute(route: Route) {
   deferredResume = null;
-  if (route.view === "settings") return;
   const threadId = route.view === "thread" ? route.threadId : null;
   if (resumedThreadId !== threadId) resumedThreadId = null;
   if (recovery) {
@@ -486,7 +501,8 @@ export const useStore = create<State>(() => ({
   open: {},
   remote: null,
   storage: null,
-  route: getDesktopChrome().embeddedCore ? routeFromLocation() : launchRoute(),
+  route: getDesktopChrome().embeddedCore ? pageFromLocation() : launchRoute(),
+  settingsSection: settingsFromLocation(),
   filters: sanitizeFilters(getPrefs().filters),
   projectExpanded: getPrefs().projectExpanded ?? {},
   rightDrawer: initialDrawer(new URLSearchParams(location.search).get("panel")),
@@ -502,9 +518,9 @@ export const useStore = create<State>(() => ({
   drafts: {},
   outgoing: {},
   unconfirmedDrafts: {},
+  openElsewhere: {},
   draftNotices: {},
   sideQuestions: {},
-  sideChats: {},
   authLost: false,
   threadsCursor: null,
   projectCursors: {},
@@ -567,8 +583,8 @@ export function canAskSide(state: Pick<State, "threads" | "open" | "agents">, th
 }
 
 function isThreadVisible(threadId: string) {
-  const route = get().route;
-  return route.view === "thread" && route.threadId === threadId && !document.hidden;
+  const { route, settingsSection } = get();
+  return route.view === "thread" && route.threadId === threadId && !settingsSection && !document.hidden;
 }
 
 const ALERTS = {
@@ -695,9 +711,13 @@ function applyThreadEvent(threadId: string, event: ThreadEvent) {
       patchOpen(threadId, () => ({ queue: event.messages }));
       break;
     case "side_answers": {
-      const sideChats = adoptSideChats(get().open[threadId]?.sideAnswers ?? [], event.answers, get().sideChats);
-      if (sideChats !== get().sideChats) set({ sideChats });
+      const known = new Set(get().open[threadId]?.sideAnswers.map((answer) => answer.id));
       patchOpen(threadId, () => ({ sideAnswers: event.answers }));
+      // An answer takes the place of its question here, not when the request returns.
+      const answered = event.answers.filter((answer) => !known.has(answer.id));
+      patchSideQuestions(threadId, (entries) =>
+        entries.filter((entry) => entry.error !== null || !answered.some((answer) => answer.chat === entry.chat && answer.question === entry.question)),
+      );
       break;
     }
   }
@@ -717,6 +737,13 @@ function handleEvent(event: ServerEvent) {
       }
       patchOpen(threadId, () => ({ seq }));
       applyThreadEvent(threadId, event.data.event);
+      break;
+    }
+    case "thread.side": {
+      const { threadId, chat, answer, step } = event.data;
+      patchSideQuestions(threadId, (entries) =>
+        entries.map((entry) => (entry.chat === chat && entry.error === null ? { ...entry, progress: { answer, step } } : entry)),
+      );
       break;
     }
     case "threads.upserted":
@@ -1208,9 +1235,13 @@ export function startSync() {
       navIndex = 0;
       setNavMax(0);
     }
-    const route = routeFromLocation();
-    set(routePatch(route));
-    if (route.view === "thread") clearUnread(route.threadId);
+    const settingsSection = settingsFromLocation();
+    if (settingsSection) {
+      const page = event.state?.page;
+      set({ ...routePatch(typeof page === "string" ? pageFromLocation(new URL(page, location.origin)) : NEW_CONVERSATION), settingsSection });
+    } else {
+      applyNavigatedRoute(routeFromLocation());
+    }
   });
   const seen = () => {
     if (document.hidden) return;
@@ -1221,8 +1252,10 @@ export function startSync() {
         syncBadge();
       }
     }
-    const route = get().route;
-    if (route.view === "thread" && route.threadId !== keptUnread) clearUnread(route.threadId);
+    const { route, settingsSection } = get();
+    if (route.view === "thread" && route.threadId !== keptUnread && !settingsSection) clearUnread(route.threadId);
+    const limitsReadAt = get().agents.find((agent) => agent.id === PRIMARY_AGENT)?.rateLimitsUpdatedAt;
+    if (limitsReadAt && Date.now() - limitsReadAt > LIMITS_STALE_MS && get().connection === "open") actions.refreshLimits().catch(() => undefined);
   };
   document.addEventListener("visibilitychange", seen);
   document.addEventListener("visibilitychange", reportPresence);
@@ -1333,6 +1366,23 @@ function panelOf(threadId: string): PanelTabs {
 function setPanel(threadId: string, panel: PanelTabs) {
   const active = panel.open ? (panel.tabs.find((tab) => drawerKey(tab) === panel.active) ?? null) : null;
   set({ panels: { ...get().panels, [threadId]: panel }, rightDrawer: active, ...(active ? {} : { panelMaximized: false }) });
+}
+
+function dropPanelTab(threadId: string, key: string) {
+  const panel = panelOf(threadId);
+  const index = panel.tabs.findIndex((tab) => drawerKey(tab) === key);
+  if (index < 0) return;
+  const tabs = panel.tabs.filter((_, position) => position !== index);
+  const closed = panel.tabs[index]!;
+  if (closed.kind === "side" && closed.id) actions.updateDraft(sideDraftKey(closed.id), () => emptyDraft);
+  const neighbour = tabs[Math.min(index, tabs.length - 1)];
+  const active = panel.active === key ? (neighbour ? drawerKey(neighbour) : null) : panel.active;
+  setPanel(threadId, { tabs, active, open: panel.open && tabs.length > 0 });
+}
+
+function patchSideQuestions(threadId: string, patch: (entries: SideQuestion[]) => SideQuestion[]) {
+  const entries = get().sideQuestions[threadId];
+  if (entries?.length) set({ sideQuestions: { ...get().sideQuestions, [threadId]: patch(entries) } });
 }
 
 function shownThreadId() {
@@ -1520,7 +1570,7 @@ function isSideDraft(key: string) {
 function isBlankSideChat(state: State, threadId: string, chat: string) {
   return (
     !(state.sideQuestions[threadId] ?? []).some((entry) => entry.chat === chat) &&
-    !(state.open[threadId]?.sideAnswers ?? []).some((answer) => state.sideChats[answer.id] === chat)
+    !(state.open[threadId]?.sideAnswers ?? []).some((answer) => sideChatOf(answer) === chat)
   );
 }
 
@@ -1739,6 +1789,10 @@ async function submitDraft<T>(
     }
   }
 }
+const sharedThreads = new Set<string>();
+/** Limits older than this are read again when the user comes back to the window. */
+const LIMITS_STALE_MS = 2 * 60_000;
+
 /** Each threads.open gets a generation; a late answer to an older request is dropped. */
 const generations = new Map<string, number>();
 /** Views left while the thread was still loading; close its subscription once the open lands. */
@@ -1785,12 +1839,36 @@ function takeQueued(threadId: string, queueId: string): Promise<ContentBlock[]> 
 }
 
 function applyNavigatedRoute(route: Route) {
-  set(routePatch(route));
+  set({ ...routePatch(route), settingsSection: null });
   if (route.view === "thread") clearUnread(route.threadId);
+}
+
+/** One history entry for a whole visit, whichever sections it goes through. It names the page
+ * underneath, so Back and Forward find both again. */
+function openSettings(section: SettingsSection) {
+  const url = routeToUrl({ view: "settings", section });
+  if (get().settingsSection) {
+    history.replaceState(history.state, "", url);
+  } else {
+    const page = routeToUrl(get().route);
+    navIndex += 1;
+    setNavMax(navIndex);
+    history.pushState({ verreNav: navIndex, page }, "", url);
+  }
+  set({ settingsSection: section, mobileSidebarOpen: false });
 }
 
 export const actions = {
   navigate(route: Route, replace = false) {
+    if (route.view === "settings") {
+      openSettings(route.section);
+      return;
+    }
+    if (replace && get().settingsSection) {
+      // The page changed by itself, for one because its thread was removed. The settings stay open over it.
+      set(routePatch(route));
+      return;
+    }
     const url = routeToUrl(route);
     const currentUrl = `${location.pathname}${location.search}`;
     if (replace) {
@@ -1801,6 +1879,17 @@ export const actions = {
       history.pushState({ verreNav: navIndex }, "", url);
     }
     applyNavigatedRoute(route);
+  },
+
+  /** Back to the page the settings lie over, with nothing left in the history when that page comes right before them. */
+  closeSettings() {
+    const { route, settingsSection } = get();
+    if (!settingsSection) return;
+    set({ settingsSection: null });
+    const url = routeToUrl(route);
+    if (navIndex > 0 && history.state?.page === url) history.back();
+    else history.replaceState({ verreNav: navIndex }, "", url);
+    if (route.view === "thread") clearUnread(route.threadId);
   },
 
   canGoBack() {
@@ -1856,7 +1945,7 @@ export const actions = {
     const threadId = shownThreadId();
     if (!threadId) return;
     if (drawer.kind === "side" && !drawer.id) {
-      actions.openSideChat(threadId, true);
+      actions.startSideChat(threadId, true);
       return;
     }
     const key = drawerKey(drawer);
@@ -1874,16 +1963,7 @@ export const actions = {
 
   closePanelTab(key: string) {
     const threadId = shownThreadId();
-    if (!threadId) return;
-    const panel = panelOf(threadId);
-    const index = panel.tabs.findIndex((tab) => drawerKey(tab) === key);
-    if (index < 0) return;
-    const tabs = panel.tabs.filter((_, position) => position !== index);
-    const closed = panel.tabs[index]!;
-    if (closed.kind === "side" && closed.id) actions.updateDraft(sideDraftKey(closed.id), () => emptyDraft);
-    const neighbour = tabs[Math.min(index, tabs.length - 1)];
-    const active = panel.active === key ? (neighbour ? drawerKey(neighbour) : null) : panel.active;
-    setPanel(threadId, { tabs, active, open: panel.open && tabs.length > 0 });
+    if (threadId) dropPanelTab(threadId, key);
   },
 
   stepPanelTab(delta: 1 | -1) {
@@ -2330,9 +2410,35 @@ export const actions = {
   },
 
   async send(threadId: string, content: ContentBlock[]) {
-    await submitDraft(threadId, threadId, (receipt) =>
-      client().request("threads.send", { threadId, content, ...receipt }),
-    );
+    const force = sharedThreads.has(threadId) ? { force: true } : {};
+    try {
+      await submitDraft(threadId, threadId, (receipt) =>
+        client().request("threads.send", { threadId, content, ...force, ...receipt }),
+      );
+    } catch (error) {
+      if (!(error instanceof RpcFailure && error.code === "open_elsewhere")) throw error;
+      set({ openElsewhere: { ...get().openElsewhere, [threadId]: true } });
+      throw new RpcFailure("cancelled", error.message);
+    }
+  },
+
+  /** Answers the question that a held message asks. `share` sends to the thread from now on, as
+   * long as this window lives, whether or not a terminal has it open. */
+  settleOpenElsewhere(threadId: string, share: boolean) {
+    if (share) sharedThreads.add(threadId);
+    const { [threadId]: _, ...openElsewhere } = get().openElsewhere;
+    set({ openElsewhere });
+  },
+
+  /** Takes the draft along to a fork of the thread. */
+  async continueInCopy(threadId: string) {
+    const draft = get().drafts[threadId];
+    const copy = await actions.forkThread(threadId);
+    if (!copy) return;
+    actions.settleOpenElsewhere(threadId, false);
+    if (!draft) return;
+    actions.updateDraft(copy.thread.id, () => draft);
+    actions.updateDraft(threadId, () => emptyDraft);
   },
 
   async forkThread(
@@ -2381,9 +2487,9 @@ export const actions = {
       set({ outgoing: { ...get().outgoing, [thread.id]: { ...sent, stage: "delivered", after: -1 } } });
       setTimeout(() => patchOutgoing(thread.id, sent.id, null), DELIVERED_MS);
     }
-    const route = get().route;
+    const { route, settingsSection } = get();
     if (route.view === "new" && newDraftKey(route.projectPath) === key) {
-      actions.navigate({ view: "thread", threadId: thread.id });
+      actions.navigate({ view: "thread", threadId: thread.id }, settingsSection !== null);
     } else if (!refs.has(thread.id) && !opening.has(thread.id) && !get().open[thread.id]) {
       void client().request("threads.close", { threadId: thread.id }).catch(() => undefined);
     }
@@ -2528,7 +2634,7 @@ export const actions = {
   },
 
   /** Opens a side question: the one on screen when it can take more, else a new one. Returns its id. */
-  openSideChat(threadId: string, fresh = false): string {
+  startSideChat(threadId: string, fresh = false): string {
     const shown = get().rightDrawer;
     if (shown?.kind === "side" && shown.id && (!fresh || isBlankSideChat(get(), threadId, shown.id))) return shown.id;
     const id = randomId();
@@ -2536,9 +2642,25 @@ export const actions = {
     return id;
   },
 
+  /** Shows a side chat in its tab, with a new one when it was closed. */
+  openSideChat(threadId: string, chatId: string) {
+    if (shownThreadId() !== threadId) actions.navigate({ view: "thread", threadId });
+    actions.openPanel({ kind: "side", id: chatId });
+  },
+
+  /** Deletes a side chat with its answers, and stops the question that still runs in it. */
+  deleteSideChat(threadId: string, chatId: string) {
+    dropPanelTab(threadId, drawerKey({ kind: "side", id: chatId }));
+    patchSideQuestions(threadId, (entries) => entries.filter((entry) => entry.chat !== chatId));
+    client()
+      .request("threads.clearSideAnswers", { threadId, chat: chatId })
+      .then(() => patchOpen(threadId, ({ sideAnswers }) => ({ sideAnswers: sideAnswers.filter((answer) => sideChatOf(answer) !== chatId) })))
+      .catch((error: unknown) => toast.error(errorMessage(error)));
+  },
+
   /** Starts a side question about selected text. Returns the draft it is in. */
   quoteAside(threadId: string, selected: string): string {
-    const key = sideDraftKey(actions.openSideChat(threadId));
+    const key = sideDraftKey(actions.startSideChat(threadId));
     actions.updateDraft(key, (draft) => {
       const { text, quotes } = insertQuote(draft, draft.text.length, draft.text.length, selected);
       return { ...draft, text, quotes };
@@ -2558,33 +2680,31 @@ export const actions = {
 
   /** Takes away a side question that failed. */
   dismissSideQuestion(threadId: string, id: number) {
-    const left = (get().sideQuestions[threadId] ?? []).filter((entry) => entry.id !== id);
-    set({ sideQuestions: { ...get().sideQuestions, [threadId]: left } });
+    patchSideQuestions(threadId, (entries) => entries.filter((entry) => entry.id !== id));
+  },
+
+  stopSide(threadId: string, chat: string) {
+    client()
+      .request("threads.stopSideQuestion", { threadId, chat })
+      .catch((error: unknown) => toast.error(errorMessage(error)));
   },
 
   askSide(threadId: string, chat: string, question: string) {
     const earlier = get().sideQuestions[threadId] ?? [];
     const id = ++sideQuestionSeq;
-    set({ sideQuestions: { ...get().sideQuestions, [threadId]: [...earlier, { id, chat, question, error: null }] } });
-    const settle = (error: string | null) => {
-      const settled = (get().sideQuestions[threadId] ?? []).flatMap((entry) =>
-        entry.id !== id ? [entry] : error === null ? [] : [{ ...entry, error }],
-      );
-      set({ sideQuestions: { ...get().sideQuestions, [threadId]: settled } });
-    };
+    const asked: SideQuestion = { id, chat, question, askedAt: Date.now(), error: null, progress: null };
+    set({ sideQuestions: { ...get().sideQuestions, [threadId]: [...earlier, asked] } });
     client()
-      .request("threads.sideQuestion", { threadId, question })
-      .then(({ answer }) => {
-        const answered = (sides: SideAnswer[]) => sides.findLast((side) => side.question === question && side.answer === answer && !get().sideChats[side.id]);
-        // The core reports the answer it kept just before this. Older ones keep none.
-        patchOpen(threadId, ({ sideAnswers }) =>
-          answered(sideAnswers) ? {} : { sideAnswers: [...sideAnswers, { id: `local:${id}`, ts: Date.now(), question, answer }] },
-        );
-        const kept = answered(get().open[threadId]?.sideAnswers ?? []);
-        if (kept) set({ sideChats: { ...get().sideChats, [kept.id]: chat } });
-        settle(null);
+      .request("threads.sideQuestion", { threadId, question, chat })
+      .then((side) => {
+        patchOpen(threadId, ({ sideAnswers }) => (sideAnswers.some((answer) => answer.id === side.id) ? {} : { sideAnswers: [...sideAnswers, side] }));
+        actions.dismissSideQuestion(threadId, id);
       })
-      .catch((error: unknown) => settle(errorMessage(error)));
+      .catch((error: unknown) => {
+        const stopped = error instanceof RpcFailure && error.code === "cancelled";
+        const reason = stopped ? translate(resolvedLanguage(usePrefs.getState().language), "item.stop.cancelled") : errorMessage(error);
+        patchSideQuestions(threadId, (entries) => entries.map((entry) => (entry.id === id ? { ...entry, error: reason } : entry)));
+      });
   },
 
   async rewindFiles(threadId: string, userMessageId: string, dryRun: boolean): Promise<RewindFilesResult> {
@@ -2679,6 +2799,12 @@ export const actions = {
     } finally {
       set({ loadingMore: false });
     }
+  },
+
+  /** Asks what the account has left. The core reuses a reading of the last seconds. */
+  async refreshLimits() {
+    const agent = await client().request("agents.refreshLimits", { agentId: PRIMARY_AGENT });
+    set({ agents: get().agents.map((known) => (known.id === agent.id ? agent : known)) });
   },
 
   refreshAgents() {

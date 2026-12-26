@@ -9,6 +9,7 @@ import { diffRows, knowsLines } from "../drawer/review/diffRows";
 import { OpenFileButton } from "../OpenFileButton";
 import { diffStats } from "./diffLines";
 import { useHighlighter } from "./highlight";
+import { Markdown } from "./Markdown";
 import { useThreadCwd } from "./threadContext";
 import { promptFolder } from "./workSteps";
 
@@ -77,6 +78,15 @@ export function JsonBlock({ label, value }: { label: string; value: JsonValue })
       ) : (
         <pre className={cn(mono, "max-h-64 overflow-auto whitespace-pre-wrap break-words px-3 py-2 text-secondary-foreground")}>{text}</pre>
       )}
+    </div>
+  );
+}
+
+/** What the agent itself shows for a step, set off by a bar. */
+export function MarkdownBlock({ text }: { text: string }) {
+  return (
+    <div data-quote-source className="max-h-96 min-w-0 overflow-auto border-s-4 border-muted ps-4 text-sm text-foreground">
+      <Markdown text={text} />
     </div>
   );
 }

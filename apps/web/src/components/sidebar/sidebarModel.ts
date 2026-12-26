@@ -29,6 +29,11 @@ export type ProjectRef = Pick<Project, "path" | "name" | "exists" | "pinned" | "
 export type RowStatus = "input" | "error" | "running" | "unread";
 export type HeadingId = "swarms" | "pinned" | "projects" | "quick" | "older" | "missing" | "archived";
 
+/** How deep a row's text sits: at the heading, under a folder, or under another conversation. The row
+ * itself always takes the whole width. */
+export type Indent = 0 | 1 | 2;
+export const INDENTS = ["ps-2", "ps-[30px]", "ps-[46px]"] as const;
+
 interface RowBase {
   key: string;
   gap?: number;
@@ -40,11 +45,11 @@ export type SidebarRow = RowBase &
     | { kind: "swarm"; swarm: SwarmSummary }
     | { kind: "swarmError"; message: string }
     | { kind: "project"; project: ProjectRef; suffix?: string; collapsed: boolean; status: RowStatus | null }
-    | { kind: "thread"; thread: ThreadSummary; context?: string; childrenOpen: boolean; /** Set for a linked child listed under its parent. */ parentId?: string }
-    | { kind: "more"; path: string; /** How many rows the next click adds; 0 folds the list again. */ step: number }
+    | { kind: "thread"; thread: ThreadSummary; indent: Indent; context?: string; childrenOpen: boolean; /** Set for a linked child listed under its parent. */ parentId?: string }
+    | { kind: "more"; path: string; indent: Indent; /** How many rows the next click adds; 0 folds the list again. */ step: number }
     | { kind: "subgroup"; group: string; count: number; open: boolean }
     | { kind: "loadall" }
-    | { kind: "empty"; text: MessageKey; indent: 0 | 1 | 2 }
+    | { kind: "empty"; text: MessageKey; indent: Indent }
   );
 
 export function rowHeight(row: SidebarRow) {
@@ -355,28 +360,29 @@ export function buildRows(input: RowInput): SidebarRow[] {
     return open;
   };
 
-  const pushMore = (path: string, total: number, shown: number, base: number) => {
+  const pushMore = (path: string, total: number, shown: number, base: number, indent: Indent) => {
     const step = moreStep(total, shown, base, input.extra[path] ?? 0);
-    if (step !== null) rows.push({ kind: "more", key: `m:${path}`, path, step });
+    if (step !== null) rows.push({ kind: "more", key: `m:${path}`, path, indent, step });
   };
 
   const pushThread = (thread: ThreadSummary, section: string, context?: string) => {
+    const indent = section === "project" ? 1 : 0;
     const childrenOpen = thread.childCount > 0 && !!input.childrenOpen[thread.id];
-    rows.push({ kind: "thread", key: `${section}:${thread.id}`, thread, context, childrenOpen });
+    rows.push({ kind: "thread", key: `${section}:${thread.id}`, thread, indent, context, childrenOpen });
     if (!childrenOpen) return;
     const children = input.childrenOf.get(thread.id) ?? [];
     if (children.length === 0) {
-      rows.push({ kind: "empty", key: `ce:${section}:${thread.id}`, text: input.childrenLoading[thread.id] ? "common.loading" : "drawer.noChildren", indent: 2 });
+      rows.push({ kind: "empty", key: `ce:${section}:${thread.id}`, text: input.childrenLoading[thread.id] ? "common.loading" : "drawer.noChildren", indent: indent === 0 ? 1 : 2 });
     }
     for (const child of children) {
-      rows.push({ kind: "thread", key: `c:${section}:${thread.id}:${child.id}`, thread: child, childrenOpen: false, parentId: thread.id });
+      rows.push({ kind: "thread", key: `c:${section}:${thread.id}:${child.id}`, thread: child, indent: indent === 0 ? 1 : 2, childrenOpen: false, parentId: thread.id });
     }
   };
 
   const pushThreads = (list: ThreadSummary[], section: string, path: string, context?: (thread: ThreadSummary) => string | undefined) => {
     const shown = limitRows(list, THREADS_SHOWN + (input.extra[path] ?? 0), keep);
     for (const thread of shown) pushThread(thread, section, context?.(thread));
-    pushMore(path, list.length, shown.length, THREADS_SHOWN);
+    pushMore(path, list.length, shown.length, THREADS_SHOWN, section === "project" ? 1 : 0);
   };
 
   const folderName = (thread: ThreadSummary) => (groups.isQuickChat(thread.cwd) ? input.quickChatsName : basename(thread.cwd) || undefined);
@@ -438,7 +444,7 @@ export function buildRows(input: RowInput): SidebarRow[] {
     if (heading("swarms", input.swarms.length, true)) {
       const shown = limitRows(input.swarms, SWARMS_SHOWN + (input.extra[SWARMS_KEY] ?? 0), (swarm) => swarm.sessionId === input.activeSwarm);
       for (const swarm of shown) rows.push({ kind: "swarm", key: `s:${swarm.sessionId}`, swarm });
-      pushMore(SWARMS_KEY, input.swarms.length, shown.length, SWARMS_SHOWN);
+      pushMore(SWARMS_KEY, input.swarms.length, shown.length, SWARMS_SHOWN, 0);
     }
   } else if (input.swarmError && heading("swarms", 0, true)) {
     rows.push({ kind: "swarmError", key: "swarmError", message: input.swarmError });

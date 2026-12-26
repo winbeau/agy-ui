@@ -1,3 +1,5 @@
+import type { AgentIdParams } from "./bindings/AgentIdParams";
+import type { AgentInfo } from "./bindings/AgentInfo";
 import type { AgentMentionsParams } from "./bindings/AgentMentionsParams";
 import type { AgentMentionsResult } from "./bindings/AgentMentionsResult";
 import type { AgentOptionsParams } from "./bindings/AgentOptionsParams";
@@ -85,8 +87,10 @@ import type { ThreadRespondParams } from "./bindings/ThreadRespondParams";
 import type { ThreadResult } from "./bindings/ThreadResult";
 import type { ThreadRewindFilesParams } from "./bindings/ThreadRewindFilesParams";
 import type { ThreadRollbackParams } from "./bindings/ThreadRollbackParams";
+import type { SideAnswer } from "./bindings/SideAnswer";
+import type { ThreadClearSideAnswersParams } from "./bindings/ThreadClearSideAnswersParams";
 import type { ThreadSideQuestionParams } from "./bindings/ThreadSideQuestionParams";
-import type { ThreadSideQuestionResult } from "./bindings/ThreadSideQuestionResult";
+import type { ThreadStopSideQuestionParams } from "./bindings/ThreadStopSideQuestionParams";
 import type { ThreadSendParams } from "./bindings/ThreadSendParams";
 import type { ThreadSetOptionParams } from "./bindings/ThreadSetOptionParams";
 import type { ThreadStartParams } from "./bindings/ThreadStartParams";
@@ -115,6 +119,7 @@ export interface Methods {
   "app.ping": [Empty, Empty];
   "agents.list": [Empty, AgentsResult];
   "agents.refresh": [Empty, AgentsResult];
+  "agents.refreshLimits": [AgentIdParams, AgentInfo];
   "agents.authenticate": [AuthenticateParams, AuthenticateResult];
   "agents.options": [AgentOptionsParams, AgentOptionsResult];
   "agents.mentions": [AgentMentionsParams, AgentMentionsResult];
@@ -147,8 +152,9 @@ export interface Methods {
   "threads.raw": [ThreadRawParams, ThreadRawResult];
   "threads.rollback": [ThreadRollbackParams, ThreadOpenResult];
   "threads.rewindFiles": [ThreadRewindFilesParams, RewindFilesResult];
-  "threads.sideQuestion": [ThreadSideQuestionParams, ThreadSideQuestionResult];
-  "threads.clearSideAnswers": [ThreadIdParams, Empty];
+  "threads.sideQuestion": [ThreadSideQuestionParams, SideAnswer];
+  "threads.stopSideQuestion": [ThreadStopSideQuestionParams, Empty];
+  "threads.clearSideAnswers": [ThreadClearSideAnswersParams, Empty];
   "threads.backgroundTasks": [ThreadIdParams, BackgroundTasksResult];
   "terminal.open": [TerminalOpenParams, TerminalInfo];
   "terminal.write": [TerminalWriteParams, Empty];

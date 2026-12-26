@@ -67,6 +67,8 @@ export function cellOutline({ x, y }: Point) {
 
 export interface Seat extends Point {
   scale: number;
+  /** How many letters of a name fit below it; none in a crowded cell. */
+  letters: number;
 }
 
 /** How many bees fit beside each other in each row of a cell, from roomy to crowded. */
@@ -75,6 +77,9 @@ const SEATING: { rows: number[]; pitch: Point; scale: number }[] = [
   { rows: [4, 3, 2], pitch: { x: 44, y: 38 }, scale: 0.75 },
   { rows: [5, 5, 4], pitch: { x: 34, y: 32 }, scale: 0.6 },
 ];
+/** By the size of the row; two in a row sit further apart, so that both names fit. */
+const LETTERS = [0, 24, 15, 10];
+const PAIR_PITCH = 84;
 
 /** Places for `count` bees below a cell's title, relative to its centre. More than fit are only
  * counted. */
@@ -90,7 +95,12 @@ export function seats(count: number): { seats: Seat[]; hidden: number } {
   const top = 16 - ((rows.length - 1) / 2) * plan.pitch.y;
   return {
     seats: rows.flatMap((size, row) =>
-      Array.from({ length: size }, (_, index) => ({ x: (index - (size - 1) / 2) * plan.pitch.x, y: top + row * plan.pitch.y, scale: plan.scale })),
+      Array.from({ length: size }, (_, index) => ({
+        x: (index - (size - 1) / 2) * (plan.scale === 1 && size === 2 ? PAIR_PITCH : plan.pitch.x),
+        y: top + row * plan.pitch.y,
+        scale: plan.scale,
+        letters: plan.scale === 1 ? LETTERS[size]! : 0,
+      })),
     ),
     hidden: Math.max(0, left),
   };
@@ -199,26 +209,31 @@ export function waitingOn(overview: SwarmOverview, members: SwarmMember[], messa
   });
 }
 
-export interface MentionEdge {
-  from: string;
-  to: string;
+/** Two members and how often each called on the other. */
+export interface MentionPair {
+  a: string;
+  b: string;
+  fromA: number;
+  fromB: number;
   count: number;
 }
 
-/** Who called on whom, and how often. Posts to everyone would connect all with all, so they are left out. */
-export function mentionEdges(messages: SwarmMessage[], names: ReadonlySet<string>): MentionEdge[] {
-  const edges = new Map<string, MentionEdge>();
+/** Who calls on whom, and how often. Posts to everyone would connect all with all, so they are left out. */
+export function mentionPairs(messages: SwarmMessage[], names: ReadonlySet<string>): MentionPair[] {
+  const pairs = new Map<string, MentionPair>();
   for (const { agent, mentions } of messages) {
     if (!names.has(agent)) continue;
     for (const to of recipientsOf(mentions, agent, names)) {
       if (to === EVERYONE) continue;
-      const key = `${agent} ${to}`;
-      const edge = edges.get(key);
-      if (edge) edge.count += 1;
-      else edges.set(key, { from: agent, to, count: 1 });
+      const known = pairs.get(`${agent} ${to}`) ?? pairs.get(`${to} ${agent}`);
+      const pair = known ?? { a: agent, b: to, fromA: 0, fromB: 0, count: 0 };
+      if (!known) pairs.set(`${agent} ${to}`, pair);
+      if (pair.a === agent) pair.fromA += 1;
+      else pair.fromB += 1;
+      pair.count += 1;
     }
   }
-  return [...edges.values()];
+  return [...pairs.values()];
 }
 
 /** Time from the first to the last post that carries one. */

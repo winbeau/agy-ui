@@ -1,16 +1,39 @@
 import { expect, it } from "vitest";
-import { adoptSideChats } from "./sideChats";
+import { sideChatList } from "./sideChats";
 
-const answer = (id: string, question = "why?", text = "because") => ({ id, ts: 1, question, answer: text });
+const answer = (id: string, ts: number, question: string, chat?: string) => ({ id, ts, question, answer: "because", ...(chat ? { chat } : {}) });
+const asked = (chat: string, askedAt: number, question: string, error: string | null = null) => ({ chat, askedAt, question, error });
 
-it("keeps an answer in its tab when the core gives it its own id", () => {
-  const chats = { "local:1": "tab" };
-  expect(adoptSideChats([answer("local:1")], [answer("old", "what?"), answer("a1")], chats)).toEqual({ "local:1": "tab", a1: "tab" });
-  expect(adoptSideChats([answer("a1")], [answer("a1"), answer("a2")], { a1: "tab" })).toEqual({ a1: "tab" });
-  expect(adoptSideChats([], [answer("a1")], chats)).toBe(chats);
+it("lists the side chats of a thread, newest activity first", () => {
+  const answers = [answer("1", 10, "First?", "a"), answer("2", 20, "Other?", "b"), answer("3", 30, "And then?", "a")];
+  expect(sideChatList(answers, [])).toEqual([
+    { id: "a", title: "First?", count: 2, updatedAt: 30, running: false },
+    { id: "b", title: "Other?", count: 1, updatedAt: 20, running: false },
+  ]);
+  expect(sideChatList([], [])).toEqual([]);
 });
 
-it("tells the same question asked in two tabs apart", () => {
-  const chats = { "local:1": "one", "local:2": "two" };
-  expect(adoptSideChats([answer("local:1"), answer("local:2")], [answer("a"), answer("b")], chats)).toMatchObject({ a: "one", b: "two" });
+it("treats an answer recorded without a chat as a chat of its own, which can go on", () => {
+  const answers = [answer("old", 10, "Why?"), answer("older", 5, "Why?"), answer("new", 20, "So?", "old")];
+  expect(sideChatList(answers, []).map(({ id, title, count }) => [id, title, count])).toEqual([
+    ["old", "Why?", 2],
+    ["older", "Why?", 1],
+  ]);
+});
+
+it("includes questions that have no answer yet", () => {
+  const list = sideChatList([answer("1", 10, "First?", "a")], [asked("b", 40, "Still running?"), asked("a", 50, "Failed?", "overloaded")]);
+  expect(list).toEqual([
+    { id: "a", title: "First?", count: 2, updatedAt: 50, running: false },
+    { id: "b", title: "Still running?", count: 1, updatedAt: 40, running: true },
+  ]);
+  expect(sideChatList([answer("1", 10, "First?", "a")], [asked("a", 60, "More?")])[0]).toMatchObject({ title: "First?", count: 2, updatedAt: 60, running: true });
+});
+
+it("names a side chat by its first question on one line, without the command or a quote", () => {
+  const title = (question: string) => sideChatList([answer("1", 1, question)], [])[0]!.title;
+  expect(title("/btw  what is\n  this?")).toBe("what is this?");
+  expect(title("/btwx stays")).toBe("/btwx stays");
+  expect(title("> quoted text\n\nWhat does it mean?")).toBe("What does it mean?");
+  expect(title("> only a quote")).toBe("only a quote");
 });

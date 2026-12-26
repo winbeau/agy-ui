@@ -15,13 +15,12 @@
 
 :root {
   --app-scrollbar-width: 6px;
+  /* Room a scrollbar takes from its box; on touch screens it lies over the content. */
+  --scroller-gutter: var(--app-scrollbar-width);
   --app-scrollbar-thumb: rgb(217 217 217);
   --app-scrollbar-thumb-hover: rgb(191 191 191);
   --control-radius: 0.5rem;
   --sidebar-row-content-inset: 0.625rem;
-  --glass-blur: 12px;
-  --glass-opacity: 80%;
-  --glass-saturation: 1.14;
   --workspace-topbar-height: 40px;
   --sidebar-width: 280px;
   --sheet-gap: 8px;
@@ -37,12 +36,16 @@
   }
 
   @variant dark {
-    --app-scrollbar-thumb: rgb(255 255 255 / 36%);
-    --app-scrollbar-thumb-hover: rgb(255 255 255 / 45%);
-    --glass-blur: 16px;
-    --glass-saturation: 1.08;
+    --app-scrollbar-thumb: rgb(255 255 255 / 20%);
+    --app-scrollbar-thumb-hover: rgb(255 255 255 / 32%);
     --composer-outline: color-mix(in srgb, var(--foreground) 6%, transparent);
     --composer-highlight: color-mix(in srgb, var(--foreground) 3%, transparent);
+  }
+}
+
+@media (hover: none) {
+  :root {
+    --scroller-gutter: 0px;
   }
 }
 
@@ -83,10 +86,10 @@
   --font-sans: "Google Sans Flex Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Microsoft YaHei UI", "PingFang SC", sans-serif;
   --font-mono: "Google Sans Code Variable", "JetBrains Mono", "SF Mono", "SFMono-Regular", Menlo, Consolas, "Cascadia Mono", "Liberation Mono", "Microsoft YaHei UI", "PingFang SC", monospace;
   --font-serif: "Iowan Old Style", "Georgia", "Noto Serif SC", "Songti SC", "STSong", serif;
-  --font-weight-normal: 350;
-  --font-weight-medium: 450;
-  --font-weight-semibold: 550;
-  --font-weight-bold: 650;
+  --font-weight-normal: 380;
+  --font-weight-medium: 480;
+  --font-weight-semibold: 580;
+  --font-weight-bold: 680;
 }
 
 @theme inline {
@@ -321,23 +324,13 @@
   }
 }
 
-@utility surface-glass {
-  background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-}
-
-@utility dropdown-glass {
-  background: color-mix(in srgb, var(--popover) 94%, transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+@utility surface-popover {
+  background: var(--popover);
   border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 
-@utility dialog-glass {
-  background: color-mix(in srgb, var(--background) 92%, transparent);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+@utility surface-dialog {
+  background: var(--background);
   border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
   box-shadow: 0 24px 64px -24px rgb(0 0 0 / 45%);
 
@@ -350,9 +343,7 @@
 }
 
 @utility dialog-backdrop {
-  background: color-mix(in srgb, var(--background) 60%, transparent);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  background: rgb(0 0 0 / 32%);
 }
 
 @keyframes live-tool-shine {
@@ -441,8 +432,6 @@ body {
   font-family: var(--font-sans);
   font-weight: var(--font-weight-normal);
   font-variant-ligatures: no-contextual;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -488,9 +477,27 @@ kbd,
   background-color: transparent !important;
 }
 
-/* The list of conversations shows its scrollbar only to a pointer that is over it. */
-[data-sidebar-scroller]:not(:hover)::-webkit-scrollbar-thumb {
-  background: transparent;
+/* The list of conversations scrolls without a scrollbar. */
+[data-sidebar-scroller] {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* A scrollbar shows to a pointer over what it scrolls. */
+@media (hover: hover) {
+  *:not(:hover)::-webkit-scrollbar-thumb {
+    background: transparent;
+  }
+}
+
+/* Keeps a scrollbar clear of the round corners of the box it scrolls. */
+@utility scrollbar-inset {
+  &::-webkit-scrollbar-track {
+    margin-block: 14px;
+  }
 }
 
 /* Paper texture: a faint static grain over the whole window, never intercepting input. */
@@ -525,23 +532,13 @@ html.dark[data-paper-grain="true"]::after {
 .chat-prose :is(pre, code, kbd, .font-mono) {
   font-family: var(--font-mono);
 }
-@keyframes caret-blink {
+@keyframes mark-fade {
   50% {
+    opacity: 1;
+  }
+  to {
     opacity: 0;
   }
-}
-.chat-markdown.streaming > :last-child:not(ol):not(ul)::after,
-.chat-markdown.streaming > :is(ol, ul):last-child li:last-child:not(:has(> :is(p, ol, ul):last-child))::after,
-.chat-markdown.streaming > :is(ol, ul):last-child li:last-child > p:last-child::after {
-  content: "";
-  display: inline-block;
-  width: 0.45em;
-  height: 1em;
-  margin-inline-start: 2px;
-  vertical-align: -0.15em;
-  border-radius: 1px;
-  background: color-mix(in srgb, currentcolor 55%, transparent);
-  animation: caret-blink 1s steps(1) infinite;
 }
 .chat-markdown > :first-child {
   margin-top: 0;

@@ -1,3 +1,5 @@
+import { withBase } from "~/lib/basePath";
+
 const TARGET_SAMPLE_RATE = 16_000;
 const PREROLL_CHUNKS = 4; // ~340 ms at 48 kHz / 4096 samples so soft first syllables ("不要") are preserved
 const TAIL_KEEP_CHUNKS = 4; // ~340 ms trailing audio kept after speech so soft sentence endings are preserved
@@ -148,7 +150,7 @@ async function audioTap(ctx: AudioContext, receive: (samples: Float32Array) => v
 async function workletNode(ctx: AudioContext): Promise<AudioWorkletNode | null> {
   if (!ctx.audioWorklet) return null;
   try {
-    await ctx.audioWorklet.addModule("/recorder-worklet.js");
+    await ctx.audioWorklet.addModule(withBase("/recorder-worklet.js"));
     return new AudioWorkletNode(ctx, "verre-recorder", { channelCount: 1, channelCountMode: "explicit" });
   } catch {
     return null;

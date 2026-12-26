@@ -1,81 +1,117 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { SwarmMember, SwarmMessage } from "~/api/types";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
-import { GraphBee } from "./GraphBee";
-import { mentionEdges, type Point, wrapText } from "./graphModel";
+import { GraphBee, type LabelSide } from "./GraphBee";
+import { mentionPairs, type Point, wrapText } from "./graphModel";
 import { isCoordinator } from "./overviewModel";
 
-const ROOM_PER_BEE = 62;
-const MIN_RADIUS = 130;
+const ROOM_PER_BEE = 60;
+const MIN_RADIUS = 120;
+/** Room around the circle for the bees and their names. */
+const MARGIN = { x: 108, y: 44 };
+/** Lines start this far from the middle of a bee. */
+const INSET = 25;
+/** How far lines bend towards the middle of the circle, which keeps them off the bees between. */
+const PULL = 0.42;
 
-/** Who calls on whom: members on a circle, joined by arcs that grow heavier with every mention. */
+function towards(from: Point, to: Point, distance: number): Point {
+  const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+  return { x: from.x + ((to.x - from.x) / length) * distance, y: from.y + ((to.y - from.y) / length) * distance };
+}
+
+function curve(a: Point, b: Point) {
+  const bend = { x: ((a.x + b.x) / 2) * PULL, y: ((a.y + b.y) / 2) * PULL };
+  const start = towards(a, bend, INSET);
+  const end = towards(b, bend, INSET);
+  return `M${start.x.toFixed(1)} ${start.y.toFixed(1)}Q${bend.x.toFixed(1)} ${bend.y.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
+}
+
+/** Names stand outside the circle, where no line runs. */
+function labelSide(angle: number): LabelSide {
+  if (Math.abs(Math.cos(angle)) < 0.3) return Math.sin(angle) < 0 ? "above" : "below";
+  return Math.cos(angle) < 0 ? "left" : "right";
+}
+
+/** Who calls on whom: members on a circle, joined by lines that grow heavier with every mention.
+ * Pointing at a member leaves only its own lines. */
 export function MentionMap({ members, messages, shown, onOpen }: { members: SwarmMember[]; messages: SwarmMessage[]; shown: number | null; onOpen: (name: string) => void }) {
   const t = useT();
-  const all = useMemo(() => mentionEdges(messages, new Set(members.map((member) => member.name))), [members, messages]);
+  const names = useMemo(() => new Set(members.map((member) => member.name)), [members]);
+  const all = useMemo(() => mentionPairs(messages, names), [messages, names]);
   /** Members keep their places while a replay runs. */
   const ring = useMemo(() => {
-    const active = new Set(all.flatMap((edge) => [edge.from, edge.to]));
+    const active = new Set(all.flatMap((pair) => [pair.a, pair.b]));
     return members.filter((member) => active.has(member.name) || (!member.killed && member.lastPost));
   }, [all, members]);
-  const edges = useMemo(() => (shown === null ? all : mentionEdges(messages.slice(0, shown), new Set(members.map((member) => member.name)))), [all, members, messages, shown]);
+  const pairs = useMemo(() => (shown === null ? all : mentionPairs(messages.slice(0, shown), names)), [all, messages, names, shown]);
+  const [pointed, setPointed] = useState<string | null>(null);
   const current = shown ? messages[shown - 1] : undefined;
 
   const radius = Math.max(MIN_RADIUS, (ring.length * ROOM_PER_BEE) / (2 * Math.PI));
-  const places = new Map<string, Point>(
+  const places = new Map(
     ring.map((member, index) => {
       const angle = (index / Math.max(1, ring.length)) * 2 * Math.PI - Math.PI / 2;
-      return [member.name, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius }];
+      return [member.name, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, side: labelSide(angle) }];
     }),
   );
-  const heaviest = Math.max(1, ...edges.map((edge) => edge.count));
-  const present = new Set(edges.flatMap((edge) => [edge.from, edge.to]));
-  const reach = radius + 44;
+  const heaviest = Math.max(1, ...pairs.map((pair) => pair.count));
+  const present = new Set(pairs.flatMap((pair) => [pair.a, pair.b]));
+  const width = 2 * (radius + MARGIN.x);
+  const height = 2 * (radius + MARGIN.y);
 
   if (ring.length === 0) return <p className="py-10 text-center text-sm text-muted-foreground">{t("swarm.noMessages")}</p>;
+
+  const lines = pairs.map((pair) => {
+    const { a, b } = pair;
+    const spoken = !!current && ((current.agent === a && current.mentions.includes(b)) || (current.agent === b && current.mentions.includes(a)));
+    return { ...pair, lit: pointed ? pointed === a || pointed === b : spoken };
+  });
+  const partners = new Set(lines.flatMap(({ a, b, lit }) => (lit ? [a, b] : [])));
+  const quiet = pointed !== null || partners.size > 0;
   return (
-    <svg role="group" aria-label={t("swarm.mentions")} viewBox={`${-reach} ${-reach} ${reach * 2} ${reach * 2}`} style={{ maxWidth: reach * 2 }} className="mx-auto block w-full font-sans">
-      <defs>
-        <marker id="swarm-mentions" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
-          <path d="M0 0L8 4L0 8Z" className="fill-muted-foreground" />
-        </marker>
-      </defs>
-      {edges.map(({ from, to, count }) => {
-        const a = places.get(from)!;
-        const b = places.get(to)!;
-        const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-        const inset = { x: ((b.x - a.x) / length) * 24, y: ((b.y - a.y) / length) * 24 };
-        /** Bends to one side, so the arcs of a pair that call on each other stay apart. */
-        const bend = { x: (a.x + b.x) / 2 - (b.y - a.y) * 0.12, y: (a.y + b.y) / 2 + (b.x - a.x) * 0.12 };
-        const now = current?.agent === from && current.mentions.includes(to);
-        return (
+    <svg
+      role="group"
+      aria-label={t("swarm.mentions")}
+      viewBox={`${-width / 2} ${-height / 2} ${width} ${height}`}
+      style={{ maxWidth: width }}
+      className="mx-auto block w-full font-sans"
+    >
+      {lines
+        .toSorted((left, right) => Number(left.lit) - Number(right.lit))
+        .map(({ a, b, count, fromA, fromB, lit }) => (
           <path
-            key={`${from} ${to}`}
-            d={`M${a.x + inset.x} ${a.y + inset.y}Q${bend.x} ${bend.y} ${b.x - inset.x} ${b.y - inset.y}`}
-            strokeWidth={1 + (count / heaviest) * 3}
+            key={`${a} ${b}`}
+            d={curve(places.get(a)!, places.get(b)!)}
+            strokeWidth={1 + (count / heaviest) * 2.5}
             strokeLinecap="round"
-            markerEnd="url(#swarm-mentions)"
-            className={cn("fill-none", now ? "stroke-info" : "stroke-foreground/25")}
+            strokeOpacity={lit ? 0.8 : (0.14 + (count / heaviest) * 0.3) * (quiet ? 0.4 : 1)}
+            className={cn("fill-none transition-[stroke-opacity] duration-150", lit ? "stroke-info" : "stroke-foreground")}
           >
-            <title>{`@${from} → @${to} · ${count}`}</title>
+            <title>{[fromA && `@${a} → @${b} · ${fromA}`, fromB && `@${b} → @${a} · ${fromB}`].filter(Boolean).join("\n")}</title>
           </path>
+        ))}
+      {ring.map(({ name, killed, ...member }) => {
+        const { side, ...at } = places.get(name)!;
+        const absent = shown !== null && !present.has(name) && current?.agent !== name;
+        return (
+          <GraphBee
+            key={name}
+            name={name}
+            label={wrapText(name, 16, 1)[0]!}
+            labelSide={side}
+            at={at}
+            scale={2}
+            crown={isCoordinator({ name, killed, ...member })}
+            tone="quiet"
+            retired={killed}
+            faint={absent || (pointed !== null && pointed !== name && !partners.has(name))}
+            speaking={current?.agent === name}
+            onOpen={onOpen}
+            onPoint={setPointed}
+          />
         );
       })}
-      {ring.map((member) => (
-        <GraphBee
-          key={member.name}
-          name={member.name}
-          label={wrapText(member.name, 12, 1)[0]!}
-          at={places.get(member.name)!}
-          scale={2}
-          crown={isCoordinator(member)}
-          tone="quiet"
-          retired={member.killed}
-          faint={shown !== null && !present.has(member.name) && current?.agent !== member.name}
-          speaking={current?.agent === member.name}
-          onOpen={onOpen}
-        />
-      ))}
     </svg>
   );
 }

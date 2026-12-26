@@ -52,16 +52,32 @@ export function Spinner({ className, ...props }: React.ComponentProps<typeof Loa
   return <LoaderCircleIcon role="status" className={cn("size-4 animate-spin", className)} {...props} />;
 }
 
+const RING_TONES = { error: "stroke-error", warning: "stroke-warning", success: "stroke-success", neutral: "stroke-muted-foreground" } as const;
+const RING_RADIUS = 6;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+
+/** A share of something as a small ring that fills clockwise. */
+export function Ring({ percent, tone, className }: { percent: number; tone: keyof typeof RING_TONES; className?: string }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" strokeWidth="2.25" aria-hidden className={cn("shrink-0 -rotate-90", className)}>
+      <circle cx="8" cy="8" r={RING_RADIUS} className="stroke-muted-foreground/30 dark:stroke-muted-foreground/25" />
+      {percent > 0 ? (
+        <circle cx="8" cy="8" r={RING_RADIUS} strokeLinecap="round" strokeDasharray={RING_LENGTH} strokeDashoffset={RING_LENGTH * (1 - percent / 100)} className={RING_TONES[tone]} />
+      ) : null}
+    </svg>
+  );
+}
+
 export function Switch({ className, ...props }: SwitchPrimitive.Root.Props) {
   return (
     <SwitchPrimitive.Root
       className={cn(
-        "inline-flex h-[calc(var(--thumb-size)+2px)] w-[calc(var(--thumb-size)*2-2px)] shrink-0 cursor-pointer items-center rounded-full p-[2px] outline-none transition-[background-color,box-shadow] duration-200 [--thumb-size:--spacing(5)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-checked:bg-primary data-unchecked:bg-input data-disabled:cursor-not-allowed data-disabled:opacity-64 sm:[--thumb-size:--spacing(4)]",
+        "inline-flex h-[calc(var(--thumb-size)*1.5)] w-[calc(var(--thumb-size)*2.75)] shrink-0 cursor-pointer items-center rounded-full p-[calc(var(--thumb-size)/4)] outline-none transition-[background-color,box-shadow] duration-200 [--thumb-size:--spacing(4)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-checked:bg-primary data-unchecked:bg-input data-disabled:cursor-not-allowed data-disabled:opacity-64",
         className,
       )}
       {...props}
     >
-      <SwitchPrimitive.Thumb className="pointer-events-none block size-[calc(var(--thumb-size)-2px)] shrink-0 rounded-(--thumb-size) bg-background shadow-sm/5 [transition:translate_.15s] data-checked:translate-x-[calc(var(--thumb-size)-4px)] dark:data-unchecked:bg-muted-foreground" />
+      <SwitchPrimitive.Thumb className="pointer-events-none block size-(--thumb-size) shrink-0 rounded-full bg-background shadow-sm/10 [transition:translate_.15s] data-checked:translate-x-[calc(var(--thumb-size)*1.25)] data-checked:bg-primary-foreground dark:data-unchecked:bg-muted-foreground" />
     </SwitchPrimitive.Root>
   );
 }

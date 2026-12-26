@@ -74,7 +74,7 @@ function withPosts(members: SwarmMember[], messages: SwarmMessage[]) {
 function artifact(relPath: string, body: ArtifactBody, updatedAt: number): SwarmArtifact {
   const name = relPath.split("/").at(-1)!;
   const kind = /\.md$/.test(name) ? "markdown" : /\.json$/.test(name) ? "json" : "image";
-  return { name, relPath, path: `/home/dev/.gemini/antigravity-cli/brain/${relPath}`, kind, sizeBytes: sizeOf(body), updatedAt };
+  return { name, relPath, path: `/Users/alex/.gemini/antigravity-cli/brain/${relPath}`, kind, sizeBytes: sizeOf(body), updatedAt };
 }
 
 function sizeOf({ text, base64 }: ArtifactBody) {
@@ -157,10 +157,21 @@ const LIVE_POSTS: [agent: string, minutesAgo: number, text: string, kind?: strin
 
 const LIVE_UPCOMING: [string, string][] = [
   ["board-view", "@coordinator The tint is in. It fades after about a second and a half."],
+  ["panel-shell", "@copy-i18n The pill may take 220 px. Longer text wraps to a second line."],
   ["board-view", "@a11y-audit The list takes the focus now, so the arrow keys scroll it."],
+  ["copy-i18n", "@panel-shell That is enough, the German text needs 188 px."],
+  ["a11y-audit", "@board-view Confirmed with the keyboard. The screen reader still does not start here."],
+  ["coordinator", "@a11y-audit Leave the screen reader to the last run. Please go through the tab strip next."],
   ["board-view", "Moved the pill up by 4 px:\n\n```diff\n-className=\"absolute bottom-2 …\"\n+className=\"absolute bottom-3 …\"\n```"],
   ["board-view", "All tests of the panel pass:\n\n| Suite | Tests | Time |\n| --- | ---: | ---: |\n| rules | 9 | 12 ms |\n| store | 14 | 31 ms |"],
+  ["a11y-audit", "@panel-shell The arrow keys move between the tabs and Delete closes one. The strip itself has no name yet."],
+  ["panel-shell", "@a11y-audit It has one now, from `panel.tabs`. @copy-i18n that is one more key for you."],
+  ["copy-i18n", "`panel.tabs` is in all eight languages."],
   ["board-view", "@coordinator 9 ms for the slowest frame while messages arrive, the same as in #24."],
+  ["coordinator", "@copy-i18n The empty state says \"No swarm in this conversation\". It does not name the command."],
+  ["copy-i18n", "@coordinator [done] The empty state is translated. Nothing is left on my list."],
+  ["panel-shell", "@coordinator [done] Long titles and the name of the strip are in. I looked at both themes again at 340 px."],
+  ["coordinator", "@all Thank you. The acceptance run starts when @a11y-audit is through with the strip."],
 ];
 
 const IMPLEMENTATION_PLAN = `# Side panel
@@ -465,7 +476,7 @@ export function readArtifact({ bodies }: MockSwarm, relPath: string): SwarmArtif
 
 /** Adds the next message of a live swarm; false when it has nothing left to say. */
 export function postNext(swarm: MockSwarm, now = Date.now()) {
-  const next = swarm.upcoming[swarm.posted % swarm.upcoming.length];
+  const next = swarm.upcoming[swarm.posted];
   if (!next) return false;
   swarm.posted += 1;
   const { board } = swarm;

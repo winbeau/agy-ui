@@ -50,7 +50,7 @@ const words = (html: string) => html.replace(/<title>[^<]*<\/title>/g, "").split
 
 it("shows the swarm in the order of the app: goal, running, progress, threads, team", () => {
   const seen = words(render(threadOf(live)));
-  const order = ["Live", "Goal", "A side panel that follows the swarm", "Running", "In review", "3 of 9", "1 needs you", "2 stuck", "1 in review", "7 threads open", "Threads", "Needs you", "@coordinator looks stuck", "Panel frame (tabs, resize, maximize)", "Other", "@a11y-audit hit an error", "Swarm board", "Handbook", "Groundwork", "The team"];
+  const order = ["Live", "Goal", "A side panel that follows the swarm", "Running", "In review", "3 of 9", "1 needs you", "2 stuck", "1 in review", "Threads", "7 threads open", "Needs you", "@coordinator looks stuck", "Panel frame (tabs, resize, maximize)", "Other", "@a11y-audit hit an error", "Swarm board", "Handbook", "Groundwork", "The team"];
   let from = 0;
   for (const text of order) {
     const at = seen.indexOf(text, from);
@@ -107,7 +107,7 @@ it("draws the hive and the mentions", () => {
   expect(hive).not.toMatch(/NaN|undefined/);
   viewOf(live.board.sessionId).graph = "mentions";
   const mentions = render(threadOf(live));
-  expect(mentions).toContain("swarm-mentions)");
+  expect(mentions).toMatch(/→ @[\w-]+ · \d+/);
   expect(mentions).not.toMatch(/NaN|undefined/);
 });
 

@@ -7,7 +7,7 @@ import { getDesktopChrome } from "~/lib/desktopChrome";
 import { samePath } from "~/lib/format";
 import { binding, type CommandId, isBareShortcut, matchesShortcut } from "~/lib/keyboard";
 import { cn, isMac, overlayOpen } from "~/lib/utils";
-import { clampSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, setSidebarCollapsed, setSidebarWidth, setUiZoom, usePrefs } from "~/state/prefs";
+import { clampSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, setSidebarCollapsed, setSidebarWidth, setUiZoom, usePrefs, ZOOM_DEFAULT } from "~/state/prefs";
 import { useHostName, useHosts } from "~/state/hosts";
 import { actions, switchHost, useStore } from "~/state/store";
 import { useSwarmList } from "~/state/swarm";
@@ -15,7 +15,7 @@ import { dismiss, toast, useToasts } from "~/state/toast";
 import { CommandPalette } from "./CommandPalette";
 import { HostProblem } from "./HostSwitcher";
 import { ImageLightbox } from "./ImageLightbox";
-import { SettingsView } from "./settings/SettingsView";
+import { SettingsDialog, settingsOnTop } from "./settings/SettingsDialog";
 import { NewThread } from "./chat/NewThread";
 import { hasQuotableSelection, runOnSelection } from "./chat/SelectionActions";
 import { ThreadView } from "./chat/ThreadView";
@@ -52,7 +52,7 @@ function ConnectionBanner() {
     : loaded ? t("conn.lost") : t("conn.connecting");
   return (
     <div className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.75rem)] z-[60] flex justify-center">
-      <div className="dropdown-glass flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg">
+      <div className="surface-popover flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium shadow-lg">
         <WifiOffIcon className="size-3.5 text-warning-foreground" />
         {status}
         {hostId !== null ? (
@@ -102,7 +102,7 @@ function Toasts() {
       {toasts.map((toast) => {
         const Icon = toast.kind === "error" ? CircleAlertIcon : toast.kind === "success" ? CircleCheckIcon : InfoIcon;
         return (
-          <div key={toast.id} className="dropdown-glass pointer-events-auto flex max-w-sm items-center gap-2 rounded-xl px-3 py-2.5 text-sm shadow-lg">
+          <div key={toast.id} className="surface-popover pointer-events-auto flex max-w-sm items-center gap-2 rounded-xl px-3 py-2.5 text-sm shadow-lg">
             <Icon className={cn("size-4 shrink-0", toast.kind === "error" ? "text-error" : toast.kind === "success" ? "text-success" : "text-info")} />
             <span className="min-w-0 flex-1">{toast.text}</span>
             {toast.action ? (
@@ -171,7 +171,7 @@ export function Shell() {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       const state = useStore.getState();
-      const threadId = state.route.view === "thread" ? state.route.threadId : null;
+      const threadId = state.route.view === "thread" && !state.settingsSection ? state.route.threadId : null;
       const target = event.target instanceof HTMLElement ? event.target : null;
       const typing = !!target?.closest("input, textarea, select, [contenteditable='true']");
       const inComposer = !!target?.matches("textarea[data-composer]");
@@ -194,7 +194,8 @@ export function Shell() {
         }, !!threadId && !state.paletteOpen) ||
         run("quoteSelection", () => runOnSelection(threadId!, "quote"), !!threadId && quiet && hasQuotableSelection(threadId)) ||
         run("askSelection", () => runOnSelection(threadId!, "ask"), !!threadId && quiet && hasQuotableSelection(threadId)) ||
-        run("sidebar", () => actions.toggleSidebar()) ||
+        run("sidebar", () => actions.toggleSidebar(), !state.settingsSection) ||
+        run("settings", () => actions.navigate({ view: "settings", section: "general" })) ||
         run("newThread", () => {
           const rawCwd = summary?.cwd?.trim() ? summary.cwd : null;
           const known = rawCwd ? state.projects.find((project) => samePath(project.path, rawCwd)) : undefined;
@@ -207,8 +208,8 @@ export function Shell() {
         run("overview", () => actions.toggleOverview(), !!threadId) ||
         run("panel", () => actions.togglePanel(), !!threadId) ||
         run("swarm", () => (state.rightDrawer?.kind === "swarm" ? actions.closeDrawer() : actions.openPanel({ kind: "swarm" })), !!threadId) ||
-        run("previousPanelTab", () => actions.stepPanelTab(-1), !!state.rightDrawer) ||
-        run("nextPanelTab", () => actions.stepPanelTab(1), !!state.rightDrawer) ||
+        run("previousPanelTab", () => actions.stepPanelTab(-1), !!threadId && !!state.rightDrawer) ||
+        run("nextPanelTab", () => actions.stepPanelTab(1), !!threadId && !!state.rightDrawer) ||
         run("changes", () => actions.toggleChangesDrawer(), !!threadId) ||
         run("rawLog", () => actions.toggleRawDrawer(), !!threadId) ||
         run("previousTurn", () => stepTurn(-1), !!threadId && quiet) ||
@@ -236,7 +237,7 @@ export function Shell() {
         }
         if (!event.shiftKey && event.key === "0") {
           event.preventDefault();
-          setUiZoom(1);
+          setUiZoom(ZOOM_DEFAULT);
           return;
         }
       }
@@ -255,7 +256,7 @@ export function Shell() {
     };
     const onMouseNav = (event: MouseEvent) => {
       if (event.button !== 3 && event.button !== 4) return;
-      if (overlayOpen() || useStore.getState().paletteOpen || useStore.getState().lightbox) return;
+      if ((overlayOpen() && !settingsOnTop()) || useStore.getState().paletteOpen || useStore.getState().lightbox) return;
       event.preventDefault();
       if (event.button === 3) actions.goBack();
       else actions.goForward();
@@ -345,18 +346,17 @@ export function Shell() {
       </aside>
       <MobileSidebar />
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {refused && route.view !== "settings" ? (
+        {refused ? (
           <HostProblem />
         ) : route.view === "thread" ? (
           <ThreadView key={route.threadId} threadId={route.threadId} />
         ) : route.view === "new" ? (
           <NewThread projectPath={route.projectPath} />
-        ) : route.view === "settings" ? (
-          <SettingsView section={route.section} />
         ) : (
           <NewThread projectPath={null} />
         )}
       </main>
+      <SettingsDialog />
       <CommandPalette />
       <ImageLightbox />
       <WindowControls />

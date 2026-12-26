@@ -88,7 +88,7 @@ export function ComposerInput({
           onScroll?.(event);
         }}
         className={cn(
-          "block max-h-[calc(var(--verre-viewport-height,100dvh)*0.4)] min-h-11 w-full resize-none bg-transparent text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed",
+          "block max-h-[calc(var(--verre-viewport-height,100dvh)*0.4)] min-h-11 w-full resize-none overflow-x-hidden bg-transparent text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed",
           TEXT_CLASS,
           pieces && "text-transparent caret-foreground",
           className,

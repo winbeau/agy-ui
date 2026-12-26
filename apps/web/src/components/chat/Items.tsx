@@ -29,12 +29,13 @@ import { QuestionCard, useQuestionTitle } from "./QuestionCard";
 import { questionShortcutIndex } from "./questionShortcuts";
 import { useThreadCwd, useTimelineNow, useUnobservedBefore } from "./threadContext";
 import { useFindReveal } from "./threadFind";
-import { DiffBlock, JsonBlock, TerminalBlock, TextBlock } from "./ToolDetails";
+import { diffStats, isEditSize } from "./diffLines";
+import { DiffBlock, JsonBlock, MarkdownBlock, TerminalBlock, TextBlock } from "./ToolDetails";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import { omittedBody, subagentActivity, subagentItems } from "./subagent";
 import { ToolBodyLoader } from "./toolBody";
 import { type TurnMeta, agoText, elapsed, followingTimes } from "./turnMeta";
-import { splitSwarmHint, stepText, unwrapShell } from "./workSteps";
+import { isBare, splitSwarmHint, stepText, unwrapShell } from "./workSteps";
 
 const COLLAPSE_HEIGHT_PX = 176;
 
@@ -184,7 +185,7 @@ export const AgentMessage = memo(function AgentMessage({ item }: { item: ItemOf<
   const { text, hint } = splitSwarmHint(latest);
   return (
     <div data-find-text data-quote-source className="min-w-0 px-0.5 text-sm leading-relaxed text-foreground">
-      {text ? <Markdown text={text} agentMessage streaming={item.streaming || latest !== item.text} className={item.streaming ? "streaming" : undefined} /> : null}
+      {text ? <Markdown text={text} agentMessage streaming={item.streaming || latest !== item.text} /> : null}
       {hint ? (
         <button
           type="button"
@@ -194,7 +195,6 @@ export const AgentMessage = memo(function AgentMessage({ item }: { item: ItemOf<
           {t("command.swarm")}
         </button>
       ) : null}
-      {item.streaming && !item.text ? <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-[1px] bg-foreground/55" /> : null}
     </div>
   );
 });
@@ -327,8 +327,14 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId, nested }:
   const steps = useMemo(() => subagentItems(item), [item]);
   const activity = steps && !open && running ? subagentActivity(steps) : "";
   const omitted = !!omittedBody(item);
-  const expandable = item.content.length > 0 || item.input !== null || item.output !== null;
-  const showsItself = item.content.some((block) => block.type === "terminal" || block.type === "diff");
+  const body = item.content.filter((block) => !isEditSize(block));
+  /** The title and the link to a child already say what the call was asked and which session it opened. */
+  const hasRaw = body.length > 0 || isBare(item) || item.kind === "mcp" ? item.input !== null || item.output !== null : item.output !== null && item.childThreadIds.length === 0;
+  const expandable = body.length > 0 || hasRaw;
+  const showsItself = body.some((block) => block.type === "terminal" || block.type === "diff");
+  /** With nothing better to show, the raw input and output are the content. */
+  const raw = hasRaw && !showsItself && !omitted ? (showRaw || body.length === 0 ? "open" : "closed") : null;
+  const size = item.kind === "edit" ? diffStats(item.content) : null;
   return (
     <div>
       <WorkLogRow
@@ -339,6 +345,11 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId, nested }:
           <span title={item.title} className={cn(running && !nested && "live-tool-shine")}>
             {steps ? <span className="me-1.5 font-medium">{t("item.subagent")}</span> : null}
             <StepLabel call={item} running={running} />
+            {size && size.additions + size.deletions > 0 ? (
+              <span className="ms-1.5 font-mono text-xs tabular-nums">
+                <span className="text-diff-addition-foreground">+{size.additions}</span> <span className="text-diff-deletion-foreground">−{size.deletions}</span>
+              </span>
+            ) : null}
           </span>
         }
         status={
@@ -353,10 +364,10 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId, nested }:
         detail={activity || undefined}
       >
         {open ? (
-          <WorkLogDetails>
+          <WorkLogDetails className={nested ? "px-2" : "px-0.5"}>
             {omitted ? <ToolBodyLoader threadId={threadId} itemIds={[item.id]} /> : null}
             {steps?.length ? <SubagentSteps steps={steps} threadId={threadId} /> : null}
-            {(steps?.length && !failed ? [] : item.content).map((block, index) => {
+            {(steps?.length && !failed ? [] : body).map((block, index) => {
               switch (block.type) {
                 case "terminal":
                   return (
@@ -364,6 +375,8 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId, nested }:
                   );
                 case "diff":
                   return <DiffBlock key={index} block={block} />;
+                case "markdown":
+                  return <MarkdownBlock key={index} text={block.text} />;
                 case "text":
                   return <TextBlock key={index} text={block.text} />;
                 case "image": {
@@ -374,7 +387,7 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId, nested }:
                       type="button"
                       aria-label={t("image.expand")}
                       onClick={() => actions.openLightbox({ src, alt: t("item.image") })}
-                      className="mx-2 self-start cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="self-start cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <img alt="" src={src} className="max-h-64 max-w-full rounded-lg border" />
                     </button>
@@ -382,17 +395,15 @@ export const ToolCallRow = memo(function ToolCallRow({ item, threadId, nested }:
                 }
               }
             })}
-            {!showsItself && (item.input !== null || item.output !== null) ? (
-              showRaw ? (
-                <>
-                  {item.input !== null ? <JsonBlock label={`${t("item.input")}${item.name ? ` · ${item.name}` : ""}`} value={item.input} /> : null}
-                  {item.output !== null ? <JsonBlock label={t("item.output")} value={item.output} /> : null}
-                </>
-              ) : (
-                <button type="button" onClick={() => setShowRaw(true)} className="mx-2 self-start text-xs text-muted-foreground hover:text-foreground hover:underline">
-                  {t("item.raw")} ({item.name ?? item.kind})
-                </button>
-              )
+            {raw === "open" ? (
+              <>
+                {item.input !== null ? <JsonBlock label={t("item.input")} value={item.input} /> : null}
+                {item.output !== null ? <JsonBlock label={t("item.output")} value={item.output} /> : null}
+              </>
+            ) : raw === "closed" ? (
+              <button type="button" onClick={() => setShowRaw(true)} className="self-start text-xs text-muted-foreground hover:text-foreground hover:underline">
+                {t("item.raw")}
+              </button>
             ) : null}
           </WorkLogDetails>
         ) : null}
@@ -639,22 +650,37 @@ function noticeText(level: NoticeLevel, text: string, t: Translate) {
   return `${t(level === "error" ? "notice.error" : "alert.warning")} ${text}`;
 }
 
-/** One line for the message and a smaller one for an id or detail; the row opens on the whole text. */
+/** agy's words for a turn that broke off because a terminal opened the conversation: that cancels
+ * the tool calls that still wait. */
+const OPENED_ELSEWHERE = /expected pending tool step at index \d+, got status \S*CANCELED/;
+
+/** What an agent attached to a notice, as text. */
+function noticeDetail(detail: ItemOf<"notice">["detail"]): string {
+  if (detail === null) return "";
+  return typeof detail === "string" ? detail.trim() : JSON.stringify(detail, null, 2);
+}
+
+/** One line for the message, and a smaller one for what a problem adds to it. The row opens on
+ * everything the first line leaves out. */
 export const NoticeRow = memo(function NoticeRow({ item, nested }: { item: ItemOf<"notice">; nested?: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [message = "", ...rest] = item.text.trim().split("\n");
-  const detail = item.detail === null ? "" : typeof item.detail === "string" ? item.detail : JSON.stringify(item.detail);
-  const second = [...rest, detail].map((line) => line.trim()).filter(Boolean).join(" ");
-  const expandable = message.length > NOTICE_LINE_CHARS || second !== "";
+  const text = item.text.trim();
+  const [message = "", ...rest] = text.split("\n");
+  const long = message.length > NOTICE_LINE_CHARS;
+  const elsewhere = item.level === "error" && OPENED_ELSEWHERE.test(text);
+  const more = long || elsewhere ? text : rest.join("\n").trim();
+  const detail = noticeDetail(item.detail);
+  const expandable = more !== "" || detail !== "";
+  const second = item.level === "info" ? "" : [...rest, detail].map((line) => line.trim()).filter(Boolean).join(" ");
   const inset = nested ? "px-2" : "px-0.5";
   return (
     <div>
-      <WorkLogRow nested={nested} label={noticeText(item.level, message, t)} wrap={!expandable} expanded={open} onToggle={expandable ? () => setOpen(!open) : undefined}>
+      <WorkLogRow nested={nested} label={elsewhere ? t("notice.openedElsewhere") : noticeText(item.level, message, t)} wrap={!expandable || elsewhere} expanded={open} onToggle={expandable ? () => setOpen(!open) : undefined}>
         {open ? (
           <WorkLogDetails className={cn("max-h-96 overflow-auto whitespace-pre-wrap text-sm text-secondary-foreground wrap-anywhere", inset)}>
-            <div>{item.text.trim()}</div>
-            {detail ? <div className="font-mono text-xs text-muted-foreground">{detail}</div> : null}
+            {more ? <div>{more}</div> : null}
+            {detail ? <div className="font-mono text-xs leading-5 text-muted-foreground">{detail}</div> : null}
           </WorkLogDetails>
         ) : null}
       </WorkLogRow>

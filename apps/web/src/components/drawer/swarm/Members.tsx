@@ -129,7 +129,7 @@ function MemberRow({ member, task, live, needsYou, current, onOpen }: RowProps &
       aria-label={t("swarm.openMember", { name: member.name })}
       aria-describedby={details}
       onClick={() => onOpen(member.name)}
-      className={cn(className, "outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring")}
+      className={cn(className, "outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring")}
     >
       {content}
     </button>

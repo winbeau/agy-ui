@@ -322,9 +322,11 @@ export function clampSidebarWidth(width: number) {
 
 export const ZOOM_MIN = 0.8;
 export const ZOOM_MAX = 1.5;
+/** At 100 % the text is a size smaller than in the other apps on the same screen. */
+export const ZOOM_DEFAULT = 1.2;
 
 export function clampUiZoom(zoom: number) {
-  if (!Number.isFinite(zoom)) return 1;
+  if (!Number.isFinite(zoom)) return ZOOM_DEFAULT;
   return Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom)) * 100) / 100;
 }
 
@@ -427,7 +429,7 @@ function derived(prefs: PrefsData): UiPrefs {
     sidebarGroupsOpen: prefs.sidebarGroupsOpen && typeof prefs.sidebarGroupsOpen === "object" ? prefs.sidebarGroupsOpen : {},
     sidebarWidth: clampSidebarWidth(typeof prefs.sidebarWidth === "number" ? prefs.sidebarWidth : SIDEBAR_DEFAULT),
     drawerWidth: clampDrawerWidth(typeof prefs.drawerWidth === "number" ? prefs.drawerWidth : 560),
-    uiZoom: clampUiZoom(typeof prefs.uiZoom === "number" ? prefs.uiZoom : 1),
+    uiZoom: clampUiZoom(typeof prefs.uiZoom === "number" ? prefs.uiZoom : ZOOM_DEFAULT),
     themeId: paletteOverride(prefs) ?? (typeof prefs.themeId === "string" && prefs.themeId ? prefs.themeId : DEFAULT_THEME_ID),
     customThemes: customThemes(prefs.customThemes),
     fontStyle: pick(prefs.fontStyle, FONT_STYLES, "sans", null),

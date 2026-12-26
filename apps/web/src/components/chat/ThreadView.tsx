@@ -23,7 +23,7 @@ import {
   SquareArrowOutUpRightIcon,
   SquareTerminalIcon,
 } from "lucide-react";
-import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "~/i18n";
 import { basename, tildePath } from "~/lib/format";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
@@ -124,13 +124,20 @@ export function ThreadView({ threadId }: { threadId: string }) {
   const docked = useStore((s) => !!s.rightDrawer);
   const maximized = useStore((s) => s.panelMaximized);
   const sheetRef = useRef<HTMLDivElement>(null);
+  const overviewFits = useStore((s) => s.overviewFits);
+  const overviewWanted = usePrefs((s) => s.overviewOpen);
+  const beside = !!thread && !docked && overviewFits && overviewWanted;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", docked && "md:min-w-[23rem]", maximized && "md:hidden")}>
         {summary ? <ThreadHeader thread={thread} threadId={threadId} /> : <TitleBar slot="main">{!failure ? <Spinner className="size-3.5 text-muted-foreground" /> : null}</TitleBar>}
-        <div ref={sheetRef} className="sheet flex min-h-0 flex-1" data-dock={docked ? "start" : undefined}>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          ref={sheetRef}
+          className="sheet flex min-h-0 flex-1 flex-col"
+          data-dock={docked ? "start" : undefined}
+          style={beside ? ({ "--overview-room": `${OVERVIEW_WIDTH_PX}px` } as CSSProperties) : undefined}
+        >
         {failure && !thread ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-(--workspace-gutter) text-center text-sm text-muted-foreground">
             {needsAuth(failure) && agent ? (
@@ -170,7 +177,7 @@ export function ThreadView({ threadId }: { threadId: string }) {
         ) : (
           <>
             <Timeline threadId={threadId} dockRequests isPrimary />
-            <div className="shrink-0 px-(--workspace-gutter) pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            <div className="shrink-0 ps-(--workspace-gutter) pe-[calc(var(--workspace-gutter)+var(--scroller-gutter)+var(--overview-room,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
               {thread ? (
                 <>
                   <DockedRequests thread={thread} />
@@ -180,7 +187,6 @@ export function ThreadView({ threadId }: { threadId: string }) {
             </div>
           </>
         )}
-        </div>
         {thread ? <OverviewSlot threadId={threadId} sheetRef={sheetRef} /> : null}
         </div>
       </div>
@@ -239,7 +245,7 @@ function InlineTitle({ threadId, title, editing, onEditingChange }: { threadId: 
           }
         }}
         onBlur={(event) => finish(event.currentTarget.value)}
-        className="-mx-1 h-6 min-w-0 flex-1 rounded-sm bg-transparent px-1 text-sm font-medium text-foreground outline-none ring-2 ring-ring/40"
+        className="-mx-1 h-6 min-w-0 flex-1 rounded-sm bg-transparent px-1 text-sm text-foreground outline-none ring-2 ring-ring/40"
       />
     );
   }
@@ -248,7 +254,7 @@ function InlineTitle({ threadId, title, editing, onEditingChange }: { threadId: 
       data-no-drag
       onDoubleClick={() => onEditingChange(true)}
       title={t("thread.renameDblClick")}
-      className="min-w-0 cursor-default truncate text-sm font-medium text-foreground select-none"
+      className="min-w-0 cursor-default truncate text-sm font-normal text-foreground select-none"
     >
       {title}
     </h1>
@@ -257,8 +263,10 @@ function InlineTitle({ threadId, title, editing, onEditingChange }: { threadId: 
 
 /** Narrower than this, the conversation keeps the whole sheet and the card floats over it. */
 const OVERVIEW_ROOM_PX = 860;
+const OVERVIEW_WIDTH_PX = 322;
 
-/** The overview card at the top right of the sheet. The conversation gives way to it while there is room. */
+/** The overview card at the top right of the sheet, over the scroller, whose scrollbar stays at the
+ * edge. The text gives way to the card while there is room. */
 function OverviewSlot({ threadId, sheetRef }: { threadId: string; sheetRef: RefObject<HTMLDivElement | null> }) {
   const fits = useStore((s) => s.overviewFits);
   const floating = useStore((s) => s.overviewFloating);
@@ -280,7 +288,7 @@ function OverviewSlot({ threadId, sheetRef }: { threadId: string; sheetRef: RefO
   return (
     <>
       {fits ? null : <div aria-hidden className="absolute inset-0 z-20" onClick={() => useStore.setState({ overviewFloating: false })} />}
-      <div className={cn("w-[322px] shrink-0 p-3 ps-0", fits ? "min-h-0" : "absolute inset-y-0 right-0 z-20 max-w-full")}>
+      <div className="pointer-events-none absolute inset-y-0 right-0 z-20 max-w-full p-3 ps-0 *:pointer-events-auto" style={{ width: OVERVIEW_WIDTH_PX }}>
         <OverviewCard threadId={threadId} />
       </div>
     </>

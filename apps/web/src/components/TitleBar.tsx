@@ -10,19 +10,19 @@ import { Button } from "./ui/button";
 import { Tip } from "./ui/overlay";
 import { useHeaderChromeClass, useWindowDragProps } from "./WindowChrome";
 
-function NavButton({ label, command, disabled, onClick, children }: { label: string; command: CommandId; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+function NavButton({ label, command, disabled, className, onClick, children }: { label: string; command: CommandId; disabled?: boolean; className?: string; onClick: () => void; children: ReactNode }) {
   const shortcut = formatShortcut(useBinding(command));
   return (
     <Tip label={shortcut ? `${label} · ${shortcut}` : label} side="bottom">
-      <Button size="icon-sm" variant="ghost-muted" aria-label={label} disabled={disabled} onClick={onClick}>
+      <Button size="icon-sm" variant="ghost-muted" aria-label={label} disabled={disabled} className={className} onClick={onClick}>
         {children}
       </Button>
     </Tip>
   );
 }
 
-/** Sidebar toggle, history and search. They sit above the sidebar, or lead the page's title bar
- * once the sidebar is collapsed, so they never move away. */
+/** Sidebar toggle and history. They sit above the sidebar, or lead the page's title bar once the
+ * sidebar is collapsed, together with the search it then hides. */
 export function TitleNav() {
   const t = useT();
   const collapsed = usePrefs((s) => s.sidebarCollapsed);
@@ -39,10 +39,17 @@ export function TitleNav() {
       <NavButton label={t("sidebar.forward")} command="navForward" disabled={!actions.canGoForward()} onClick={() => actions.goForward()}>
         <ArrowRightIcon />
       </NavButton>
-      <NavButton label={t("sidebar.search")} command="palette" onClick={() => useStore.setState({ paletteOpen: true })}>
-        <SearchIcon />
-      </NavButton>
+      {collapsed ? <SearchButton /> : null}
     </div>
+  );
+}
+
+export function SearchButton({ className }: { className?: string }) {
+  const t = useT();
+  return (
+    <NavButton label={t("sidebar.search")} command="palette" className={className} onClick={() => useStore.setState({ paletteOpen: true })}>
+      <SearchIcon />
+    </NavButton>
   );
 }
 

@@ -10,7 +10,7 @@ import { FolderBrowser } from "../FolderBrowser";
 import { Button } from "../ui/button";
 import { Tip } from "../ui/overlay";
 import { FilterMenu } from "./FilterMenu";
-import type { HeadingId, RowStatus } from "./sidebarModel";
+import { type HeadingId, type Indent, INDENTS, type RowStatus } from "./sidebarModel";
 import { StatusDot } from "./StatusDot";
 
 const HEADINGS: Record<HeadingId, MessageKey> = {
@@ -107,10 +107,10 @@ function AddProjectButton() {
   );
 }
 
-export const MoreRow = memo(function MoreRow({ path, step, onMore }: { path: string; step: number; onMore: (path: string, step: number) => void }) {
+export const MoreRow = memo(function MoreRow({ path, step, indent, onMore }: { path: string; step: number; indent: Indent; onMore: (path: string, step: number) => void }) {
   const t = useT();
   return (
-    <button type="button" onClick={() => onMore(path, step)} className={cn(textRow, "ps-[30px]")}>
+    <button type="button" onClick={() => onMore(path, step)} className={cn(textRow, INDENTS[indent])}>
       {step > 0 ? t("sidebar.showMore", { n: step }) : t("sidebar.showLess")}
     </button>
   );
@@ -119,8 +119,8 @@ export const MoreRow = memo(function MoreRow({ path, step, onMore }: { path: str
 export const SubgroupRow = memo(function SubgroupRow({ group, count, open }: { group: string; count: number; open: boolean }) {
   const t = useT();
   return (
-    <button type="button" aria-expanded={open} onClick={() => setSidebarGroupOpen(group, !open)} className={cn(textRow, "ps-[30px]")}>
-      <ChevronRightIcon className={cn("absolute start-1 size-3.5 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} />
+    <button type="button" aria-expanded={open} onClick={() => setSidebarGroupOpen(group, !open)} className={cn(textRow, INDENTS[1])}>
+      <ChevronRightIcon className={cn("absolute start-[9px] size-3.5 transition-transform duration-150 motion-reduce:transition-none", open && "rotate-90")} />
       <span className="truncate">{t("sidebar.automated", { n: count })}</span>
     </button>
   );
@@ -136,9 +136,7 @@ export function LoadAllRow() {
   );
 }
 
-const INDENTS = ["ps-2", "ps-[30px]", "ps-[46px]"] as const;
-
-export function EmptyRow({ text, indent }: { text: MessageKey; indent: 0 | 1 | 2 }) {
+export function EmptyRow({ text, indent }: { text: MessageKey; indent: Indent }) {
   const t = useT();
   return <p className={cn("flex h-8 items-center truncate pe-2 text-sm text-muted-foreground", INDENTS[indent])}>{t(text)}</p>;
 }

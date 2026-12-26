@@ -579,7 +579,7 @@ fn traffic_light_inset() -> tauri::LogicalPosition<f64> {
         let from_bottom = button_rect.origin.y - container_rect.origin.y;
         let height = button_rect.size.height;
         (height > 0.0 && from_bottom >= 0.0 && from_bottom + height <= container_rect.size.height)
-            .then(|| MACOS_TOPBAR_HEIGHT / 2.0 - height / 2.0 + from_bottom)
+            .then_some(MACOS_TOPBAR_HEIGHT / 2.0 - height / 2.0 + from_bottom)
     };
     // The fallback is the macOS 15 layout: 16pt buttons 6pt above the bottom of the title bar.
     let y = measure().unwrap_or(MACOS_TOPBAR_HEIGHT / 2.0 - 8.0 + 6.0);

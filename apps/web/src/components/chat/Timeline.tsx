@@ -52,7 +52,7 @@ import {
 import { WorkLogRow } from "./WorkLog";
 import { subagentItems } from "./subagent";
 import { type TurnMeta, elapsed, followingTimes, turnMeta } from "./turnMeta";
-import { type SummaryWord, isStep, splitRuns, stepText, summarize } from "./workSteps";
+import { type SummaryWord, isStep, liveStepText, splitRuns, summarize } from "./workSteps";
 
 /** The window counts rendered rows, not items: a long run of tool calls folds into one row. */
 const INITIAL_ROWS = 60;
@@ -444,12 +444,7 @@ function LiveSteps({ items, threadId, times }: { items: Item[]; threadId: string
 /** Names the step that runs now; between steps, and while one only reads or thinks, it is just working. */
 function liveStep(items: Item[], t: Translate) {
   const latest = items.at(-1)!;
-  if (latest.type !== "tool_call") return t("step.working");
-  if (latest.status === "pending") return t("item.pending");
-  if (latest.status !== "in_progress") return t("step.working");
-  const { key, name } = stepText(latest, true);
-  if (key === null) return name;
-  return key === "step.running" ? t(key, { name }) : t("step.working");
+  return latest.type === "tool_call" ? liveStepText(latest, t) : t("step.working");
 }
 
 interface TurnClock {
@@ -504,7 +499,9 @@ const WorkGroup = memo(function WorkGroup({ items, live, times, choices, clock }
   const words = useSummary(items);
   const [, refresh] = useReducer((count: number) => count + 1, 0);
   const chosen = items.findLast((item) => choices.has(item.id));
-  const open = chosen ? choices.get(chosen.id)! : live;
+  const current = live ? liveStep(items, t) : null;
+  // A line that already names its only step has nothing to add below it.
+  const open = chosen ? choices.get(chosen.id)! : live && (items.length > 1 || current === t("step.working"));
   const setOpen = (next: boolean) => {
     for (const item of items) choices.delete(item.id);
     choices.set(items[0]!.id, next);
@@ -515,7 +512,7 @@ const WorkGroup = memo(function WorkGroup({ items, live, times, choices, clock }
   if (live) {
     return (
       <div data-work-group="live">
-        <LiveLine key={clock.turnKey} clock={clock} label={liveStep(items, t)} expanded={open} onToggle={() => setOpen(!open)}>
+        <LiveLine key={clock.turnKey} clock={clock} label={current!} expanded={open} onToggle={() => setOpen(!open)}>
           {open ? (
             <div className="ms-2">
               <LiveSteps items={items} threadId={threadId} times={times} />
@@ -1915,7 +1912,7 @@ function ScrollingTimeline({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       {findOpen ? (
-        <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-end px-(--workspace-gutter)">
+        <div className="pointer-events-none absolute start-0 end-[var(--overview-room,0px)] top-2 z-20 flex justify-end px-(--workspace-gutter)">
           <ThreadFindBar threadId={threadId} ready={loaded} readingOrdinal={readingOrdinal} onReveal={revealFind} />
         </div>
       ) : null}
@@ -1984,7 +1981,7 @@ function ScrollingTimeline({
           persistMemory(el, false);
           if (delta < 0) continueUpward();
         }}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none [overflow-anchor:none] [scrollbar-gutter:stable]"
+        className="min-h-0 flex-1 overflow-y-scroll overscroll-contain pe-[var(--overview-room,0px)] outline-none [overflow-anchor:none]"
       >
         <div ref={attachContent} className="mx-auto w-full max-w-(--chat-content-max-width) px-(--workspace-gutter) pt-4 pb-8">
           {canLoadMore ? (
@@ -2049,12 +2046,14 @@ function ScrollingTimeline({
           {!hasNewer ? footer : null}
         </div>
       </div>
+      <div aria-hidden className="pointer-events-none absolute start-0 end-(--scroller-gutter) top-0 h-4 bg-linear-to-b from-background" />
+      <div aria-hidden className="pointer-events-none absolute start-0 end-(--scroller-gutter) bottom-0 h-8 bg-linear-to-t from-background" />
       {isPrimary ? <SelectionActions threadId={threadId} scrollerRef={scrollerRef} /> : null}
       {isPrimary && railRoom ? (
         <TurnRail turns={turns} view={turnsInView} atEnd={atBottom && !hasNewer} onSelect={revealTurn} onWheel={forwardWheel} />
       ) : null}
       {loaded && (!atBottom || hasNewer) ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+        <div className="pointer-events-none absolute start-0 end-[calc(var(--overview-room,0px)+var(--scroller-gutter))] bottom-3 flex justify-center">
           <div className="pointer-events-auto rounded-full bg-card shadow-raised">
             <Tip label={t("thread.jumpLatest")}>
               <Button

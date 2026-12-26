@@ -3,7 +3,6 @@ import { useT } from "~/i18n";
 import { useStore } from "~/state/store";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/primitives";
-import { DrawerHeader } from "./DrawerHeader";
 import { PanelNotice } from "./files/PanelNotice";
 import { SelectionButtons } from "./terminal/SelectionButtons";
 import { attachTerminal, hideSelection, restartTerminal, useTerminal } from "./terminal/sessions";
@@ -12,20 +11,15 @@ import { attachTerminal, hideSelection, restartTerminal, useTerminal } from "./t
 export function TerminalPanel({ id, cwd }: { id: string; cwd: string }) {
   const t = useT();
   const remote = useStore((s) => s.app?.remoteClient ?? false);
-  const { phase, shell, error, code, selection } = useTerminal(id);
+  const { phase, error, code, selection } = useTerminal(id);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => (remote ? undefined : attachTerminal(id, cwd, ref.current!)), [id, cwd, remote]);
   if (remote) return <PanelNotice title={t("terminal.remote")} />;
   return (
     <>
-      <DrawerHeader className="ps-3">
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={cwd}>
-          {shell ?? t("panel.terminal")}
-        </span>
-        {phase === "connecting" ? <Spinner className="me-2 size-3.5 shrink-0 text-muted-foreground" aria-label={t("common.loading")} /> : null}
-      </DrawerHeader>
       <div className="relative min-h-0 flex-1">
         <div ref={ref} onPointerDown={() => hideSelection(id)} className="absolute inset-y-2 start-3 end-0" />
+        {phase === "connecting" ? <Spinner className="absolute top-3 end-3 size-3.5 text-muted-foreground" aria-label={t("common.loading")} /> : null}
         {selection ? <SelectionButtons id={id} selection={selection} screenRef={ref} /> : null}
         {phase === "failed" ? (
           <div className="absolute inset-0 bg-background">

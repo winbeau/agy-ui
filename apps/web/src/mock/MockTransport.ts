@@ -1,6 +1,8 @@
+import { version } from "../../package.json";
 import { exitCodeOf } from "~/components/chat/ChildOutcome";
 import { diffStats } from "~/components/chat/diffLines";
 import { subagentItems } from "~/components/chat/subagent";
+import { sideChatOf } from "~/lib/sideChats";
 import { resolve } from "./attachments";
 import type {
   AgentInfo,
@@ -8,6 +10,7 @@ import type {
   Item,
   ItemOf,
   Project,
+  QueuedMessage,
   RawEntry,
   ServerEvent,
   SideAnswer,
@@ -29,43 +32,59 @@ import {
 } from "~/api/protocol";
 import {
   HOME,
+  USER,
   type MockThread,
   agentOptions,
   agents as agentFixtures,
   buildThreads,
   fileTree,
-  projectFiles,
   projects as projectFixtures,
   remote as remoteFixture,
   settings as settingsFixture,
 } from "./fixtures";
+import { type ProjectChange, projectChanges, projectFiles } from "./files";
 import { buildSwarms, postNext, readArtifact, readBoard, summaryOf } from "./swarm";
+import { MockShell } from "./terminal";
 
-const MOCK_GIT_FILES = [
-  { path: "apps/web/src/components/RawLogPanel.tsx", status: "modified", additions: 14, deletions: 3 },
-  { path: "apps/web/src/components/drawer/ChangesPanel.tsx", status: "untracked", additions: null, deletions: null },
-  { path: "docs/screenshot.png", status: "added", additions: null, deletions: null },
-];
-
-const MOCK_DIFF = `diff --git a/apps/web/src/components/RawLogPanel.tsx b/apps/web/src/components/RawLogPanel.tsx
---- a/apps/web/src/components/RawLogPanel.tsx
-+++ b/apps/web/src/components/RawLogPanel.tsx
-@@ -1,5 +1,7 @@
- import { CopyIcon, RefreshCwIcon, XIcon } from "lucide-react";
--import { memo, useEffect, useState } from "react";
-+import { memo, useCallback, useEffect, useRef, useState } from "react";
- import { client } from "~/api/client";
-+import type { RawEntry } from "~/api/types";
-+import { useT } from "~/i18n";
- import { clockTime } from "~/lib/format";
-`;
-
-const MOCK_NEW_FILE = `export function ChangesPanel() {
-  return null;
+/** Shown for a file that the sample projects mention but do not contain. */
+const MOCK_FILE = `export function sample() {
+  return "This file is part of the demo.";
 }
 `;
 
+/** The sample project a folder belongs to, by name. */
+const projectOf = (cwd: string) => (cwd.startsWith(`${HOME}/Projects/`) ? cwd.slice(`${HOME}/Projects/`.length).split("/", 1)[0]! : "");
+
+const filesOf = (cwd: string) => projectFiles[projectOf(cwd)] ?? {};
+
+/** The text of a sample file by its absolute path. */
+function fileText(path: string) {
+  const project = projectOf(path);
+  return project ? (projectFiles[project]?.[path.slice(`${HOME}/Projects/${project}/`.length)] ?? null) : null;
+}
+
+function changeStats(cwd: string, { path, before }: ProjectChange) {
+  return diffStats([{ type: "diff", path, oldText: before, newText: filesOf(cwd)[path] ?? "", unified: null }]);
+}
+
+function gitStatusShort(cwd: string) {
+  return (projectChanges[projectOf(cwd)] ?? []).map(({ path, status }) => `${status === "untracked" ? "??" : " M"} ${path}`).join("\n");
+}
+
+function gitDiffStat(cwd: string) {
+  const known = (projectChanges[projectOf(cwd)] ?? []).filter(({ status }) => status !== "untracked");
+  if (known.length === 0) return "";
+  const stats = known.map((change) => ({ path: change.path, ...changeStats(cwd, change) }));
+  const width = Math.max(...stats.map(({ path }) => path.length));
+  const sum = (key: "additions" | "deletions") => stats.reduce((total, entry) => total + entry[key], 0);
+  const lines = stats.map(({ path, additions, deletions }) => ` ${path.padEnd(width)} | ${String(additions + deletions).padStart(2)} ${"+".repeat(additions)}${"-".repeat(deletions)}`);
+  return [...lines, ` ${known.length} files changed, ${sum("additions")} insertions(+), ${sum("deletions")} deletions(-)`].join("\n");
+}
+
 type Run = { cancelled: boolean; resolveRequest?: (optionId: string) => void };
+
+/** Part of every answer: a visitor of the published demo should not take the sample text for a model. */
+const DEMO_NOTE = "This is the demo, so no model has read your message.";
 
 const MOCK_CLEANUP_MODEL_ID = "cleanup-qwen3-4b";
 const MOCK_CLEANUP_DOWNLOAD_BYTES = 2_497_281_120;
@@ -77,7 +96,7 @@ const MOCK_VOICE_MODELS: Omit<VoiceModelInfo, "installed" | "installedBytes" | "
   { id: "sense-voice", name: "SenseVoice-Small + Punctuation", description: "", downloadBytes: 227_720_639, nativePunctuation: false, gpuAccelerated: false },
 ];
 
-const SWARM_POST_MS = 5000;
+const SWARM_POST_MS = 7000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -160,8 +179,15 @@ export class MockTransport implements Transport {
   );
   private nextOrdinal = new Map<string, number>();
   private runs = new Map<string, Run>();
+  private queues = new Map<string, QueuedMessage[]>();
   private sending = new Map<string, () => void>();
-  private sideAnswers = new Map<string, SideAnswer[]>();
+  private sideAnswers = new Map<string, SideAnswer[]>([
+    [
+      "antigravity:7c1f0a52-4be8-4d0e-9a63-2f5d18c7b9e4",
+      [{ id: "side-1", ts: Date.now() - 20 * 60_000, chat: "side-chat-1", question: "Which member owns the translations?", answer: "**@copy-i18n**. It translates the new keys into eight languages and is waiting for an answer about the width of the pill." }],
+    ],
+  ]);
+  private sideStops = new Set<string>();
   private counter = 0;
   private voiceInstalled = new Set<string>();
   private storage = { quickChats: null as string | null, voice: null as string | null, earlier: [] as string[] };
@@ -169,7 +195,7 @@ export class MockTransport implements Transport {
   private prepared = new Set<string>();
   private prefs: unknown = null;
   private swarms = buildSwarms();
-  private terminals = new Set<string>();
+  private terminals = new Map<string, MockShell>();
   private swarmTimer: ReturnType<typeof setInterval> | undefined;
   private hosts: SavedHost[] =
     hostsParam === null
@@ -309,87 +335,95 @@ export class MockTransport implements Transport {
     this.raw(thread, "received", JSON.stringify({ method: "item/completed", params: { item: { type: item.type, text: item.text } } }));
   }
 
-  private async runTurn(thread: MockThread, content: ContentBlock[]) {
-    const run: Run = { cancelled: false };
-    this.runs.set(thread.summary.id, run);
-    const turnId = `turn-${++this.counter}`;
-    const started = Date.now();
-    const prompt = content
-      .map((block) => (block.type === "text" ? block.text : block.type === "file" ? `@${block.path}` : "[image]"))
-      .join(" ");
-    this.raw(thread, "sent", JSON.stringify({ method: "turn/start", params: { threadId: thread.summary.nativeId, input: content } }));
-    this.addItem(thread, { ...this.base(thread, turnId), type: "user_message", content });
-    this.updateSummary(thread, { status: "running", live: true, preview: prompt.slice(0, 80) });
-
-    const finish = (stopReason: ItemOf<"turn_end">["stopReason"]) => {
-      this.addItem(thread, { ...this.base(thread, turnId), type: "turn_end", stopReason, durationMs: Date.now() - started, usage: LIVE_USAGE, run: { model: "claude-opus-5-6", effort: "high", thinkingMs: 1200 } });
-      thread.usage = { ...thread.usage, lastTurn: LIVE_USAGE };
-      this.threadEvent(thread.summary.id, { type: "usage", usage: thread.usage });
-      this.updateSummary(thread, { status: "idle" });
-      if (stopReason === "end_turn") this.emit({ event: "thread.completed", data: { thread: thread.summary } });
-      this.runs.delete(thread.summary.id);
-    };
-
-    await sleep(300);
-    const reasoning = this.addItem(thread, { ...this.base(thread, turnId), type: "reasoning", text: "", streaming: true });
-    await this.stream(thread, reasoning, "The user wants a quick check. I'll look at the working tree first, then answer briefly.", run);
-    if (run.cancelled) return finish("cancelled");
-
-    const terminal = { type: "terminal" as const, command: "git status --short", cwd: thread.summary.cwd };
+  /** Runs a command as a tool call: started, then finished with its output. False once the turn was stopped. */
+  private async command(thread: MockThread, turnId: string, run: Run, title: string, output: string, ms: number) {
+    const terminal = { type: "terminal" as const, command: title, cwd: thread.summary.cwd };
     const call = this.addItem(thread, {
       ...this.base(thread, turnId),
       type: "tool_call",
       callId: `call-live-${this.counter}`,
       kind: "execute",
-      name: "shell",
-      title: "git status --short",
+      name: "run_command",
+      title,
       status: "in_progress",
-      input: { command: ["git", "status", "--short"] },
+      input: { command: title },
       output: null,
       content: [{ ...terminal, output: "", exitCode: null }],
       locations: [],
       childThreadIds: [],
     } satisfies ItemOf<"tool_call">);
-    await sleep(900);
-    if (run.cancelled) return finish("cancelled");
-    this.updateItem(thread, {
-      ...call,
-      status: "completed",
-      content: [{ ...terminal, output: " M apps/web/src/App.tsx\n?? apps/web/src/components/RawLogPanel.tsx", exitCode: 0 }],
-    });
+    await sleep(ms);
+    this.updateItem(thread, run.cancelled ? { ...call, status: "cancelled" } : { ...call, status: "completed", content: [{ ...terminal, output, exitCode: 0 }] });
+    return !run.cancelled;
+  }
 
-    await sleep(600);
-    if (run.cancelled) return finish("cancelled");
-    const diffTerminal = { type: "terminal" as const, command: "git diff --stat", cwd: thread.summary.cwd };
-    const diffCall = this.addItem(thread, {
-      ...this.base(thread, turnId),
-      type: "tool_call",
-      callId: `call-diff-${this.counter}`,
-      kind: "execute",
-      name: "shell",
-      title: "git diff --stat",
-      status: "in_progress",
-      input: { command: ["git", "diff", "--stat"] },
-      output: null,
-      content: [{ ...diffTerminal, output: "", exitCode: null }],
-      locations: [],
-      childThreadIds: [],
-    } satisfies ItemOf<"tool_call">);
-    await sleep(700);
-    if (run.cancelled) return finish("cancelled");
-    this.updateItem(thread, {
-      ...diffCall,
-      status: "completed",
-      content: [{ ...diffTerminal, output: " apps/web/src/App.tsx | 12 ++++++++----\n 1 file changed, 8 insertions(+), 4 deletions(-)", exitCode: 0 }],
-    });
-    await sleep(500);
-    if (run.cancelled) return finish("cancelled");
+  private say(thread: MockThread, turnId: string, text: string, run: Run) {
+    return this.stream(thread, this.addItem(thread, { ...this.base(thread, turnId), type: "agent_message", text: "", streaming: true }), text, run);
+  }
 
-    const message = this.addItem(thread, { ...this.base(thread, turnId), type: "agent_message", text: "", streaming: true });
-    await this.stream(
+  private queueOf(threadId: string) {
+    return this.queues.get(threadId) ?? [];
+  }
+
+  private setQueue(threadId: string, messages: QueuedMessage[]) {
+    this.queues.set(threadId, messages);
+    this.threadEvent(threadId, { type: "queue", messages });
+  }
+
+  private runQueued(thread: MockThread) {
+    const [next, ...rest] = this.queueOf(thread.summary.id);
+    if (!next) return;
+    this.setQueue(thread.summary.id, rest);
+    void this.runTurn(thread, next.content);
+  }
+
+  private endTurn(thread: MockThread, turnId: string, stopReason: ItemOf<"turn_end">["stopReason"], durationMs: number) {
+    const chosen = (category: string) => thread.options.find((option) => option.category === category)?.currentValue ?? null;
+    const run = { model: chosen("model"), effort: chosen("thought_level"), thinkingMs: 1200 };
+    this.addItem(thread, { ...this.base(thread, turnId), type: "turn_end", stopReason, durationMs, usage: LIVE_USAGE, run });
+    thread.usage = { ...thread.usage, lastTurn: LIVE_USAGE };
+    this.threadEvent(thread.summary.id, { type: "usage", usage: thread.usage });
+    this.updateSummary(thread, { status: "idle" });
+    if (stopReason === "end_turn") this.emit({ event: "thread.completed", data: { thread: thread.summary } });
+  }
+
+  private async runTurn(thread: MockThread, content: ContentBlock[]) {
+    const threadId = thread.summary.id;
+    const run: Run = { cancelled: false };
+    this.runs.set(threadId, run);
+    const turnId = `turn-${++this.counter}`;
+    const started = Date.now();
+    const prompt = content
+      .map((block) => (block.type === "text" ? block.text : block.type === "file" ? `@${block.path}` : "[image]"))
+      .join(" ");
+    this.raw(thread, "sent", JSON.stringify({ jsonrpc: "2.0", id: this.counter, method: "session/prompt", params: { sessionId: thread.summary.nativeId, prompt: content } }));
+    this.addItem(thread, { ...this.base(thread, turnId), type: "user_message", content });
+    this.updateSummary(thread, { status: "running", live: true, preview: prompt.slice(0, 80) });
+
+    const finish = (stopReason: ItemOf<"turn_end">["stopReason"]) => {
+      this.endTurn(thread, turnId, stopReason, Date.now() - started);
+      this.runs.delete(threadId);
+      if (stopReason === "end_turn") this.runQueued(thread);
+    };
+
+    const cwd = thread.summary.cwd ?? HOME;
+    const changes = gitStatusShort(cwd);
+    await sleep(300);
+    const reasoning = this.addItem(thread, { ...this.base(thread, turnId), type: "reasoning", text: "", streaming: true });
+    await this.stream(thread, reasoning, "A short look at the folder is enough before I answer.", run);
+    if (run.cancelled) return finish("cancelled");
+    if (changes) {
+      if (!(await this.command(thread, turnId, run, "git status --short", changes, 900))) return finish("cancelled");
+      await sleep(400);
+      if (!(await this.command(thread, turnId, run, "git diff --stat", gitDiffStat(cwd), 700))) return finish("cancelled");
+    } else if (!(await this.command(thread, turnId, run, "ls", this.names(cwd).join("\n"), 900))) return finish("cancelled");
+    await sleep(300);
+
+    const command = projectOf(cwd) ? "pnpm test" : "date";
+    await this.say(
       thread,
-      message,
-      "Two files changed: `App.tsx` is modified and `RawLogPanel.tsx` is new. To finish I need to run the build, which writes to `apps/web/dist`.",
+      turnId,
+      `${DEMO_NOTE} In the app it goes to \`agy\` on your Mac exactly as you typed it, and the answer appears here, after the steps it took.\n\nWhen \`agy\` wants to run a command that needs your permission, it asks like this:`,
       run,
     );
     if (run.cancelled) return finish("cancelled");
@@ -400,13 +434,13 @@ export class MockTransport implements Transport {
       type: "request",
       requestId: `req-live-${this.counter}`,
       callId: null,
-      title: "Run pnpm --dir apps/web build?",
-      detail: "pnpm --dir apps/web build",
+      title: "Allow this command?",
+      detail: command,
       body: {
         type: "permission",
         options: [
           { id: "allow", label: "Allow once", kind: "allow_once" },
-          { id: "always", label: "Always allow pnpm", kind: "allow_always" },
+          { id: "always", label: "Always allow", kind: "allow_always" },
           { id: "reject", label: "Reject", kind: "reject_once" },
         ],
       },
@@ -423,36 +457,33 @@ export class MockTransport implements Transport {
     this.updateSummary(thread, { status: "running" });
 
     if (optionId !== "reject") {
-      const build = { type: "terminal" as const, command: "pnpm --dir apps/web build", cwd: thread.summary.cwd };
-      const buildCall = this.addItem(thread, {
-        ...this.base(thread, turnId),
-        type: "tool_call",
-        callId: `call-build-${this.counter}`,
-        kind: "execute",
-        name: "shell",
-        title: "pnpm --dir apps/web build",
-        status: "in_progress",
-        input: { command: ["pnpm", "--dir", "apps/web", "build"] },
-        output: null,
-        content: [{ ...build, output: "", exitCode: null }],
-        locations: [],
-        childThreadIds: [],
-      } satisfies ItemOf<"tool_call">);
-      await sleep(1200);
-      if (run.cancelled) return finish("cancelled");
-      this.updateItem(thread, { ...buildCall, status: "completed", content: [{ ...build, output: "✓ built in 1.84s", exitCode: 0 }] });
+      const output = command === "date" ? new Date().toString() : " Test Files  12 passed (12)\n      Tests  96 passed (96)\n   Duration  1.84s";
+      if (!(await this.command(thread, turnId, run, command, output, 1200))) return finish("cancelled");
     }
-
-    const reply = this.addItem(thread, { ...this.base(thread, turnId), type: "agent_message", text: "", streaming: true });
-    await this.stream(
+    await this.say(
       thread,
-      reply,
+      turnId,
       optionId === "reject"
-        ? "Understood, I won't run the build. The changes are ready for you to review."
-        : "The build finished without warnings. Everything is ready.",
+        ? `Understood, \`${command}\` did not run.\n\n${DEMO_NOTE} The steps above are sample data, like everything else here.`
+        : `\`${command}\` ran, and its output is with the other steps above.${changes ? " The changed files are in the **Review** tab of the side panel." : ""}\n\n${DEMO_NOTE} The steps are sample data, like everything else here.`,
       run,
     );
     finish(run.cancelled ? "cancelled" : "end_turn");
+  }
+
+  /** A message into the turn of a swarm that is already at work: the agent answers and goes back to waiting. */
+  private async steer(thread: MockThread, content: ContentBlock[]) {
+    const run: Run = { cancelled: false };
+    this.runs.set(thread.summary.id, run);
+    const waiting = thread.items.at(-1)!;
+    const turnId = waiting.turnId ?? `turn-${++this.counter}`;
+    if (waiting.type === "tool_call") this.updateItem(thread, { ...waiting, status: "completed" });
+    this.addItem(thread, { ...this.base(thread, turnId), type: "user_message", content });
+    await sleep(600);
+    await this.say(thread, turnId, `${DEMO_NOTE} In the app it reaches the agent while it works, without stopping it.`, run);
+    this.runs.delete(thread.summary.id);
+    if (run.cancelled) return this.endTurn(thread, turnId, "cancelled", Date.now() - (waiting.ts ?? Date.now()));
+    if (waiting.type === "tool_call") this.addItem(thread, { ...waiting, ...this.base(thread, turnId), callId: `call-live-${this.counter}`, status: "in_progress" });
   }
 
   private voiceStatus(): VoiceStatus {
@@ -485,8 +516,8 @@ export class MockTransport implements Transport {
       models,
       languageHint: !!this.settings.voice.endpointUrl || activeModelId !== "qwen3-asr",
       cleanup: cleanupReady,
-      accelerator: "cuda",
-      acceleratorLabel: "NVIDIA CUDA",
+      accelerator: "metal",
+      acceleratorLabel: "Apple Metal",
       acceleratorVerified: false,
       acceleratorWarning: null,
       vadInstalled: true,
@@ -501,13 +532,13 @@ export class MockTransport implements Transport {
   }
 
   private quickChatDirs() {
-    const fallback = `${HOME}\\.agy-ui\\scratch`;
+    const fallback = `${HOME}/.agy-ui/scratch`;
     return [...new Set([this.storage.quickChats ?? fallback, ...[...this.storage.earlier].reverse(), fallback])];
   }
 
   private storageStatus(): Result<"storage.status"> {
     const [current, ...earlier] = this.quickChatDirs();
-    const fallback = `${HOME}\\.agy-ui\\scratch`;
+    const fallback = `${HOME}/.agy-ui/scratch`;
     const folder = (path: string, custom: boolean, bytes: number) => ({ path, custom, bytes });
     const quickBytes = (path: string) => (path === fallback ? 1_754_000_000 : 0);
     const parts = [
@@ -518,11 +549,11 @@ export class MockTransport implements Transport {
       { kind: "other" as const, bytes: 1_100_000 },
     ];
     return {
-      data: folder(`${HOME}\\.agy-ui`, false, parts.reduce((total, part) => total + part.bytes, 0)),
+      data: folder(`${HOME}/.agy-ui`, false, parts.reduce((total, part) => total + part.bytes, 0)),
       dataParts: parts,
       quickChats: folder(current!, current !== fallback, quickBytes(current!)),
       earlierQuickChats: earlier.map((path) => folder(path, path !== fallback, quickBytes(path))),
-      voice: folder(this.storage.voice ?? `${HOME}\\.agy-ui\\voice`, this.storage.voice !== null, this.voiceStatus().installedBytes),
+      voice: folder(this.storage.voice ?? `${HOME}/.agy-ui/voice`, this.storage.voice !== null, this.voiceStatus().installedBytes),
     };
   }
 
@@ -531,7 +562,7 @@ export class MockTransport implements Transport {
     const path = params.path?.trim() || null;
     const known = params.kind === "quick_chats" && path !== null && this.storage.earlier.includes(path);
     const listed = path === null ? [] : (Object.entries(fileTree).find(([key]) => key.toLowerCase() === path.toLowerCase())?.[1] ?? []);
-    if (path && !known && (listed.length > 0 || path.toLowerCase().startsWith(`${HOME}\\.agy-ui`.toLowerCase())))
+    if (path && !known && (listed.length > 0 || path.toLowerCase().startsWith(`${HOME}/.agy-ui`.toLowerCase())))
       throw new RpcFailure("bad_request", `${path} is not empty. Choose an empty or new folder.`);
     if (params.kind === "quick_chats") {
       const previous = this.storage.quickChats;
@@ -582,7 +613,7 @@ export class MockTransport implements Transport {
     if (agent.auth.state === "required") throw new RpcFailure("auth_required", `${agent.name} needs you to sign in first`);
     const nativeId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const id = `${params.agentId}:${nativeId}`;
-    const cwd = trimmed || `${this.quickChatDirs()[0]}\\${new Date().toISOString().slice(0, 10)}-${nativeId.slice(-6)}`;
+    const cwd = trimmed || `${this.quickChatDirs()[0]}/${new Date().toISOString().slice(0, 10)}-${nativeId.slice(-6)}`;
     const base = agentOptions[params.agentId] ?? { options: [], commands: [] };
     const options = structuredClone(base.options).map((option) => {
       const value = params.options[option.id];
@@ -620,11 +651,11 @@ export class MockTransport implements Transport {
       options,
       commands: base.commands,
       usage: { lastTurn: null, total: null, rateLimits: [] },
-      raw: [{ ts: Date.now(), direction: "spawn", text: `"${agent.path}" ${launch}   (cwd ${params.cwd}; env overrides: none)` }],
+      raw: [{ ts: Date.now(), direction: "spawn", text: `"${agent.path}" ${launch}   (cwd ${cwd}; env overrides: none)` }],
     };
     this.threads.set(id, thread);
     this.opened.add(id);
-    if (!this.projects.some((p) => p.path === params.cwd)) this.handlers["projects.add"]({ path: params.cwd });
+    if (trimmed && !this.projects.some((p) => p.path === trimmed)) this.handlers["projects.add"]({ path: trimmed });
     this.refreshProjectCounts();
     this.emit({ event: "threads.upserted", data: { threads: [thread.summary] } });
     this.emit({ event: "projects.updated", data: { projects: this.projects } });
@@ -649,10 +680,10 @@ export class MockTransport implements Transport {
     const resolution = params.resolution;
     const rejected = resolution.type === "cancelled" || (resolution.type === "selected" && resolution.optionId.startsWith("reject"));
     const reply = rejected
-      ? "Understood, I left everything as it was."
+      ? (thread.replies?.rejected ?? "Understood, I left everything as it was.")
       : resolution.type === "answered"
         ? `Thanks. Going with ${Object.values(resolution.answers).flat().join(", ") || "your answers"}.`
-        : "Done. The folders are gone and the release build finished in 1m 42s.";
+        : (thread.replies?.approved ?? "Done. The folders are gone and the release build finished in 1m 42s.");
     if (!rejected && request.callId) {
       const call = thread.items.find((item): item is ItemOf<"tool_call"> => item.type === "tool_call" && item.callId === request.callId);
       if (call) this.updateItem(thread, { ...call, status: "completed" });
@@ -661,6 +692,7 @@ export class MockTransport implements Transport {
     this.addItem(thread, { ...this.base(thread, turnId), type: "turn_end", stopReason: "end_turn", usage: null, durationMs: 4200, run: { model: null, effort: null, thinkingMs: null } });
     this.updateSummary(thread, { status: "idle", openQuestion: false });
     this.emit({ event: "thread.completed", data: { thread: thread.summary } });
+    this.runQueued(thread);
     return {};
   }
 
@@ -689,23 +721,28 @@ export class MockTransport implements Transport {
     return { hits: hits.slice(0, params.limit ?? 20) };
   }
 
+  /** What is directly inside a folder; folders of the sample projects end in a slash. */
+  private names(folder: string): string[] {
+    const project = projectOf(folder);
+    const inside = folder.slice(`${HOME}/Projects/${project}`.length + 1);
+    const found = Object.keys(projectFiles[project] ?? {}).flatMap((path) => {
+      const rest = inside ? (path.startsWith(`${inside}/`) ? path.slice(inside.length + 1) : null) : path;
+      return rest === null ? [] : [rest.includes("/") ? `${rest.split("/", 1)[0]}/` : rest];
+    });
+    return found.length > 0 ? [...new Set(found)] : (fileTree[folder] ?? []);
+  }
+
   private list(params: Params<"fs.list">): Result<"fs.list"> {
-    const path = params.path ?? HOME;
-    const key = Object.keys(fileTree).find((k) => k.toLowerCase() === path.toLowerCase()) ?? path;
-    const names =
-      fileTree[key] ?? (this.projects.some((p) => p.path === key) ? ["src", "docs", "README.md", "package.json"] : []);
-    const join = (name: string) => (key === "" ? name : key.endsWith("\\") ? `${key}${name}` : `${key}\\${name}`);
-    const entries = names
-      .map((name) => ({ name: name.replace(/\\$/, ""), path: join(name), isDir: !/\.\w+$/.test(name) }))
+    const path = params.path?.replace(/(?<=.)\/$/, "") || HOME;
+    const entries = this.names(path)
+      .map((name) => ({ name: name.replace(/\/$/, ""), path: `${path === "/" ? "" : path}/${name.replace(/\/$/, "")}`, isDir: name.endsWith("/") || !/\.\w+$/.test(name) || name.startsWith(".") }))
       .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
-    const parts = key.replace(/\\$/, "").split("\\");
-    const parent = key === "" ? null : parts.length <= 1 ? "" : parts.length === 2 ? `${parts[0]}\\` : parts.slice(0, -1).join("\\");
-    return { path: key, parent, entries };
+    return { path, parent: path === "/" ? null : path.slice(0, path.lastIndexOf("/")) || "/", entries };
   }
 
   private find(params: Params<"fs.find">): Result<"fs.find"> {
     const query = params.query.toLowerCase();
-    const scored = projectFiles
+    const scored = Object.keys(filesOf(params.cwd))
       .map((path) => {
         const lower = path.toLowerCase();
         let position = 0;
@@ -724,12 +761,12 @@ export class MockTransport implements Transport {
 
   private handlers: { [M in Method]: (params: Params<M>) => Result<M> | Promise<Result<M>> } = {
     "app.hello": () => ({
-      version: "0.1.0-mock",
+      version,
       protocolVersion: 1,
-      platform: "windows",
-      hostname: (this.hostId && HOST_NAMES[this.hostId]) ?? "CHRIS-DESK",
+      platform: "macos",
+      hostname: (this.hostId && HOST_NAMES[this.hostId]) ?? `${USER}-macbook`,
       homeDir: HOME,
-      dataDir: `${HOME}\\.agy-ui`,
+      dataDir: `${HOME}/.agy-ui`,
       manageHost: !this.remoteClient || this.hostId !== null || remoteParam === "manage",
       builtinAgentIds: this.agents.map((agent) => agent.id),
       quickChatDirs: this.quickChatDirs(),
@@ -740,6 +777,13 @@ export class MockTransport implements Transport {
     "agents.refresh": () => {
       this.emit({ event: "agents.updated", data: { agents: this.agents } });
       return { agents: this.agents };
+    },
+    "agents.refreshLimits": async ({ agentId }) => {
+      await sleep(600);
+      const agent = this.agents.find((known) => known.id === agentId);
+      if (!agent) throw new RpcFailure("not_found", "Unknown agent");
+      agent.rateLimitsUpdatedAt = Date.now();
+      return agent;
     },
     "agents.authenticate": async (params) => {
       this.desktopOnly();
@@ -840,7 +884,7 @@ export class MockTransport implements Transport {
         options: thread.options,
         commands: thread.commands,
         usage: thread.usage,
-        queue: [],
+        queue: this.queueOf(params.threadId),
         sideAnswers: this.sideAnswers.get(params.threadId) ?? [],
       };
     },
@@ -898,21 +942,46 @@ export class MockTransport implements Transport {
       const content = await resolve(params.content);
       await this.starting(params.clientMessageId);
       const thread = this.thread(params.threadId);
+      if (!params.force && new URLSearchParams(location.search).has("elsewhere")) throw new RpcFailure("open_elsewhere", "This conversation is also open in a terminal");
       if (!thread.summary.resumable) throw new RpcFailure("not_resumable", "This session is read-only history");
-      if (this.runs.has(params.threadId)) throw new RpcFailure("busy", "A turn is already running");
-      setTimeout(() => void this.runTurn(thread, content), 10);
+      if (this.runs.has(params.threadId) || thread.summary.status === "awaiting_input") {
+        this.setQueue(params.threadId, [...this.queueOf(params.threadId), { id: `queued-${++this.counter}`, content }]);
+        return {};
+      }
+      setTimeout(() => void (thread.summary.status === "running" ? this.steer(thread, content) : this.runTurn(thread, content)), 10);
       return {};
     },
-    "threads.cancelQueued": () => ({ cancelled: null }),
+    "threads.cancelQueued": ({ threadId, queueId }) => {
+      const queue = this.queueOf(threadId);
+      const cancelled = queue.find(({ id }) => id === queueId) ?? null;
+      if (cancelled) this.setQueue(threadId, queue.filter((message) => message !== cancelled));
+      return { cancelled };
+    },
     "threads.fork": (params) => {
       const source = this.thread(params.threadId);
-      return { thread: source.summary };
+      const nativeId = `${Date.now().toString(36)}-fork`;
+      const end = params.turnId ? source.items.findLastIndex((item) => item.turnId === params.turnId) + 1 : source.items.length;
+      const fork = structuredClone(source);
+      fork.items = fork.items.slice(0, end || source.items.length);
+      Object.assign(fork.summary, { id: `${source.summary.agentId}:${nativeId}`, nativeId, status: "idle", live: false, childCount: 0, pinned: false, createdAt: Date.now(), updatedAt: Date.now() });
+      this.threads.set(fork.summary.id, fork);
+      this.refreshProjectCounts();
+      this.emit({ event: "threads.upserted", data: { threads: [fork.summary] } });
+      return { thread: fork.summary };
     },
     "threads.interrupt": (params) => {
       const run = this.runs.get(params.threadId);
+      const thread = this.thread(params.threadId);
       if (run) {
         run.cancelled = true;
         run.resolveRequest?.("reject");
+      } else if (thread.summary.status === "running" || thread.summary.status === "awaiting_input") {
+        for (const item of thread.items) {
+          if (item.type === "tool_call" && (item.status === "in_progress" || item.status === "pending")) this.updateItem(thread, { ...item, status: "cancelled" });
+          if (item.type === "request" && !item.resolution) this.updateItem(thread, { ...item, resolution: { type: "cancelled" } });
+        }
+        const last = thread.items.at(-1)!;
+        this.endTurn(thread, last.turnId ?? "t", "cancelled", Date.now() - (last.ts ?? Date.now()));
       }
       return {};
     },
@@ -985,16 +1054,31 @@ export class MockTransport implements Transport {
       this.updateSummary(thread, {});
       return this.handlers["threads.open"]({ threadId: params.threadId, limit: 200 }) as Result<"threads.open">;
     },
-    "threads.sideQuestion": ({ threadId, question }) => {
-      const answer = `Side answer to **${question}**.`;
-      const answers = [...(this.sideAnswers.get(threadId) ?? []), { id: `side-${Date.now()}`, ts: Date.now(), question, answer }];
+    "threads.sideQuestion": async ({ threadId, question, chat }) => {
+      const answer = `${DEMO_NOTE} In the app, \`agy\` answers a side question from what the conversation already holds:\n\n- the main conversation never sees the question or the answer\n- work that is running is not interrupted`;
+      const key = `${threadId}:${chat}`;
+      this.sideStops.delete(key);
+      const words = answer.split(" ");
+      for (let count = chat ? 0 : words.length; count <= words.length; count += 1) {
+        if (this.sideStops.has(key)) throw new RpcFailure("cancelled", "The side question was stopped");
+        if (chat) this.emit({ event: "thread.side", data: { threadId, chat, answer: words.slice(0, count).join(" "), step: null } });
+        await new Promise((resolve) => setTimeout(resolve, count === 0 ? 900 : 30));
+      }
+      const side: SideAnswer = { id: `side-${Date.now()}`, ts: Date.now(), question, answer, ...(chat ? { chat } : {}) };
+      const answers = [...(this.sideAnswers.get(threadId) ?? []), side];
       this.sideAnswers.set(threadId, answers);
       this.threadEvent(threadId, { type: "side_answers", answers });
-      return { answer };
+      return side;
     },
-    "threads.clearSideAnswers": ({ threadId }) => {
-      this.sideAnswers.delete(threadId);
-      this.threadEvent(threadId, { type: "side_answers", answers: [] });
+    "threads.stopSideQuestion": ({ threadId, chat }) => {
+      this.sideStops.add(`${threadId}:${chat}`);
+      return {};
+    },
+    "threads.clearSideAnswers": ({ threadId, chat }) => {
+      if (chat) this.sideStops.add(`${threadId}:${chat}`);
+      const answers = (this.sideAnswers.get(threadId) ?? []).filter((answer) => chat && sideChatOf(answer) !== chat);
+      this.sideAnswers.set(threadId, answers);
+      this.threadEvent(threadId, { type: "side_answers", answers });
       return {};
     },
     "swarm.list": () => ({ swarms: this.swarms.map(summaryOf).sort((a, b) => b.updatedAt - a.updatedAt) }),
@@ -1030,7 +1114,7 @@ export class MockTransport implements Transport {
       const swarm = sessionId ? this.swarm(sessionId) : undefined;
       if (swarm?.upcoming.length) {
         this.swarmTimer = setInterval(() => {
-          if (!postNext(swarm)) return;
+          if (!postNext(swarm)) return clearInterval(this.swarmTimer);
           const { board } = swarm;
           this.emit({ event: "swarm.updated", data: { sessionId: board.sessionId, lastSeq: board.lastSeq, updatedAt: board.updatedAt } });
         }, SWARM_POST_MS);
@@ -1039,25 +1123,33 @@ export class MockTransport implements Transport {
     },
     "threads.backgroundTasks": ({ threadId }) => {
       const { summary } = this.thread(threadId);
-      if (summary.agentId !== "antigravity" || summary.status !== "running") return { tasks: [] };
+      if (summary.agentId !== "antigravity" || summary.status !== "running") return { tasks: [], workingChildren: [] };
       const now = Date.now();
       return {
         tasks: [
           { id: "task-2", title: "Watch the tests", kind: "command", status: "running", command: "pnpm test --watch", startedAt: now - 9 * 60_000, endedAt: null, output: "Tests  249 passed (249)\nWaiting for file changes..." },
           { id: "task-1", title: "pnpm install", kind: "command", status: "done", command: "pnpm install", startedAt: now - 14 * 60_000, endedAt: now - 13 * 60_000, output: "Done in 41.2s" },
         ],
+        workingChildren: [],
       };
     },
     "terminal.open": ({ cwd }) => {
       this.desktopOnly();
       const id = `terminal-${++this.counter}`;
-      this.terminals.add(id);
-      setTimeout(() => this.emit({ event: "terminal.output", data: { id, data: `${cwd} $ ` } }), 50);
+      const read = {
+        list: (path: string) => this.names(path),
+        file: fileText,
+        changes: () => (projectChanges[projectOf(cwd)] ? gitStatusShort(cwd) || "nothing to commit, working tree clean" : "fatal: not a git repository (or any of the parent directories): .git"),
+      };
+      const shell = new MockShell(cwd, read, (text) => this.emit({ event: "terminal.output", data: { id, data: btoa(String.fromCharCode(...new TextEncoder().encode(text))) } }));
+      this.terminals.set(id, shell);
+      setTimeout(() => shell.start(), 50);
       return { id, shell: "zsh" };
     },
     "terminal.write": ({ id, data }) => {
-      if (!this.terminals.has(id)) throw new RpcFailure("not_found", "No such terminal");
-      this.emit({ event: "terminal.output", data: { id, data: data.replace(/\r/g, "\r\n$ ") } });
+      const shell = this.terminals.get(id);
+      if (!shell) throw new RpcFailure("not_found", "No such terminal");
+      shell.write(data);
       return {};
     },
     "terminal.resize": () => ({}),
@@ -1073,7 +1165,7 @@ export class MockTransport implements Transport {
         canRewind: true,
         dryRun: params.dryRun,
         error: null,
-        filesChanged: MOCK_GIT_FILES.slice(0, 2).map((file) => file.path),
+        filesChanged: (projectChanges[projectOf(thread.summary.cwd ?? "")] ?? []).slice(0, 2).map((file) => file.path),
         insertions: 3,
         deletions: 14,
         skippedLinks: 0,
@@ -1082,20 +1174,24 @@ export class MockTransport implements Transport {
     "search.threads": (params) => this.search(params),
     "fs.list": (params) => this.list(params),
     "fs.find": (params) => this.find(params),
-    "workspace.gitStatus": (params) => {
-      if (!/[\\/]agy-ui$/i.test(params.cwd)) return { isRepo: false, root: null, branch: null, dirty: false, files: [] };
-      return { isRepo: true, root: params.cwd, branch: "main", dirty: true, files: MOCK_GIT_FILES };
+    "workspace.gitStatus": ({ cwd }) => {
+      const changes = projectChanges[projectOf(cwd)];
+      if (!changes) return { isRepo: false, root: null, branch: null, dirty: false, files: [] };
+      const files = changes.map((change) => ({
+        path: change.path,
+        status: change.status,
+        ...(change.before === null ? { additions: null, deletions: null } : changeStats(cwd, change)),
+      }));
+      return { isRepo: true, root: cwd, branch: "main", dirty: files.length > 0, files };
     },
-    "workspace.gitDiff": (params) => {
-      const file = MOCK_GIT_FILES.find((f) => f.path === params.path);
-      if (!file) throw new RpcFailure("not_found", "No such file in the working tree");
-      if (file.path.endsWith(".png")) return { path: file.path, oldText: null, newText: null, diff: null, binary: true, truncated: false };
-      if (file.status === "untracked") return { path: file.path, oldText: null, newText: MOCK_NEW_FILE, diff: null, binary: false, truncated: false };
-      return { path: file.path, oldText: null, newText: null, diff: MOCK_DIFF, binary: false, truncated: false };
+    "workspace.gitDiff": ({ cwd, path }) => {
+      const change = projectChanges[projectOf(cwd)]?.find((entry) => entry.path === path);
+      if (!change) throw new RpcFailure("not_found", "No such file in the working tree");
+      return { path, oldText: change.before, newText: filesOf(cwd)[path] ?? "", diff: null, binary: false, truncated: false };
     },
     "workspace.readFile": (params) => {
       const path = params.path.replace(/\\/g, "/");
-      const resolvedPath = /^(?:[a-z]:|\/)/i.test(path) || !params.cwd ? path : `${params.cwd}\\${path.replace(/\//g, "\\")}`;
+      const resolvedPath = path.startsWith("/") || !params.cwd ? path : `${params.cwd}/${path}`;
       if (/\.(?:png|jpe?g|gif|webp)$/i.test(path)) {
         const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
         return { path, resolvedPath, sizeBytes: 68, content: { kind: "image", mimeType: "image/png", base64 } };
@@ -1110,15 +1206,12 @@ export class MockTransport implements Transport {
       if (/\.(?:bin|woff2?)$/i.test(path)) {
         return { path, resolvedPath, sizeBytes: 4096, content: { kind: "unsupported", reason: "Binary file" } };
       }
-      const markdown = /\.(?:md|markdown)$/i.test(path);
-      const text = markdown
-        ? "# AgyUI\n\nA window over the Antigravity CLI already on your machine.\n\n- What you type is what `agy` receives\n- Your conversations stay where `agy` keeps them\n\n```ts\nconst answer = 42;\n```\n"
-        : MOCK_NEW_FILE + MOCK_DIFF.replace(/^[+-]/gm, "");
-      const language = markdown ? "markdown" : (path.split(".").at(-1) ?? null);
-      return { path, resolvedPath, sizeBytes: new TextEncoder().encode(text).length, content: { kind: "text", text, language, truncated: false } };
+      const text = fileText(resolvedPath) ?? (/\.md$/i.test(path) ? projectFiles["agy-ui"]!["README.md"]! : MOCK_FILE);
+      const extension = path.split(".").at(-1) ?? null;
+      return { path, resolvedPath, sizeBytes: new TextEncoder().encode(text).length, content: { kind: "text", text, language: extension === "md" ? "markdown" : extension, truncated: false } };
     },
     "workspace.worktrees": (params) => {
-      if (!/[\\/]verre(?:-preview-drawer)?$/i.test(params.cwd)) return { isRepo: false, mainRoot: null, worktrees: [] };
+      if (!/\/agy-ui(?:-preview-drawer)?$/.test(params.cwd)) return { isRepo: false, mainRoot: null, worktrees: [] };
       const main = params.cwd.replace(/-preview-drawer$/i, "");
       const linked = `${main}-preview-drawer`;
       return {
@@ -1143,7 +1236,7 @@ export class MockTransport implements Transport {
     "push.subscribe": () => ({ available: false, publicKey: null, subscribed: false }),
     "push.unsubscribe": () => ({ available: false, publicKey: null, subscribed: false }),
     "app.checkUpdate": () => ({
-      currentVersion: "0.4.3",
+      currentVersion: version,
       latestVersion: null,
       available: false,
       canAutoInstall: false,
@@ -1227,7 +1320,7 @@ export class MockTransport implements Transport {
       else this.voiceInstalled.clear();
       return this.voiceStatus();
     },
-    "voice.transcribe": () => ({ text: "Mock voice transcript", durationMs: 120 }),
+    "voice.transcribe": () => ({ text: "This is the demo, so nothing you said was transcribed.", durationMs: 120 }),
     "voice.cleanup": (params) => ({ text: params.text, changed: false }),
     "voice.warmup": () => ({}),
     "storage.status": () => this.storageStatus(),

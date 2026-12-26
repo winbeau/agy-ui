@@ -16,9 +16,11 @@ import type {
   ToolCall,
 } from "~/api/types";
 import { memberState } from "~/lib/swarm";
+import { type Conversation, conversations } from "./conversations";
 import { buildSwarms, type MockSwarm } from "./swarm";
 
-export const HOME = "C:\\Users\\Alex";
+export const USER = "alex";
+export const HOME = `/Users/${USER}`;
 const now = Date.now();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -30,7 +32,7 @@ export const agents: AgentInfo[] = [
     name: "Antigravity",
     kind: "acp",
     installed: true,
-    path: `${HOME}\\AppData\\Local\\agy\\bin\\agy.exe`,
+    path: `${HOME}/.local/bin/agy`,
     version: "1.4.2",
     auth: { state: "ok", methods: [], account: "Google AI Pro" },
     capabilities: { imageInput: true, midTurnInput: true, resume: true, listSessions: true, fork: { whole: true, atTurn: true }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: true, sideQuestionHistory: true, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false, resumeCommand: ["agy", "--conversation", "{id}"] } },
@@ -42,13 +44,14 @@ export const agents: AgentInfo[] = [
       { label: "Claude and GPT models (5h)", usedPercent: 0, resetsAt: null },
     ],
     rateLimitsUpdatedAt: now - 3 * MIN,
+    defaultMode: "request-review",
   },
   {
     id: "claude",
     name: "Claude Code",
     kind: "claude",
     installed: true,
-    path: `${HOME}\\.local\\bin\\claude.exe`,
+    path: `${HOME}/.local/bin/claude`,
     version: "2.1.31",
     auth: { state: "ok", methods: [], account: "Claude Pro" },
     capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: true, atTurn: false }, historyEdit: { rollbackConversation: true, rewindFiles: true, previewRewindFiles: true }, sideQuestion: true, sideQuestionHistory: true, mentionTargets: false, sessionManagement: { rename: true, delete: false, archive: false, autoTitle: true, resumeCommand: ["claude", "--resume", "{id}"] } },
@@ -64,7 +67,7 @@ export const agents: AgentInfo[] = [
     name: "Codex",
     kind: "codex",
     installed: true,
-    path: `${HOME}\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\vendor\\x86_64-pc-windows-msvc\\codex\\codex.exe`,
+    path: "/opt/homebrew/bin/codex",
     version: "0.98.0",
     auth: { state: "ok", methods: [], account: "ChatGPT Plus", provider: "litellm", endpoint: "http://127.0.0.1:4000" },
     capabilities: { imageInput: true, midTurnInput: true, resume: true, listSessions: true, fork: { whole: true, atTurn: true }, historyEdit: { rollbackConversation: true, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: true, sessionManagement: { rename: true, delete: true, archive: true, autoTitle: true, resumeCommand: ["codex", "resume", "{id}"] } },
@@ -82,7 +85,7 @@ export const agents: AgentInfo[] = [
     name: "Devin",
     kind: "acp",
     installed: true,
-    path: "D:\\Software\\Devin\\resources\\app\\extensions\\windsurf\\devin\\bin\\devin.exe",
+    path: `${HOME}/.local/bin/devin`,
     version: "2026.11.4",
     auth: { state: "ok", methods: [{ id: "devin-browser", name: "Sign in with browser", description: null }], account: "Devin Max" },
     capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false } },
@@ -93,7 +96,7 @@ export const agents: AgentInfo[] = [
     name: "Kiro",
     kind: "acp",
     installed: true,
-    path: `${HOME}\\AppData\\Local\\Kiro-Cli\\kiro-cli.exe`,
+    path: `${HOME}/.local/bin/kiro-cli`,
     version: "2.4.0",
     auth: {
       state: "required",
@@ -309,12 +312,12 @@ export const agentOptions: Record<string, { options: ConfigOption[]; commands: S
 };
 
 export const projects: Project[] = [
-  { path: "D:\\Dev\\Projects\\agy-ui", name: "agy-ui", exists: true, pinned: true, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: "D:\\Dev\\Projects\\atlas-api", name: "atlas-api", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: "D:\\Dev\\Projects\\field-notes", name: "field-notes", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: `${HOME}\\scratch\\tauri-spike`, name: "tauri-spike", exists: false, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: "D:\\Dev\\Sandbox\\tmp.scratch-run", name: "tmp.scratch-run", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
-  { path: `${HOME}\\Documents\\Codex\\2026-11-20\\regex-help`, name: "regex-help", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
+  { path: `${HOME}/Projects/agy-ui`, name: "agy-ui", exists: true, pinned: true, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
+  { path: `${HOME}/Projects/atlas-api`, name: "atlas-api", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
+  { path: `${HOME}/Projects/field-notes`, name: "field-notes", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
+  { path: `${HOME}/scratch/tauri-spike`, name: "tauri-spike", exists: false, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
+  { path: `${HOME}/Sandbox/tmp.scratch-run`, name: "tmp.scratch-run", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
+  { path: `${HOME}/Documents/Codex/2026-11-20/regex-help`, name: "regex-help", exists: true, pinned: false, hidden: false, added: false, threadCount: 0, lastActivityAt: null, rootThreadCount: 0, lastRootActivityAt: null },
 ];
 
 const QUICK = projects[5]!.path;
@@ -332,6 +335,8 @@ export interface MockThread {
   commands: SlashCommand[];
   usage: ThreadUsage;
   raw: RawEntry[];
+  /** What the agent says once a pending request is decided. */
+  replies?: { approved: string; rejected: string };
 }
 
 function usage(input: number, output: number, window = 272_000): TokenUsage {
@@ -443,10 +448,10 @@ const RAW_LOG_PANEL_DIFF = `@@ -1,9 +1,14 @@
    );
  }`;
 
-const CARGO_TEST_OUTPUT = `   Compiling verre-proto v0.1.0 (D:\\Dev\\Projects\\agy-ui\\crates\\verre-proto)
-   Compiling verre-core v0.1.0 (D:\\Dev\\Projects\\agy-ui\\crates\\verre-core)
+const CARGO_TEST_OUTPUT = `   Compiling verre-proto v0.1.0 (/Users/alex/Projects/agy-ui/crates/verre-proto)
+   Compiling verre-core v0.1.0 (/Users/alex/Projects/agy-ui/crates/verre-core)
     Finished \`test\` profile [unoptimized + debuginfo] target(s) in 14.82s
-     Running unittests src\\lib.rs (target\\debug\\deps\\verre_core-4f1c2a9e.exe)
+     Running unittests src/lib.rs (target/debug/deps/verre_core-4f1c2a9e)
 
 running 23 tests
 test adapters::codex::tests::start_sends_cwd_only ... ok
@@ -493,21 +498,21 @@ function mainThread(): MockThread {
       kind: "read",
       name: "read_file",
       title: "Read apps/web/src/components/chat/ThreadView.tsx",
-      locations: [{ path: `${VERRE}\\apps\\web\\src\\components\\chat\\ThreadView.tsx`, line: 1 }],
+      locations: [{ path: `${VERRE}/apps/web/src/components/chat/ThreadView.tsx`, line: 1 }],
       content: [{ type: "text", text: "42 lines" }],
     })
     .tool({
       kind: "edit",
       name: "apply_patch",
       title: "Edit apps/web/src/components/chat/ThreadView.tsx",
-      locations: [{ path: `${VERRE}\\apps\\web\\src\\components\\chat\\ThreadView.tsx`, line: 1 }],
+      locations: [{ path: `${VERRE}/apps/web/src/components/chat/ThreadView.tsx`, line: 1 }],
       content: [{ type: "diff", path: "apps/web/src/components/chat/ThreadView.tsx", oldText: null, newText: null, unified: RAW_LOG_PANEL_DIFF }],
     })
     .tool({
       kind: "edit",
       name: "apply_patch",
       title: "Add apps/web/src/components/RawLogPanel.tsx",
-      locations: [{ path: `${VERRE}\\apps\\web\\src\\components\\RawLogPanel.tsx`, line: null }],
+      locations: [{ path: `${VERRE}/apps/web/src/components/RawLogPanel.tsx`, line: null }],
       content: [
         {
           type: "diff",
@@ -545,7 +550,7 @@ function mainThread(): MockThread {
           type: "terminal",
           command: "pnpm --dir apps/web typecheck",
           cwd: VERRE,
-          output: "> @verre/web@0.1.0 typecheck D:\\Dev\\Projects\\agy-ui\\apps\\web\n> tsc -b --noEmit\n",
+          output: "> @verre/web@0.1.0 typecheck /Users/alex/Projects/agy-ui/apps/web\n> tsc -b --noEmit\n",
           exitCode: 0,
         },
       ],
@@ -649,14 +654,15 @@ function pathOf(agentId: string) {
 function rawLog(agentId: string, cwd: string, items: Item[]): RawEntry[] {
   const entries: RawEntry[] = [];
   let ts = (items[0]?.ts ?? now) - 2000;
+  const update = (body: object) => JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: body } });
   const push = (direction: RawEntry["direction"], text: string) => {
     ts += 37;
     entries.push({ ts, direction, text });
   };
   if (agentId === "codex") {
     push("spawn", `"${pathOf("codex")}" app-server   (cwd ${cwd}; env overrides: none)`);
-    push("sent", JSON.stringify({ id: 0, method: "initialize", params: { clientInfo: { name: "verre", title: "Verre", version: "0.1.0" } } }));
-    push("received", JSON.stringify({ id: 0, result: { userAgent: "codex_cli_rs/0.98.0 (Windows 10.0.26200; x86_64)" } }));
+    push("sent", JSON.stringify({ id: 0, method: "initialize", params: { clientInfo: { name: "agy-ui", title: "AgyUI", version: "0.9.0" } } }));
+    push("received", JSON.stringify({ id: 0, result: { userAgent: "codex_cli_rs/0.98.0 (Mac OS 27.2.0; arm64)" } }));
     push("sent", JSON.stringify({ method: "initialized" }));
     push("sent", JSON.stringify({ id: 1, method: "thread/start", params: { cwd } }));
     push("received", JSON.stringify({ id: 1, result: { thread: { id: "019a7f3e-raw-log" } } }));
@@ -665,7 +671,7 @@ function rawLog(agentId: string, cwd: string, items: Item[]): RawEntry[] {
     push("sent", JSON.stringify({ type: "control_request", request_id: "init-1", request: { subtype: "initialize" } }));
     push("received", JSON.stringify({ type: "system", subtype: "init", cwd, model: "claude-opus-5-5" }));
   } else {
-    push("spawn", `"${pathOf(agentId)}" acp --process-model in-process   (cwd ${cwd}; env overrides: none)`);
+    push("spawn", `"${pathOf(agentId)}" acp${agentId === "devin" ? " --process-model in-process" : ""}   (cwd ${cwd}; env overrides: none)`);
     push("sent", JSON.stringify({ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } } }));
     push("received", JSON.stringify({ jsonrpc: "2.0", id: 0, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } }));
     push("sent", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/new", params: { cwd, mcpServers: [] } }));
@@ -680,13 +686,17 @@ function rawLog(agentId: string, cwd: string, items: Item[]): RawEntry[] {
       else push("sent", JSON.stringify({ jsonrpc: "2.0", id: item.ordinal + 10, method: "session/prompt", params: { sessionId: "s1", prompt: [{ type: "text", text: body }] } }));
     } else if (item.type === "agent_message") {
       ts = (item.ts ?? ts) - 40;
-      push("received", JSON.stringify(agentId === "codex" ? { method: "item/completed", params: { item: { type: "agentMessage", text: item.text.slice(0, 80) } } } : { type: "assistant", message: { content: [{ type: "text", text: item.text.slice(0, 80) }] } }));
+      const text = item.text.slice(0, 80);
+      if (agentId === "codex") push("received", JSON.stringify({ method: "item/completed", params: { item: { type: "agentMessage", text } } }));
+      else if (agentId === "claude") push("received", JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }));
+      else push("received", update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
     } else if (item.type === "tool_call") {
       ts = (item.ts ?? ts) - 40;
-      push("received", JSON.stringify({ method: "item/started", params: { item: { type: item.kind === "execute" ? "commandExecution" : "toolCall", id: item.callId } } }));
+      if (agentId === "codex") push("received", JSON.stringify({ method: "item/started", params: { item: { type: item.kind === "execute" ? "commandExecution" : "toolCall", id: item.callId } } }));
+      else push("received", update({ sessionUpdate: "tool_call", toolCallId: item.callId, title: item.title, kind: item.kind }));
     }
   }
-  push("stderr", "2026-11-23T09:14:02.118Z  INFO codex_core::codex: turn complete");
+  if (agentId === "codex") push("stderr", "2026-11-23T09:14:02.118Z  INFO codex_core::codex: turn complete");
   return entries;
 }
 
@@ -700,7 +710,7 @@ function childThreads(): { parent: MockThread; child: MockThread } {
       kind: "read",
       name: "Read",
       title: "Read crates/verre-core/src/adapters/acp.rs",
-      locations: [{ path: `${VERRE}\\crates\\verre-core\\src\\adapters\\acp.rs`, line: null }],
+      locations: [{ path: `${VERRE}/crates/verre-core/src/adapters/acp.rs`, line: null }],
       content: [{ type: "text", text: "412 lines" }],
     })
     .tool({
@@ -714,7 +724,7 @@ function childThreads(): { parent: MockThread; child: MockThread } {
           type: "terminal",
           command: 'codex exec "Review crates/verre-core/src/adapters/acp.rs for prompt injection. Reply with findings only."',
           cwd: VERRE,
-          output: "OpenAI Codex v0.98.0\n--------\nworkdir: D:\\Dev\\Projects\\agy-ui\nmodel: gpt-5.5-codex\nsession id: 019a7c21-exec-review\n--------\n[codex] No injection found. One note: `session/new` passes `mcpServers: []` explicitly, which is correct.\ntokens used: 18,204",
+          output: "OpenAI Codex v0.98.0\n--------\nworkdir: /Users/alex/Projects/agy-ui\nmodel: gpt-5.5-codex\nsession id: 019a7c21-exec-review\n--------\n[codex] No injection found. One note: `session/new` passes `mcpServers: []` explicitly, which is correct.\ntokens used: 18,204",
           exitCode: 0,
         },
       ],
@@ -830,20 +840,20 @@ function pendingThread(): MockThread {
       kind: "execute",
       name: "run_command",
       callId: "devin-call-7",
-      title: "Remove-Item -Recurse -Force target, apps/desktop/src-tauri/target",
+      title: "rm -rf target apps/desktop/src-tauri/target",
       status: "pending",
-      input: { command: "Remove-Item -Recurse -Force target, apps/desktop/src-tauri/target" },
+      input: { command: "rm -rf target apps/desktop/src-tauri/target" },
     })
     .request({
       requestId: "req-devin-1",
       callId: "devin-call-7",
       title: "Allow Devin to run a command?",
-      detail: "Remove-Item -Recurse -Force target, apps/desktop/src-tauri/target",
+      detail: "rm -rf target apps/desktop/src-tauri/target",
       body: {
         type: "permission",
         options: [
           { id: "allow-once", label: "Allow once", kind: "allow_once" },
-          { id: "allow-always", label: "Always allow Remove-Item", kind: "allow_always" },
+          { id: "allow-always", label: "Always allow rm", kind: "allow_always" },
           { id: "reject-once", label: "Reject", kind: "reject_once" },
         ],
       },
@@ -1212,7 +1222,7 @@ function swarmThreads({ board }: MockSwarm, cwd: string, request: string, openin
     options: structuredClone(options.options),
     commands: options.commands,
     usage: { lastTurn: usage(38_000, 2_100, 1_000_000), total: usage(38_000, 2_100, 1_000_000), rateLimits: [] },
-    raw: [],
+    raw: rawLog("antigravity", cwd, items),
   });
 
   const workers = board.members.filter((member) => member.role !== "coordinator" && member.conversationId);
@@ -1233,7 +1243,15 @@ function swarmThreads({ board }: MockSwarm, cwd: string, request: string, openin
     })
     .agent(opening);
   if (closing) lead.agent(closing).end(board.updatedAt - started, usage(96_000, 5_200, 1_000_000), "end_turn", run);
-  else lead.tool({ kind: "other", name: "swarm_wait", title: "Wait for the members", status: "in_progress" });
+  else {
+    const own = posts("coordinator").at(-1)!;
+    const read = board.messages.filter((message) => message.agent !== "coordinator").slice(-2);
+    const last = board.messages.at(-1)!.seq;
+    lead
+      .tool({ kind: "other", name: "read_board", title: `Read ${read.length} messages from board`, content: [{ type: "markdown", text: read.map((message) => `**@${message.agent}** · #${message.seq}\n\n${message.text}`).join("\n\n") }] })
+      .tool({ kind: "other", name: "post_message", title: `Posted #${own.seq} to board`, content: [{ type: "markdown", text: own.text }] })
+      .tool({ kind: "other", name: "swarm_wait", title: `Waiting for board messages after #${last}`, input: { since: last }, status: "in_progress" });
+  }
 
   return [
     thread(board.sessionId, lead.items, {
@@ -1267,6 +1285,83 @@ function swarmThreads({ board }: MockSwarm, cwd: string, request: string, openin
   ];
 }
 
+function conversationThread(spec: Conversation): MockThread {
+  const cwd = spec.project ? `${HOME}/Projects/${spec.project}` : `${HOME}/.agy-ui/scratch/${spec.id.slice(0, 8)}`;
+  const options = structuredClone(agentOptions.antigravity!.options);
+  for (const option of options) if (option.id === "model") option.currentValue = spec.model;
+  const run = { model: spec.model, effort: "high", thinkingMs: 4_000 };
+  const updatedAt = now - spec.ago;
+  const b = new Builder(updatedAt - spec.turns.reduce((ms, turn) => ms + 90_000 + turn.seconds * 1000, 0), spec.id.slice(0, 8));
+  for (const { ask, think, steps = [], answer, seconds } of spec.turns) {
+    b.user(ask);
+    if (think) b.reasoning(think);
+    for (const step of steps) {
+      if ("read" in step) b.tool({ kind: "read", name: "view_file", title: `Read ${step.read}`, locations: [{ path: `${cwd}/${step.read}`, line: null }] });
+      else if ("edit" in step) b.tool({ kind: "edit", name: "edit_file", title: `Edit ${step.edit}`, content: [{ type: "diff", path: step.edit, oldText: null, newText: null, unified: step.diff }] });
+      else {
+        const command = "run" in step ? step.run : `rg -n "${step.search}"`;
+        b.tool({ kind: "run" in step ? "execute" : "search", name: "run_command", title: command, content: [{ type: "terminal", command, cwd, output: step.output, exitCode: 0 }] });
+      }
+    }
+    b.agent(answer).end(seconds * 1000, usage(14_000 + seconds * 220, 300 + seconds * 9, 1_000_000), "end_turn", run);
+  }
+  const { pending } = spec;
+  if (pending) {
+    const callId = `call-${spec.id}`;
+    b.user(pending.ask)
+      .reasoning(pending.think)
+      .tool({ kind: "execute", name: "run_command", callId, title: pending.command, status: "pending", input: { command: pending.command } })
+      .request({
+        requestId: `req-${spec.id}`,
+        callId,
+        title: "Allow this command?",
+        detail: pending.command,
+        body: {
+          type: "permission",
+          options: [
+            { id: "allow-once", label: "Allow once", kind: "allow_once" },
+            { id: "allow-always", label: "Always allow", kind: "allow_always" },
+            { id: "reject-once", label: "Reject", kind: "reject_once" },
+          ],
+        },
+        blocking: true,
+        resolution: null,
+      });
+  }
+  const tokens = usage(31_000, 1_400, 1_000_000);
+  return {
+    summary: {
+      id: `antigravity:${spec.id}`,
+      agentId: "antigravity",
+      nativeId: spec.id,
+      title: spec.title,
+      preview: spec.turns.at(-1)!.answer.split("\n", 1)[0]!,
+      cwd,
+      createdAt: b.items[0]!.ts!,
+      updatedAt,
+      source: "cli",
+      origin: "agy",
+      status: pending ? "awaiting_input" : "idle",
+      unseenFailureId: null,
+      openQuestion: false,
+      live: !!pending,
+      resumable: true,
+      parent: null,
+      childCount: 0,
+      model: spec.model,
+      archived: false,
+      internal: false,
+      pinned: false,
+    },
+    items: b.items,
+    options,
+    commands: agentOptions.antigravity!.commands,
+    usage: { lastTurn: tokens, total: tokens, rateLimits: [] },
+    raw: rawLog("antigravity", cwd, b.items),
+    ...(pending ? { replies: { approved: pending.approved, rejected: pending.rejected } } : {}),
+  };
+}
+
 export function buildThreads(): MockThread[] {
   const { parent, child } = childThreads();
   const [live, finished] = buildSwarms();
@@ -1285,6 +1380,7 @@ export function buildThreads(): MockThread[] {
       "Seven members are at work: two on the index, two on the page and three on the notes.",
       "The search is live. All 214 notes can be found by any word in them, and the first page load did not get slower. Eleven links still lead to pages that no longer exist; they are listed in `scratch/links.md`.",
     ),
+    ...conversations.map(conversationThread),
     mainThread(),
     pendingThread(),
     questionThread(),
@@ -1309,40 +1405,6 @@ export function buildThreads(): MockThread[] {
       },
       "Write a regex that matches ISO dates.",
       "Use a four-digit year, two-digit month and day, then add a lookahead for a time.",
-    ),
-    simpleThread(
-      {
-        id: "antigravity:conv-3f9e-landing",
-        agentId: "antigravity",
-        nativeId: "conv-3f9e-landing",
-        title: "Landing page hero copy",
-        preview: "Here are three options",
-        cwd: NOTES,
-        updatedAt: now - 3 * HOUR,
-        source: "desktop",
-        origin: "Antigravity",
-        resumable: false,
-        model: "gemini-neon",
-      },
-      "Write three options for the hero headline of the field notes site.",
-      "Here are three options:\n\n1. **Notes from the field, kept simple.**\n2. **Everything you saw, in one place.**\n3. **Write it down before you forget it.**",
-    ),
-    simpleThread(
-      {
-        id: "antigravity:sess-a17c",
-        agentId: "antigravity",
-        nativeId: "sess-a17c",
-        title: "Explain the markdown pipeline",
-        preview: "The site renders markdown in two passes",
-        cwd: NOTES,
-        updatedAt: now - 1 * DAY - 2 * HOUR,
-        source: "cli",
-        origin: "agy",
-        resumable: true,
-        model: "gemini-helium",
-      },
-      "How does the markdown pipeline work in this repo?",
-      "The site renders markdown in two passes: `remark` parses and transforms the AST, then `rehype` turns it into HTML with syntax highlighting.",
     ),
     simpleThread(
       {
@@ -1522,47 +1584,20 @@ export const remote: RemoteStatus = {
   ],
   resumeError: null,
   pairingExpiresAt: null,
-  tailscale: { installed: true, running: true, dnsName: "verre.example.ts.net", httpsReady: true, serveUrl: "https://verre.example.ts.net:8443" },
+  tailscale: { installed: true, running: true, dnsName: "alex-macbook.example.ts.net", httpsReady: true, serveUrl: "https://alex-macbook.example.ts.net:8443" },
   devices: [
     { manageHost: false, id: "dev-iphone", name: "Alex's iPhone", createdAt: now - 12 * DAY, lastSeenAt: now - 40 * MIN, current: false },
     { manageHost: false, id: "dev-ipad", name: "iPad Air", createdAt: now - 30 * DAY, lastSeenAt: now - 4 * DAY, current: false },
   ],
 };
 
+/** Folders the folder picker can walk through; what is inside the projects comes from `files`. */
 export const fileTree: Record<string, string[]> = {
-  "": ["C:\\", "D:\\"],
-  "C:\\": ["Program Files", "Users", "Windows"],
-  "C:\\Users": ["Alex", "Public"],
-  [HOME]: ["Desktop", "Documents", "Downloads", "scratch", ".agy-ui"],
-  [`${HOME}\\scratch`]: ["tauri-spike-old", "notes.txt"],
-  "D:\\": ["Dev", "Software", "Media"],
-  "D:\\Dev": ["Projects", "Sandbox"],
-  "D:\\Dev\\Projects": ["verre", "atlas-api", "field-notes", "ledger", "pixel-forge", "README.md"],
-  "D:\\Dev\\Projects\\ledger": ["src", "Cargo.toml", "README.md"],
-  "D:\\Dev\\Projects\\pixel-forge": ["src", "package.json"],
-  "D:\\Dev\\Sandbox": ["playground"],
+  "/": ["Applications", "Users"],
+  "/Users": ["alex", "Shared"],
+  [HOME]: [".agy-ui", "Desktop", "Documents", "Downloads", "Projects", "scratch"],
+  [`${HOME}/scratch`]: ["tauri-spike-old", "notes.txt"],
+  [`${HOME}/Projects`]: ["agy-ui", "atlas-api", "field-notes", "ledger", "pixel-forge"],
+  [`${HOME}/Projects/ledger`]: ["src", "Cargo.toml", "README.md"],
+  [`${HOME}/Projects/pixel-forge`]: ["src", "package.json"],
 };
-
-export const projectFiles = [
-  "AGENTS.md",
-  "Cargo.toml",
-  "README.md",
-  "docs/API.md",
-  "docs/ARCHITECTURE.md",
-  "crates/verre-proto/src/lib.rs",
-  "crates/verre-core/src/lib.rs",
-  "crates/verre-core/src/server.rs",
-  "crates/verre-core/src/sessions.rs",
-  "crates/verre-core/src/adapters/acp.rs",
-  "crates/verre-core/src/adapters/claude.rs",
-  "crates/verre-core/src/adapters/codex.rs",
-  "crates/verre-core/src/history/codex.rs",
-  "crates/verre-core/src/index/rebuild.rs",
-  "crates/verre-cli/src/main.rs",
-  "apps/web/package.json",
-  "apps/web/src/main.tsx",
-  "apps/web/src/App.tsx",
-  "apps/web/src/components/chat/ThreadView.tsx",
-  "apps/web/src/components/chat/Composer.tsx",
-  "apps/web/src/components/sidebar/Sidebar.tsx",
-];

@@ -55,7 +55,7 @@ export function MemberChip({ name, onOpen }: { name: string; onOpen: (name: stri
       title={`@${name}`}
       aria-label={t("swarm.openMember", { name })}
       onClick={() => onOpen(name)}
-      className="inline-flex h-5.5 max-w-40 shrink-0 items-center gap-1 rounded-full bg-secondary ps-0.75 pe-2 text-2xs font-medium text-secondary-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-5.5 max-w-40 shrink-0 items-center gap-1 rounded-full bg-secondary ps-0.75 pe-2 text-2xs font-medium text-secondary-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
       <Bee name={name} scale={1.5} />
       <span className="truncate">{name}</span>

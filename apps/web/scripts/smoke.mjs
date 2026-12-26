@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer, request as requestHttp } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
@@ -12,17 +12,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { drivePage, openBrowser, waitFor } from "./chrome.mjs";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 /** The interface lists conversations of this agent only, so the fixture has to serve its own under the same id. */
 const AGENT = "antigravity";
-const browserPath = process.env.CHROME_PATH || (process.platform === "win32"
-  ? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
-  : process.platform === "darwin"
-    ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    : "/usr/bin/google-chrome");
-assert(existsSync(browserPath), "Set CHROME_PATH to a Chromium or Edge executable");
-
 let fixturePath = process.env.VERRE_SMOKE_FIXTURE;
 if (!fixturePath) {
   const cargo = spawnSync("cargo", [
@@ -44,7 +38,6 @@ const fixture = spawn(fixturePath, ["--browser-fixture"], { cwd: root, stdio: ["
 const fixtureExited = once(fixture, "exit");
 const profile = mkdtempSync(join(tmpdir(), "verre-browser-"));
 let browser;
-let browserExited;
 let socket;
 let sessionId;
 let send;
@@ -124,65 +117,17 @@ async function startRemoteProxy(endpoint) {
   };
 }
 
-async function waitFor(check, description, timeout = 10_000) {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const result = await Promise.resolve().then(check).catch((error) => {
-      if (!/^Runtime\.evaluate: (Inspected target navigated or closed|Cannot find default execution context)/.test(error.message)) throw error;
-    });
-    if (result) return result;
-    await delay(50);
-  }
-  throw new Error(`Timed out waiting for ${description}`);
-}
-
 try {
   const lines = createInterface({ input: fixture.stdout });
   const [url] = await once(lines, "line", { signal: AbortSignal.timeout(10_000) });
   const endpoint = new URL(url);
   if (process.env.VERRE_SMOKE_TLS_PROXY === "1") remoteProxy = await startRemoteProxy(endpoint);
-  browser = spawn(browserPath, [
-    "--headless", "--disable-gpu", "--no-first-run", "--remote-debugging-port=0",
-    "--disable-back-forward-cache",
-    "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-    ...(remoteProxy?.browserFlags ?? []),
-    `--user-data-dir=${profile}`, "about:blank",
-  ], { stdio: "ignore" });
-  browserExited = once(browser, "exit");
-  const portFile = join(profile, "DevToolsActivePort");
-  const [port, devtools] = await waitFor(() => {
-    if (!existsSync(portFile)) return null;
-    try {
-      const parts = readFileSync(portFile, "utf8").trim().split(/\r?\n/);
-      return parts.length === 2 ? parts : null;
-    } catch (error) {
-      if (error.code === "EBUSY" || error.code === "ENOENT" || error.code === "EACCES") return null;
-      throw error;
-    }
-  }, "Chromium");
-  socket = new WebSocket(`ws://127.0.0.1:${port}${devtools}`);
-  await once(socket, "open", { signal: AbortSignal.timeout(10_000) });
-  let nextId = 0;
-  const pending = new Map();
-  socket.addEventListener("message", ({ data }) => {
-    const frame = JSON.parse(data);
-    pending.get(frame.id)?.(frame);
+  browser = await openBrowser({
+    profile,
+    flags: ["--disable-back-forward-cache", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(remoteProxy?.browserFlags ?? [])],
   });
-  send = (method, params = {}, target = sessionId) => new Promise((resolve, reject) => {
-    const id = ++nextId;
-    const timeoutError = new Error(`DevTools timed out on ${method}${params.type ? ` (${params.type})` : ""}`);
-    const timeout = setTimeout(() => {
-      pending.delete(id);
-      reject(timeoutError);
-    }, 8_000);
-    pending.set(id, (frame) => {
-      clearTimeout(timeout);
-      pending.delete(id);
-      if (frame.error) reject(new Error(`${method}: ${frame.error.message}`));
-      else resolve(frame.result);
-    });
-    socket.send(JSON.stringify({ id, method, params, ...(target ? { sessionId: target } : {}) }));
-  });
+  socket = browser.socket;
+  send = (method, params = {}, target = sessionId) => browser.send(method, params, target);
 
   const { targetId } = await send("Target.createTarget", { url: "about:blank" });
   ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }));
@@ -190,54 +135,16 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Browser.grantPermissions", { origin: endpoint.origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] }, null);
 
-  const evaluate = async (expression) => {
-    const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
-  };
-  const textOnScreen = (text) => waitFor(() => evaluate(`document.body?.innerText.includes(${JSON.stringify(text)})`), text);
-  const visiblePoint = (selector, text) => {
-    let previous;
-    return waitFor(async () => {
-      const point = await evaluate(`(() => {
-        const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find((node) =>
-          !node.disabled && node.getAttribute("aria-disabled") !== "true" && node.getClientRects().length &&
-          (${JSON.stringify(text ?? null)} === null || node.innerText.trim().startsWith(${JSON.stringify(text ?? "")})));
-        if (!element) return null;
-        element.scrollIntoView({ block: "nearest", behavior: "instant" });
-        const bounds = element.getBoundingClientRect();
-        const x = bounds.x + bounds.width / 2;
-        const y = bounds.y + bounds.height / 2;
-        return element.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
-      })()`);
-      const stationary = point && point.x === previous?.x && point.y === previous.y;
-      previous = point;
-      return stationary ? point : null;
-    }, text ?? selector);
-  };
-  const click = async (selector, text) => {
-    const point = await visiblePoint(selector, text);
-    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
-    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
-  };
-  const tap = async (selector, text) => {
-    const point = await visiblePoint(selector, text);
-    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  };
-  const press = async (key, windowsVirtualKeyCode) => {
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode });
+  const { evaluate, textOnScreen, visiblePoint, click, tap, press, rightClick } = drivePage(send);
+  /** Settings lie over the page they were opened from. */
+  const closeSettings = async () => {
+    await press("Escape", 27);
+    await waitFor(() => evaluate(`!document.querySelector('[role="dialog"]') && !location.pathname.startsWith("/settings")`), "closed settings");
   };
   const sendPrompt = async (text) => {
     await click("textarea");
     await send("Input.insertText", { text });
     await press("Enter", 13);
-  };
-  const rightClick = async (selector, text) => {
-    const point = await visiblePoint(selector, text);
-    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "right", clickCount: 1, ...point });
-    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "right", clickCount: 1, ...point });
   };
   const threadMenu = 'main header button[aria-label="More actions"]';
   /** The thread's menu offers to release a live session and to resume any other. */
@@ -428,7 +335,7 @@ try {
   await textOnScreen("Confirm?");
   assert.equal(await evaluate("window.completionNotifications"), 0, "startup idle status cannot send a completion notification");
   await visiblePoint('button[aria-label="Stop"]');
-  await waitFor(() => evaluate(`Boolean(document.querySelector('button[aria-label*="5h"][aria-label*="7d"]'))`), "both short rate-limit labels");
+  await waitFor(() => evaluate(`Boolean(document.querySelector('footer button[aria-label*="5h limit"][aria-label*="Weekly limit"]'))`), "both limits on the quota ring");
   await waitFor(() => evaluate(`document.querySelector('img[alt="Image"]')?.naturalWidth === 1`), "sent attachment");
   await textOnScreen("Fake stream");
   await click("textarea[data-composer]");
@@ -602,7 +509,7 @@ try {
     () =>
       evaluate(`(() => {
         const toast = [...document.querySelectorAll("div")].find((node) =>
-          node.classList.contains("dropdown-glass") && node.innerText.includes("Thread archived"));
+          node.classList.contains("surface-popover") && node.innerText.includes("Thread archived"));
         const btn = toast ? [...toast.querySelectorAll("button")].find((b) => b.innerText.trim() === "Undo") : null;
         if (!btn) return null;
         const rect = btn.getBoundingClientRect();
@@ -656,7 +563,7 @@ try {
   await press("Escape", 27);
   await waitFor(() => evaluate(`!document.querySelector('[role="dialog"]')`), "closed chart comparison");
   const timeline = await evaluate(`(() => {
-    const box = document.querySelector("[data-item-id]").closest(".overflow-y-auto").getBoundingClientRect();
+    const box = document.querySelector("[data-item-id]").closest("[data-quote-root]").getBoundingClientRect();
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   })()`);
   const historyStart = `[...document.querySelectorAll("[data-item-id]")].some((node) => node.innerText.trim() === "History item 1")`;
@@ -679,12 +586,12 @@ try {
   // Advance to the final 100-row window while staying above BOTTOM_SLACK, then test entering
   // follow inside BOTTOM_SLACK (3-47px above end) and settling to exact bottom.
   for (let step = 0; step < 5 && !(await evaluate(`document.body.innerText.includes("Relative count")`)); step++) {
-    await evaluate(`(() => { const el = document.querySelector("[data-item-id]").closest(".overflow-y-auto"); el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 160); })()`);
+    await evaluate(`(() => { const el = document.querySelector("[data-item-id]").closest("[data-quote-root]"); el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 100); })()`);
     await delay(100);
   }
   await textOnScreen("Relative count");
   assert.equal(await renderedRows(), 100, "tail window stays at 100 rows before exact-bottom follow");
-  await evaluate(`(() => { const el = document.querySelector("[data-item-id]").closest(".overflow-y-auto"); el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 24); })()`);
+  await evaluate(`(() => { const el = document.querySelector("[data-item-id]").closest("[data-quote-root]"); el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 24); })()`);
   await delay(50);
   await send("Input.dispatchMouseEvent", { type: "mouseWheel", ...timeline, deltaX: 0, deltaY: 8 });
   await waitFor(() => evaluate(`![...document.querySelectorAll("button")].some((b) => b.innerText.includes("Jump to latest"))`), "re-entered follow inside bottom slack");
@@ -705,16 +612,15 @@ try {
   await sendPrompt("Keep an active thread visible through filters");
   await waitFor(() => evaluate(`Boolean(document.querySelector('button[aria-label="Stop"]'))`), "running turn");
   // Switching away and back into an overflowing running thread must land pinned to the bottom.
-  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 360, deviceScaleFactor: 1, mobile: false });
-  await click('button[aria-label="Settings"]');
-  await waitFor(() => evaluate(`location.pathname.startsWith("/settings")`), "settings before returning to running thread");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 300, deviceScaleFactor: 1, mobile: false });
+  await click("button", "New Conversation");
+  await waitFor(() => evaluate(`location.pathname.startsWith("/new")`), "another page before returning to the running thread");
   await click('button[class*="group/sidebar-row"]', "Agent title");
   await textOnScreen("Keep an active thread visible through filters");
   await waitFor(
     () =>
       evaluate(`(() => {
-        const el = [...document.querySelectorAll("div")].find((d) =>
-          d.className.includes("overflow-y-auto") && d.className.includes("overscroll-contain") && d.className.includes("flex-1"));
+        const el = document.querySelector("[data-quote-root]");
         if (!el) return false;
         const maxTop = el.scrollHeight - el.clientHeight;
         const dist = maxTop - el.scrollTop;
@@ -910,12 +816,14 @@ try {
     return endpoint?.value === ${JSON.stringify(transcriptionUrl)} && terms?.value === "verre = Verre";
   })()`), "saved voice settings after reload");
   await textOnScreen("Local endpoint");
+  await closeSettings();
   await click("button", "New Conversation");
   const dictate = 'button[aria-label="Voice input"]';
   await click(dictate);
   await waitFor(() => evaluate(`testMicrophone.length === 1`), "pending microphone permission");
-  await click('button[aria-label="Settings"]');
-  await waitFor(() => evaluate(`location.pathname.startsWith("/settings")`), "navigation while requesting the microphone");
+  await click("[data-sidebar-scroller] button", "Archived");
+  await click('button[class*="group/sidebar-row"]');
+  await waitFor(() => evaluate(`location.pathname.startsWith("/t/")`), "navigation while requesting the microphone");
   await evaluate(`testMicrophone[0].allow()`);
   await waitFor(() => evaluate(`testMicrophone[0].tracks?.[0].readyState === "ended"`), "microphone released after leaving the composer");
   assert.equal(recordings.length, 0, "Abandoned microphone access must never submit audio");
@@ -947,6 +855,7 @@ try {
   await send("Input.insertText", { text: `http://127.0.0.1:${voiceServer.address().port}/v1/chat/completions` });
   await press("Tab", 9);
   await waitFor(() => evaluate(`document.querySelector('input[placeholder*="/v1/chat/completions"]')?.value.endsWith("/v1/chat/completions")`), "saved cleanup endpoint");
+  await closeSettings();
   await click("button", "New Conversation");
   const holdModifiers = process.platform === "darwin" ? 4 | 8 : 2 | 8;
   const shortcut = { key: "M", code: "KeyM", windowsVirtualKeyCode: 77, modifiers: holdModifiers };
@@ -1573,20 +1482,7 @@ try {
   }
   throw error;
 } finally {
-  if (send && socket.readyState === WebSocket.OPEN) {
-    await send("Browser.close", {}, null).catch(() => {});
-  }
-  socket?.close();
-  if (browser) {
-    const closed = await Promise.race([
-      browserExited.then(() => true, () => true),
-      delay(5_000, false, { ref: false }),
-    ]);
-    if (!closed) {
-      browser.kill();
-      await browserExited.catch(() => {});
-    }
-  }
+  await browser?.close();
   fixture.stdin.end();
   const stopped = await Promise.race([fixtureExited.then(() => true), delay(8_000, false, { ref: false })]);
   if (!stopped) {

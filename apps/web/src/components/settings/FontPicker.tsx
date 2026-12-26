@@ -156,7 +156,7 @@ export function FontPicker({
           <Combobox.Positioner align="end" sideOffset={4} collisionPadding={8} className="z-[130]">
             <Combobox.Popup
               aria-labelledby={labelId}
-              className="dropdown-glass flex max-h-[min(22rem,var(--available-height))] w-72 max-w-[calc(100vw-1rem)] flex-col rounded-lg p-1 shadow-lg outline-none"
+              className="surface-popover flex max-h-[min(22rem,var(--available-height))] w-72 max-w-[calc(100vw-1rem)] flex-col rounded-lg p-1 shadow-lg outline-none"
             >
               <div className="p-1">
                 <Combobox.Input aria-label={inputLabel} placeholder={inputLabel} render={<Input spellCheck={false} />} />

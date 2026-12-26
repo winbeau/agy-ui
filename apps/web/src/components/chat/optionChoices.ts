@@ -59,13 +59,31 @@ export function optionText(t: Translate, text: string): string {
   return translated.toLowerCase() === text.toLowerCase() ? text : translated;
 }
 
+const DEFAULT_MODES: Record<string, { label: MessageKey; description: MessageKey }> = {
+  "always-proceed": { label: "defaultMode.alwaysProceed", description: "defaultMode.alwaysProceedHint" },
+  "request-review": { label: "defaultMode.requestReview", description: "defaultMode.requestReviewHint" },
+  "proceed-in-sandbox": { label: "defaultMode.sandbox", description: "defaultMode.sandboxHint" },
+  strict: { label: "defaultMode.strict", description: "defaultMode.strictHint" },
+};
+
+/** The `default` mode only points at a setting of the agent, so it is shown as that setting. */
+function resolveDefault(choice: Choice, setting: string, t: Translate): Choice {
+  const known = DEFAULT_MODES[setting];
+  const label = known ? t(known.label) : readable({ name: setting, value: setting });
+  const description = [known && t(known.description), t("defaultMode.source")].filter(Boolean).join(" ");
+  return { ...choice, label, description, danger: choice.danger || setting === "always-proceed" };
+}
+
 /** Agents report choices with their own labels. A shared " · Provider" suffix becomes a group. */
-export function prepare(option: ConfigOption, t: Translate): Choice[] {
+export function prepare(option: ConfigOption, t: Translate, defaultMode?: string): Choice[] {
   const suffixed = option.choices.length > 1 && option.choices.every((choice) => / · [^·]+$/.test(choice.name));
   const text = (value: string) => (option.category === "model" ? value : optionText(t, value));
   return option.choices.map((choice) => {
     const known = { ...choice, danger: isDangerChoice(option, choice), description: choice.description && text(choice.description) };
-    if (choice.group || !suffixed) return { ...known, label: text(readable(choice)), section: choice.group ?? "" };
+    if (choice.group || !suffixed) {
+      const shown = { ...known, label: text(readable(choice)), section: choice.group ?? "" };
+      return defaultMode && option.category === "mode" && choice.value === "default" ? resolveDefault(shown, defaultMode, t) : shown;
+    }
     const index = choice.name.lastIndexOf(" · ");
     return { ...known, label: text(choice.name.slice(0, index)), section: choice.name.slice(index + 3) };
   });

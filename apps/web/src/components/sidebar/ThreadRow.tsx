@@ -9,6 +9,7 @@ import { threadAttention } from "~/state/threadState";
 import { toggleThreadArchive } from "../ThreadMenuActions";
 import { Spinner } from "../ui/primitives";
 import { RowButton, RowMenuButton } from "./RowActions";
+import { type Indent, INDENTS } from "./sidebarModel";
 import { StatusDot } from "./StatusDot";
 
 export const ThreadRow = memo(function ThreadRow({
@@ -18,6 +19,7 @@ export const ThreadRow = memo(function ThreadRow({
   unread,
   attaching,
   menuOpen,
+  indent,
   context,
   parentId,
   childrenOpen,
@@ -30,6 +32,7 @@ export const ThreadRow = memo(function ThreadRow({
   unread: boolean;
   attaching: boolean;
   menuOpen: boolean;
+  indent: Indent;
   context?: string;
   /** Set for a linked child listed under its parent: opening it shows the parent with the child in the side panel. */
   parentId?: string;
@@ -44,14 +47,15 @@ export const ThreadRow = memo(function ThreadRow({
     if (parentId) actions.openChildDrawer(thread.id, parentId);
   };
   return (
-    <div data-menu-open={menuOpen || undefined} className={cn("group/row relative h-8 py-px", parentId ? "ps-9" : "ps-5")}>
+    <div data-menu-open={menuOpen || undefined} className="group/row relative h-8 py-px">
       <button
         type="button"
         aria-current={active ? "page" : undefined}
         onClick={open}
         title={context ? `${thread.title} · ${thread.cwd ?? context}` : thread.title}
         className={cn(
-          "group/sidebar-row flex size-full items-center gap-2 rounded-lg ps-2.5 pe-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "group/sidebar-row flex size-full items-center gap-2 rounded-lg pe-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          INDENTS[indent],
           active ? "bg-sidebar-row-active" : "group-hover/row:bg-sidebar-row-hover group-data-menu-open/row:bg-sidebar-row-hover",
         )}
       >
@@ -80,21 +84,12 @@ export const ThreadRow = memo(function ThreadRow({
           )}
         </span>
       </button>
-      {thread.childCount > 0 && !parentId ? (
-        <RowButton
-          label={childrenLabel}
-          title={`${t("sidebar.children", { n: thread.childCount })} · ${childrenLabel}`}
-          aria-expanded={childrenOpen}
-          onClick={() => onToggleChildren(thread.id, !childrenOpen)}
-          className={cn(
-            "absolute start-0.5 top-[7px] size-[18px] rounded-sm",
-            !childrenOpen && "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
-          )}
-        >
-          <ChevronRightIcon className={cn("size-3.5! transition-transform duration-150 motion-reduce:transition-none", childrenOpen && "rotate-90")} />
-        </RowButton>
-      ) : null}
       <span className="absolute end-1 top-1 hidden group-hover/row:flex group-has-[:focus-visible]/row:flex group-data-menu-open/row:flex">
+        {thread.childCount > 0 && !parentId ? (
+          <RowButton label={childrenLabel} title={`${t("sidebar.children", { n: thread.childCount })} · ${childrenLabel}`} aria-expanded={childrenOpen} onClick={() => onToggleChildren(thread.id, !childrenOpen)}>
+            <ChevronRightIcon className={cn("transition-transform duration-150 motion-reduce:transition-none", childrenOpen && "rotate-90")} />
+          </RowButton>
+        ) : null}
         {parentId ? null : (
           <RowButton label={thread.archived ? t("thread.unarchive") : t("thread.archive")} onClick={() => toggleThreadArchive(thread, t)}>
             {thread.archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}

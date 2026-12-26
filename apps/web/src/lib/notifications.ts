@@ -1,4 +1,5 @@
 import type { BadgeParams, BadgeTone, NotificationMode, NotificationSettings, NotificationSound, Settings, ThreadSummary } from "~/api/types";
+import { withBase } from "~/lib/basePath";
 import { threadAttention } from "~/state/threadState";
 
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
@@ -317,7 +318,7 @@ export function setBrowserBadge(count: number, tone: BadgeTone = "attention"): v
     if (!ctx) return;
 
     const existing = originalFavicon ?? document.querySelector<HTMLLinkElement>('link[rel="icon"]') ?? undefined;
-    const baseImg = ensureBaseFaviconImage(existing?.href || "/favicon.svg");
+    const baseImg = ensureBaseFaviconImage(existing?.href || withBase("/favicon.svg"));
     if (baseImg && baseImg.complete && baseImg.naturalWidth > 0) {
       ctx.drawImage(baseImg, 0, 0, 64, 64);
     } else {

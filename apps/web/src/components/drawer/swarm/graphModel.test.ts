@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { SwarmMember, SwarmMessage } from "~/api/types";
-import { boardSpan, cellCentres, cellOutline, HEX_HEIGHT, HEX_RADIUS, hiveFrame, mentionEdges, seats, waitingOn, wrapText } from "./graphModel";
+import { boardSpan, cellCentres, cellOutline, HEX_HEIGHT, HEX_RADIUS, hiveFrame, mentionPairs, seats, waitingOn, wrapText } from "./graphModel";
 import { swarmOverview } from "./overviewModel";
 
 const message = (seq: number, agent: string, text: string, time: string | null = null): SwarmMessage => ({
@@ -36,6 +36,8 @@ it("seats bees and counts the ones that do not fit", () => {
   expect([1, 5, 9, 14].map((count) => seats(count).seats.length)).toEqual([1, 5, 9, 14]);
   expect(seats(35)).toMatchObject({ hidden: 21 });
   expect(seats(4).seats.map((seat) => seat.x)).toEqual([-58, 0, 58, 0]);
+  expect(seats(2).seats).toMatchObject([{ x: -42, letters: 15 }, { x: 42, letters: 15 }]);
+  expect(seats(6).seats[0]!.letters).toBe(0);
 });
 
 it("wraps titles, also without spaces", () => {
@@ -57,12 +59,12 @@ it("knows who waits for an answer", () => {
   expect(waitingOn(overview, members, messages)).toEqual([]);
 });
 
-it("counts mentions between members", () => {
+it("joins members by how often they call on each other", () => {
   const names = new Set(["coordinator", "ui", "core"]);
-  expect(mentionEdges([...messages, message(5, "coordinator", "@ui again")], names)).toEqual([
-    { from: "coordinator", to: "ui", count: 2 },
-    { from: "coordinator", to: "core", count: 1 },
-    { from: "core", to: "ui", count: 1 },
+  expect(mentionPairs([...messages, message(5, "ui", "@coordinator @core done")], names)).toEqual([
+    { a: "coordinator", b: "ui", fromA: 1, fromB: 1, count: 2 },
+    { a: "coordinator", b: "core", fromA: 1, fromB: 0, count: 1 },
+    { a: "core", b: "ui", fromA: 1, fromB: 1, count: 2 },
   ]);
 });
 

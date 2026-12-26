@@ -91,7 +91,7 @@ export function SelectionPill({ onQuote, onAsk }: { onQuote?: () => void; onAsk?
     </button>
   );
   return (
-    <div className="surface-glass flex overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-raised">
+    <div className="surface-popover flex overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-raised">
       {onQuote ? button(t("selection.quote"), quoteKeys, onQuote) : null}
       {onAsk ? button(t("side.title"), askKeys, onAsk) : null}
     </div>

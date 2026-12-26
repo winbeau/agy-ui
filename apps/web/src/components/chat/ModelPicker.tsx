@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import type { ConfigOption } from "~/api/types";
 import { useT } from "~/i18n";
 import { cn } from "~/lib/utils";
+import { actions } from "~/state/store";
 import { ModelMark } from "../ModelMark";
 import { Menu, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger, MenuTrigger } from "../ui/overlay";
 import { rememberedEffort } from "./modelEfforts";
@@ -75,8 +76,12 @@ export function ModelPicker({
   };
 
   const groups = quotaGroups(limits.limits);
+  const openMenu = (next: boolean) => {
+    setOpen(next);
+    if (next && groups.length > 0) void actions.refreshLimits().catch(() => undefined);
+  };
   return (
-    <Menu open={open} onOpenChange={setOpen}>
+    <Menu open={open} onOpenChange={openMenu}>
       <MenuTrigger
         disabled={disabled}
         aria-label={`${t("composer.model")}: ${[current?.label ?? model.currentValue, level?.label].filter(Boolean).join(" ")}`}

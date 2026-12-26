@@ -5,12 +5,14 @@ import { cn } from "~/lib/utils";
 import { setSidebarGroupOpen, usePrefs } from "~/state/prefs";
 import { actions, useIsLocalDesktop, useStore } from "~/state/store";
 import { parentLookup, swarmOfThread, useSwarms } from "~/state/swarm";
+import { useBackgroundTasks } from "./drawer/home/hooks";
 import { HomeRow } from "./drawer/home/rows";
-import { ArtifactsSection, cardRow, OVERVIEW_SECTIONS, type OverviewSection, SubagentsSection, TasksSection } from "./overview/sections";
+import { ArtifactsSection, cardRow, OVERVIEW_SECTIONS, type OverviewSection, type SectionProps, SideChatsSection, SubagentsSection, TasksSection } from "./overview/sections";
 import { Button } from "./ui/button";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "./ui/overlay";
 
-const SECTIONS: [OverviewSection, (props: { threadId: string }) => ReactNode][] = [
+const SECTIONS: [OverviewSection, (props: SectionProps) => ReactNode][] = [
+  ["side", SideChatsSection],
   ["subagents", SubagentsSection],
   ["tasks", TasksSection],
   ["artifacts", ArtifactsSection],
@@ -24,10 +26,11 @@ export function OverviewCard({ threadId }: { threadId: string }) {
   const cwd = useStore((s) => (s.threads[threadId] ?? s.open[threadId]?.summary)?.cwd?.trim() || null);
   const local = useIsLocalDesktop();
   const shown = usePrefs((s) => s.sidebarGroupsOpen);
+  const background = useBackgroundTasks(threadId);
   return (
     <aside
       aria-label={t("overview.title")}
-      className="max-h-full w-[310px] max-w-full overflow-y-auto overscroll-contain rounded-xl border border-card-border bg-card shadow-raised select-none"
+      className="scrollbar-inset max-h-full w-[310px] max-w-full overflow-y-auto overscroll-contain rounded-xl border border-card-border bg-card shadow-raised select-none"
     >
       <div className="pt-[3px] pb-1">
         <div className="flex h-6 items-center justify-between ps-3 pe-2 text-xs text-muted-foreground">
@@ -42,7 +45,7 @@ export function OverviewCard({ threadId }: { threadId: string }) {
           <SwarmPanelRow threadId={threadId} />
         </div>
       </div>
-      {SECTIONS.map(([section, Section]) => (shown[prefKey(section)] === false ? null : <Section key={`${section}:${threadId}`} threadId={threadId} />))}
+      {SECTIONS.map(([section, Section]) => (shown[prefKey(section)] === false ? null : <Section key={`${section}:${threadId}`} threadId={threadId} background={background} />))}
     </aside>
   );
 }

@@ -138,7 +138,7 @@ export function ProjectPicker({
       </Combobox.Trigger>
       <Combobox.Portal>
         <Combobox.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} className="z-[130]">
-          <Combobox.Popup className="dropdown-glass flex max-h-[min(24rem,var(--available-height))] w-[min(17rem,calc(100vw-2rem))] origin-(--transform-origin) flex-col overflow-hidden rounded-xl shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] transition-[scale,opacity] duration-100 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0">
+          <Combobox.Popup className="surface-popover flex max-h-[min(24rem,var(--available-height))] w-[min(17rem,calc(100vw-2rem))] origin-(--transform-origin) flex-col overflow-hidden rounded-xl shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] transition-[scale,opacity] duration-100 data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0">
             <div className="flex shrink-0 items-center gap-2 border-b border-border/70 px-3">
               <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
               <Combobox.Input

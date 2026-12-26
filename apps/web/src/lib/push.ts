@@ -2,6 +2,7 @@ import type { PushLabels } from "~/api/bindings/PushLabels";
 import type { PushStatus } from "~/api/bindings/PushStatus";
 import { client } from "~/api/client";
 import { type Locale, translate } from "~/i18n";
+import { withBase } from "~/lib/basePath";
 
 /** Why this browser cannot turn on push notifications, if it cannot. */
 export type PushBlocker = "needs-https" | "install-first" | "unsupported" | "blocked" | null;
@@ -61,7 +62,7 @@ async function send(subscription: PushSubscription, language: Locale) {
 /** Asks for permission, subscribes this browser and registers it with the host. */
 export async function enablePush(status: PushStatus, language: Locale): Promise<PushStatus> {
   if (!status.publicKey) throw new Error("Push is not available");
-  const registration = await navigator.serviceWorker.register("/sw.js");
+  const registration = await navigator.serviceWorker.register(withBase("/sw.js"));
   await navigator.serviceWorker.ready;
   if ((await Notification.requestPermission()) !== "granted") throw new Error(translate(language, "settings.pushBlocked"));
   let subscription = await registration.pushManager.getSubscription();

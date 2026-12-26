@@ -56,7 +56,7 @@ export function ThreadComposer({ thread, autoFocus = true, placeholder }: { thre
         description: t("side.command"),
         takesText: true,
         run: (question) => {
-          const chat = actions.openSideChat(threadId, true);
+          const chat = actions.startSideChat(threadId, true);
           if (question) actions.askSide(threadId, chat, question);
         },
       });

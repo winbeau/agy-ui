@@ -78,10 +78,27 @@ it("names the running step and lists the steps so far under it", () => {
   const running = { status: "in_progress" as const };
   const { html, text } = render([user(0), edit(1, 3, { title: "Created a.ts" }), call(2, running)], "running");
   expect(html).toMatch(/live-tool-shine">Running pnpm test</);
-  expect(text).toMatch(/\|Running pnpm test\|\d+[smh][^|]*\|Created \|ts\|a\.ts\|Running pnpm test\|/);
+  expect(text).toMatch(/\|Running pnpm test\|\d+[smh][^|]*\|Created \|ts\|a\.ts\|\+3\| \|−0\|Running pnpm test\|/);
   expect(html.match(/live-tool-shine/g)).toHaveLength(1);
   expect(render([user(0), call(1, {})], "running").text).toMatch(/\|Working\|\d+[smh][^|]*\|Ran pnpm test\|/);
   expect(render([user(0)], "running").text).toMatch(/\|Working\|\d+[smh]/);
+});
+
+it("opens a step on what it was about, not on its raw data", () => {
+  const step = (patch: Partial<ItemOf<"tool_call">>) => call(1, { kind: "other", content: [], input: null, output: null, ...patch });
+  const rows = (patch: Partial<ItemOf<"tool_call">>) => render([user(0), step(patch)], "running").html;
+  // Only the name is known so far.
+  expect(rows({ name: "read_board", title: "Run read_board" })).toContain("Read board");
+  const opens = (html: string) => html.split("aria-controls=").length === 3;
+  expect(opens(rows({ name: "read_board", title: "Run read_board" }))).toBe(false);
+  // The title says everything the input does.
+  expect(opens(rows({ name: "swarm_wait", title: "Waiting for board messages after #4", input: { since: 4 } }))).toBe(false);
+  expect(opens(rows({ name: "post_message", title: "Posted #9 to board", content: [{ type: "markdown", text: "**Hi**" }] }))).toBe(true);
+  expect(rows({ kind: "execute", title: "Canceled read the log" })).toContain("Canceled read the log");
+  // agy keeps only the size of old edits.
+  const old = rows({ kind: "edit", title: "Edited a.ts", locations: [{ path: "/w/a.ts", line: null }], content: [{ type: "text", text: "+10 -9" }] });
+  expect(old).toContain("+10");
+  expect(old).toContain("−9");
 });
 
 it("lets reports without any work stand alone", () => {

@@ -24,7 +24,7 @@ function observeHeight(element: Element, report: (heightRem: number) => void) {
 /** Content this much taller than its limit is shown whole: hiding a line or two is not worth a click. */
 const SLACK = 1.25;
 
-/** Cuts tall content with a fade; a click opens it, and the keyboard finds a button. `suspect` is false for content that surely fits,
+/** Cuts tall content with a fade; a click opens it, another folds it, and the keyboard finds a button. `suspect` is false for content that surely fits,
  * which then costs nothing. `part` is the start of content too long to draw whole while it is folded. */
 export function Clamp({ heightRem, suspect, part, onToggle, children }: { heightRem: number; suspect: boolean; part?: ReactNode; onToggle?: () => void; children: ReactNode }) {
   const t = useT();
@@ -50,8 +50,10 @@ export function Clamp({ heightRem, suspect, part, onToggle, children }: { height
     (root.current?.closest("[data-seq]") ?? root.current)?.scrollIntoView({ block: "nearest" });
   };
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
-    if ((event.target as Element).closest("a, button, input") || getSelection()?.toString()) return;
-    expand();
+    // The second click of a double click selects a word.
+    if (event.detail > 1 || (event.target as Element).closest("a, button, input") || getSelection()?.toString()) return;
+    if (open) collapse();
+    else expand();
   };
   /** The keyboard can reach a link below the fold. */
   const onFocus = (event: FocusEvent<HTMLDivElement>) => {
@@ -61,10 +63,10 @@ export function Clamp({ heightRem, suspect, part, onToggle, children }: { height
   return (
     <div ref={root} className="min-w-0">
       <div
-        onClick={clamped ? onClick : undefined}
+        onClick={foldable ? onClick : undefined}
         onFocus={clamped ? onFocus : undefined}
         style={clamped ? { maxHeight: `${heightRem}rem` } : undefined}
-        className={cn(clamped && "cursor-pointer overflow-clip [mask-image:linear-gradient(to_bottom,black_72%,transparent)]")}
+        className={cn(foldable && "cursor-pointer", clamped && "overflow-clip [mask-image:linear-gradient(to_bottom,black_72%,transparent)]")}
       >
         <div ref={content}>{clamped && part !== undefined ? part : children}</div>
       </div>

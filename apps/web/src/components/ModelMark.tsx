@@ -1,5 +1,5 @@
 // OpenAI and Claude marks taken from T3 Code's components/Icons.tsx (MIT).
-import type { ReactNode, SVGProps } from "react";
+import { type ReactNode, type SVGProps, useId } from "react";
 import { cn } from "~/lib/utils";
 
 type IconProps = SVGProps<SVGSVGElement>;
@@ -20,17 +20,37 @@ function ClaudeMark({ className, ...props }: IconProps) {
   );
 }
 
+const STAR = "M12 1.5c.8 5.6 4.9 9.7 10.5 10.5-5.6.8-9.7 4.9-10.5 10.5-.8-5.6-4.9-9.7-10.5-10.5 5.6-.8 9.7-4.9 10.5-10.5Z";
+/** The colours laid over the blue star, each a circle that fades out. */
+const TINTS = [
+  { cx: 7, cy: 20, r: 12.5, from: 0.45, to: 0.9, color: "#3dae5d" },
+  { cx: 1.5, cy: 12.5, r: 8.5, from: 0.35, to: 1, color: "#fcc934" },
+  { cx: 8, cy: 2.5, r: 10.5, from: 0.5, to: 0.95, color: "#ee5a4f" },
+] as const;
+
 function GeminiMark({ className, ...props }: IconProps) {
+  const id = useId();
   return (
-    <svg {...props} viewBox="0 0 24 24" className={cn("fill-[#4285f4] dark:fill-[#669df6]", className)}>
-      <path d="M12 2c.7 5.2 4.8 9.3 10 10-5.2.7-9.3 4.8-10 10-.7-5.2-4.8-9.3-10-10 5.2-.7 9.3-4.8 10-10Z" />
+    <svg {...props} viewBox="0 0 24 24" className={className}>
+      <defs>
+        {TINTS.map(({ color, from, to, ...circle }) => (
+          <radialGradient key={color} id={`${id}${color.slice(1)}`} gradientUnits="userSpaceOnUse" {...circle}>
+            <stop offset={from} stopColor={color} />
+            <stop offset={to} stopColor={color} stopOpacity="0" />
+          </radialGradient>
+        ))}
+      </defs>
+      <path d={STAR} fill="#4285f4" />
+      {TINTS.map(({ color }) => (
+        <path key={color} d={STAR} fill={`url(#${id}${color.slice(1)})`} />
+      ))}
     </svg>
   );
 }
 
 /** The mark of the family a model belongs to, whichever agent offers it. */
 export function ModelMark({ model, fallback }: { model: string; fallback: ReactNode }) {
-  if (/gemini|orchestrator/i.test(model)) return <GeminiMark className="size-4 shrink-0" />;
+  if (/gemini|orchestrator/i.test(model)) return <GeminiMark className="size-3.5 shrink-0" />;
   if (/claude|opus|sonnet|haiku/i.test(model)) return <ClaudeMark className="size-3.5 shrink-0" />;
   if (/gpt|codex/i.test(model)) return <OpenAIMark className="size-4 shrink-0 text-foreground" />;
   return fallback;

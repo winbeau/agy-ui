@@ -1,52 +1,50 @@
-import { Fragment } from "react";
-import type { AgentInfo, RateLimit, ThreadUsage } from "~/api/types";
+import { ArrowRightIcon, RefreshCwIcon } from "lucide-react";
+import { Fragment, useState } from "react";
+import type { AgentInfo, RateLimit } from "~/api/types";
 import { type Translate, useT } from "~/i18n";
 import { PRIMARY_AGENT } from "~/lib/primaryAgent";
 import { cn } from "~/lib/utils";
 import { type UsageDisplay, usePrefs } from "~/state/prefs";
-import { useStore } from "~/state/store";
+import { actions, useStore } from "~/state/store";
 import { useNow } from "../hooks";
-import { Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
+import { Popover, PopoverClose, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
+import { Ring } from "../ui/primitives";
+import { limitFor } from "./modelLimits";
 
 export interface RateLimitSource {
   limits: RateLimit[];
-  /** Set when the limits come from the agent's stored snapshot rather than the live thread. */
+  /** When the limits were read. */
   updatedAt: number | null;
   provider: string | null;
   source: string | null;
 }
 
-/** The core decides between the agent's own reading and the external feed. When the agent's own
- * reading won, the live thread's copy of it is fresher than the stored snapshot. */
-export function rateLimitSource(usage: ThreadUsage | null | undefined, agent: AgentInfo | null | undefined): RateLimitSource {
+/** What an agent has left. Limits belong to the account, so the agent's latest reading counts and
+ * never the copy that some thread got when its last turn ended. */
+export function rateLimitSource(agent: AgentInfo | null | undefined, now: number): RateLimitSource {
   const external = Boolean(agent?.rateLimitsExternal);
-  const provider = external ? null : (agent?.auth.provider ?? null);
-  const source = external ? (agent?.rateLimitsSource ?? null) : null;
-  if (!external && usage?.rateLimits && usage.rateLimits.length > 0) return { limits: usage.rateLimits, updatedAt: null, provider, source };
-  return { limits: agent?.rateLimits ?? [], updatedAt: agent?.rateLimitsUpdatedAt ?? null, provider, source };
+  return {
+    limits: (agent?.rateLimits ?? []).map((limit) => asOf(limit, now)),
+    updatedAt: agent?.rateLimitsUpdatedAt ?? null,
+    provider: external ? null : (agent?.auth.provider ?? null),
+    source: external ? (agent?.rateLimitsSource ?? null) : null,
+  };
 }
 
-const clampPercent = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
+/** A window that started over since it was read has everything left again. */
+function asOf(limit: RateLimit, now: number): RateLimit {
+  return limit.resetsAt !== null && limit.resetsAt <= now ? { ...limit, usedPercent: 0, resetsAt: null } : limit;
+}
 
-export const remainingPercent = (limit: RateLimit) => clampPercent(100 - limit.usedPercent);
-export const usedPercent = (limit: RateLimit) => clampPercent(limit.usedPercent);
+/** Rounds, but shows 0 and 100 only when nothing or everything is used. */
+export function usedPercent({ usedPercent: used }: RateLimit) {
+  if (used <= 0 || used >= 100) return used <= 0 ? 0 : 100;
+  return Math.max(1, Math.min(99, Math.round(used)));
+}
+export const remainingPercent = (limit: RateLimit) => 100 - usedPercent(limit);
 
 export function shownPercent(limit: RateLimit, display: UsageDisplay) {
   return display === "used" ? usedPercent(limit) : remainingPercent(limit);
-}
-
-export function limitTone(limit: RateLimit) {
-  const level = limitLevel(limit);
-  if (level === "error") return "text-destructive";
-  if (level === "warning") return "text-warning";
-  return "text-muted-foreground";
-}
-
-export function limitBarTone(limit: RateLimit) {
-  const level = limitLevel(limit);
-  if (level === "error") return "bg-destructive";
-  if (level === "warning") return "bg-warning";
-  return "bg-muted-foreground/60";
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -66,9 +64,19 @@ export function formatSpan(ms: number, t: Translate) {
 }
 
 export function resetLabel(limit: RateLimit, now: number, t: Translate) {
-  if (limit.resetsAt == null) return null;
-  if (limit.resetsAt <= now) return t("usage.reset");
-  return t("usage.resetsIn", { time: formatSpan(limit.resetsAt - now, t) });
+  if (limit.resetsAt == null || limit.resetsAt <= now) return null;
+  return t("usage.resetsIn", { time: formatLeft(limit.resetsAt - now, t) });
+}
+
+/** The two largest units, as in "3h 24m". */
+function formatLeft(ms: number, t: Translate) {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  const [large, small] =
+    hours >= 24
+      ? [t("time.days", { n: Math.floor(hours / 24) }), hours % 24 && t("time.hours", { n: hours % 24 })]
+      : [hours && t("time.hours", { n: hours }), minutes % 60 && t("time.minutes", { n: minutes % 60 })];
+  return [large, small].filter(Boolean).join(" ");
 }
 
 export function snapshotAge(updatedAt: number | null, now: number, t: Translate) {
@@ -80,7 +88,7 @@ export function snapshotAge(updatedAt: number | null, now: number, t: Translate)
 /** "codex (5h)", "5-hour" or "weekly" become "5h" / "7d" for the inline pill; a multi-word group
  * such as "Gemini Models (5h)" keeps its first word ("Gemini 5h") so groups stay apart, and its
  * whole name when a sibling label would shorten the same way. Tooltips keep the agent's label. */
-export function shortLimitLabel(label: string, siblings: readonly string[] = []) {
+function shortLimitLabel(label: string, siblings: readonly string[] = []) {
   const short = shortParts(label);
   if (!short.group) return short.window;
   const clash = siblings.some((other) => other !== label && shortParts(other).short === short.short);
@@ -232,88 +240,135 @@ export function quotaGroups(limits: readonly RateLimit[]): QuotaGroup[] {
   return [...groups.values()];
 }
 
-/** The group that runs out first. */
-export function tightestGroup(groups: readonly QuotaGroup[]): QuotaGroup | null {
-  const used = (group: QuotaGroup) => Math.max(...group.windows.map(({ limit }) => limit.usedPercent));
-  return groups.reduce<QuotaGroup | null>((tightest, group) => (tightest && used(tightest) >= used(group) ? tightest : group), null);
+/** The group a model draws on. Without one, the first that the agent reports. */
+export function groupInUse(groups: readonly QuotaGroup[], model: string | null): QuotaGroup | null {
+  const windows = groups.flatMap((group) => group.windows);
+  const limit = model ? limitFor(windows.map((window) => window.limit), model) : undefined;
+  return groups.find((group) => group.windows.some((window) => window.limit === limit)) ?? groups[0] ?? null;
 }
 
-/** The model quota above the sidebar's settings row. It opens every group's limits. */
-export function QuotaSummary() {
+function quotaTone(limit: RateLimit) {
+  return limitLevel(limit) ?? "success";
+}
+
+function windowLabel(span: string, t: Translate) {
+  return span === "7d" || span === "1w" ? t("usage.weekly") : t("usage.window", { span });
+}
+
+/** How much is left of what the open conversation's model draws on. It opens every group's limits. */
+export function QuotaRing() {
   const t = useT();
   const agent = useStore((s) => s.agents.find((candidate) => candidate.id === PRIMARY_AGENT));
-  const loading = useStore((s) => s.agentsLoading && s.agents.length === 0);
+  const model = useStore((s) => (s.route.view === "thread" ? ((s.threads[s.route.threadId] ?? s.open[s.route.threadId]?.summary)?.model ?? null) : null));
   const display = usePrefs((s) => s.usageDisplay);
-  const source = rateLimitSource(null, agent);
+  const source = rateLimitSource(agent, useNow(30_000));
   const groups = quotaGroups(source.limits);
-  const tightest = tightestGroup(groups);
-  if (!tightest) return <p className="truncate px-2 py-1.5 text-xs text-muted-foreground">{loading ? t("common.loading") : t("usage.unavailable")}</p>;
+  const group = groupInUse(groups, model);
+  if (!group) return null;
 
-  const shown = headline(tightest.windows.map(({ limit }) => limit));
-  const windows = tightest.windows.filter(({ limit }) => shown.includes(limit));
-  const name = tightest.name ?? t("usage.limits");
+  const [limit] = headline(group.windows.map((window) => window.limit)).sort((a, b) => b.usedPercent - a.usedPercent);
   const valueKey = display === "used" ? "usage.used" : "usage.remaining";
-  const summary = windows.map(({ limit, span }) => `${span} ${t(valueKey, { n: shownPercent(limit, display) })}`).join(", ");
+  const summary = group.windows.map((window) => `${windowLabel(window.span, t)}: ${t(valueKey, { n: shownPercent(window.limit, display) })}`).join(", ");
   return (
-    <Popover>
+    <Popover onOpenChange={(open) => void (open && actions.refreshLimits().catch(() => undefined))}>
       <PopoverTrigger
         type="button"
-        aria-label={`${t("usage.limits")}: ${name}, ${summary}`}
-        className="flex w-full flex-col gap-1 rounded-lg bg-muted px-2 py-1.5 text-start text-xs outline-none transition-colors hover:bg-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-secondary"
+        aria-label={`${group.name ?? t("usage.limits")}, ${summary}`}
+        title={[group.name, summary].filter(Boolean).join(" · ")}
+        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-sidebar-row-active"
       >
-        <span className="truncate text-muted-foreground">{name}</span>
-        {windows.map(({ limit, span }) => {
-          const tone = limitLevel(limit);
-          const percent = shownPercent(limit, display);
-          return (
-            <span key={limit.label} className="flex h-4 items-center gap-2 tabular-nums">
-              <span className="min-w-5 shrink-0 text-muted-foreground">{span}</span>
-              <UsageHairline fill={percent} tone={tone} className="h-1 min-w-0 flex-1" />
-              <span className={cn("min-w-8 shrink-0 text-end", usageValueClass(tone))}>{percent}%</span>
-            </span>
-          );
-        })}
+        <Ring percent={shownPercent(limit!, display)} tone={quotaTone(limit!)} />
       </PopoverTrigger>
-      <PopoverPopup side="top" align="start" sideOffset={8} className="w-[min(20rem,calc(100vw-2rem))] p-0">
-        <QuotaDetails groups={groups} source={source} />
+      <PopoverPopup side="top" align="end" sideOffset={8} className="w-[min(21rem,calc(100vw-1rem))] rounded-xl p-0">
+        <QuotaDetails
+          groups={groups}
+          source={source}
+          action={
+            <PopoverClose
+              onClick={() => actions.navigate({ view: "settings", section: "agents" })}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-foreground outline-none hover:underline hover:underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {t("usage.seeAll")}
+              <ArrowRightIcon className="size-3.5" />
+            </PopoverClose>
+          }
+        />
       </PopoverPopup>
     </Popover>
   );
 }
 
-export function QuotaDetails({ groups, source }: { groups: QuotaGroup[]; source: RateLimitSource }) {
+const BAR = { error: "bg-error", warning: "bg-warning", success: "bg-success" } as const;
+
+export function QuotaDetails({ groups, source, action }: { groups: QuotaGroup[]; source: RateLimitSource; action?: React.ReactNode }) {
+  const t = useT();
+  return (
+    <div className="flex max-h-[min(32rem,70vh)] flex-col gap-3.5 overflow-y-auto px-3 pt-2.5 pb-3 text-sm">
+      <div className="flex items-center justify-between gap-3 text-xs">
+        <span className="min-w-0 truncate text-muted-foreground">{t("usage.title")}</span>
+        {action}
+      </div>
+      <QuotaLimits groups={groups} source={source} />
+    </div>
+  );
+}
+
+/** Every group's limits: what is left, when it comes back, and a bar for each. Below them, how old
+ * the numbers are and a way to read them again. */
+export function QuotaLimits({ groups, source }: { groups: QuotaGroup[]; source: RateLimitSource }) {
   const t = useT();
   const display = usePrefs((s) => s.usageDisplay);
   const now = useNow(30_000);
   const valueKey = display === "used" ? "usage.used" : "usage.remaining";
   const origin = source.source ?? (source.provider ? t("usage.viaLocal", { provider: source.provider }) : null);
   const meta = [origin, snapshotAge(source.updatedAt, now, t)].filter(Boolean).join(" · ");
+  const [state, setState] = useState<"idle" | "reading" | "failed">("idle");
+  const refresh = () => {
+    setState("reading");
+    actions.refreshLimits().then(
+      () => setState("idle"),
+      () => setState("failed"),
+    );
+  };
   return (
-    <div className="flex max-h-[min(32rem,70vh)] flex-col gap-3 overflow-y-auto p-3 text-xs">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="shrink-0 font-medium text-foreground">{t("usage.limits")}</span>
-        {meta ? <span className="min-w-0 truncate text-2xs text-muted-foreground">{meta}</span> : null}
-      </div>
+    <>
       {groups.map((group) => (
-        <div key={group.name} className="flex flex-col gap-1">
-          {group.name ? <span className="truncate text-secondary-foreground">{group.name}</span> : null}
+        <section key={group.name} className="flex flex-col gap-2.5">
+          {group.name ? <h3 className="truncate font-medium text-foreground">{group.name}</h3> : null}
           {group.windows.map(({ limit, span }) => {
-            const tone = limitLevel(limit);
             const percent = shownPercent(limit, display);
+            const tone = quotaTone(limit);
             return (
-              <div key={limit.label} className="flex flex-col gap-0.5">
-                <div className="flex items-center gap-2 tabular-nums">
-                  <span className="min-w-5 max-w-24 shrink-0 truncate text-muted-foreground">{span}</span>
-                  <UsageHairline fill={percent} tone={tone} className="h-1 min-w-0 flex-1" />
-                  <span className={cn("shrink-0 text-end", usageValueClass(tone))}>{t(valueKey, { n: percent })}</span>
-                  <span className="w-24 shrink-0 truncate text-end text-muted-foreground">{resetLabel(limit, now, t)}</span>
+              <div key={limit.label} className="flex flex-col gap-1.5">
+                <div className="flex items-baseline gap-2 text-xs text-muted-foreground tabular-nums">
+                  <span className="shrink-0 text-sm text-secondary-foreground">{windowLabel(span, t)}</span>
+                  <span className="min-w-0 flex-1 truncate text-end">{resetLabel(limit, now, t)}</span>
+                  <span className={cn("shrink-0 font-medium", tone === "error" ? "text-error-foreground" : tone === "warning" ? "text-warning-foreground" : "text-secondary-foreground")}>{t(valueKey, { n: percent })}</span>
                 </div>
+                <span aria-hidden className="h-1 overflow-hidden rounded-full bg-muted-foreground/20">
+                  {percent > 0 ? <span className={cn("block h-full rounded-full", BAR[tone])} style={{ width: `max(${percent}%, 4px)` }} /> : null}
+                </span>
                 {limit.detail ? <span className="truncate text-2xs text-muted-foreground">{limit.detail}</span> : null}
               </div>
             );
           })}
-        </div>
+        </section>
       ))}
-    </div>
+      <div className="-mb-1 flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+        <span role="status" className={cn("min-w-0 truncate", state === "failed" && "text-error-foreground")}>
+          {state === "failed" ? t("usage.refreshFailed") : meta}
+        </span>
+        <button
+          type="button"
+          aria-label={t("usage.refresh")}
+          title={t("usage.refresh")}
+          disabled={state === "reading"}
+          onClick={refresh}
+          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none"
+        >
+          <RefreshCwIcon className={cn("size-3", state === "reading" && "animate-spin motion-reduce:animate-none")} />
+        </button>
+      </div>
+    </>
   );
 }

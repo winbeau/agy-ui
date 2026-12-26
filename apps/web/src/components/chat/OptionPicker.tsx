@@ -2,7 +2,9 @@ import { BrainIcon, CheckIcon, ChevronDownIcon, CpuIcon, FilePenLineIcon, ListTo
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { ConfigOption } from "~/api/types";
 import { useT } from "~/i18n";
+import { PRIMARY_AGENT } from "~/lib/primaryAgent";
 import { cn } from "~/lib/utils";
+import { useStore } from "~/state/store";
 import {
   Menu,
   MenuGroupLabel,
@@ -36,7 +38,7 @@ const SEARCHABLE_AFTER = 12;
 
 // Trigger styling follows T3 Code's ComposerControl (MIT).
 export const composerControlClass =
-  "relative inline-flex h-7 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 text-base text-secondary-foreground outline-none transition-colors hover:bg-secondary hover:text-foreground data-popup-open:bg-secondary data-popup-open:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:-mx-0.5 [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4";
+  "relative inline-flex h-7 shrink-0 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 text-base text-secondary-foreground outline-none transition-colors hover:bg-secondary hover:text-foreground data-popup-open:bg-secondary data-popup-open:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-[0.8125rem] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:-mx-0.5 [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4";
 
 
 function sections(choices: Choice[]) {
@@ -77,7 +79,8 @@ export function OptionPicker({
   fullWidth?: boolean;
 }) {
   const t = useT();
-  const choices = useMemo(() => prepare(option, t), [option, t]);
+  const defaultMode = useStore((s) => s.agents.find((agent) => agent.id === PRIMARY_AGENT)?.defaultMode);
+  const choices = useMemo(() => prepare(option, t, defaultMode), [option, t, defaultMode]);
   const name = optionText(t, option.name);
   const [menuOpen, setMenuOpen] = useState(false);
   const groupRef = useRef<HTMLDivElement>(null);

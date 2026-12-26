@@ -57,6 +57,12 @@ function lineDiff(oldText: string, newText: string): DiffLine[] {
   return align(a, b).map((step) => ({ kind: step.kind, text: step.kind === "add" ? b[step.b]! : a[step.a]! }));
 }
 
+const EDIT_SIZE = /^\+(\d+) -(\d+)$/;
+
+export function isEditSize(block: ToolContent) {
+  return block.type === "text" && EDIT_SIZE.test(block.text);
+}
+
 type Stats = { additions: number; deletions: number };
 /** Tool contents keep their identity until they change, and comparing two texts is not cheap. */
 const statsCache = new WeakMap<ToolContent[], Stats>();
@@ -71,6 +77,12 @@ export function diffStats(content: ToolContent[]): Stats {
         stats.additions += file.additions;
         stats.deletions += file.deletions;
       }
+    }
+    // agy drops the changes of old edits and keeps only their size.
+    const size = block.type === "text" ? EDIT_SIZE.exec(block.text) : null;
+    if (size) {
+      stats.additions += Number(size[1]);
+      stats.deletions += Number(size[2]);
     }
     if (block.type !== "diff") continue;
     for (const line of diffLines(block)) {

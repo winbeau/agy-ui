@@ -1,5 +1,5 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { CheckIcon, CopyIcon, DownloadIcon, FileUpIcon, PaintbrushIcon, PencilIcon, PlusIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { CopyIcon, DownloadIcon, FileUpIcon, PaintbrushIcon, PencilIcon, PlusIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type Translate, type MessageKey, useT } from "~/i18n";
 import { cn, copyText } from "~/lib/utils";
@@ -30,8 +30,10 @@ import {
 } from "~/styles/themes";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle, Tip } from "../ui/overlay";
-import { Input, Textarea } from "../ui/primitives";
+import { Badge, Input, Textarea } from "../ui/primitives";
 import { Segmented } from "../ui/segmented";
+import { Row } from "./kit";
+import { useSettingsAside } from "./aside";
 
 export function themeDisplayName(theme: BuiltInTheme | CustomTheme, t: Translate) {
   return "nameKey" in theme ? t(theme.nameKey) : theme.name;
@@ -63,7 +65,7 @@ export function ThemeSwatchDot({ theme, mode, className }: { theme: BuiltInTheme
 function MiniApp({ tokens }: { tokens: ThemePaletteTokens }) {
   const bar = (color: string, width: string, extra?: CSSProperties) => <span className="block h-1 rounded-full" style={{ background: color, width, ...extra }} />;
   return (
-    <div className="flex h-[4.5rem] w-full overflow-hidden" style={{ background: tokens.background }}>
+    <div className="flex h-16 w-full overflow-hidden" style={{ background: tokens.background }}>
       <div className="flex w-[28%] shrink-0 flex-col gap-1.5 border-e px-1.5 pt-2" style={{ background: tokens.sidebar, borderColor: tokens.sidebarBorder }}>
         {bar(tokens.sidebarForeground, "70%", { opacity: 0.75 })}
         <span className="block h-2 rounded-sm" style={{ background: tokens.sidebarRowActive }} />
@@ -82,68 +84,76 @@ function MiniApp({ tokens }: { tokens: ThemePaletteTokens }) {
   );
 }
 
-function CardAction({ label, onClick, children, tone }: { label: string; onClick: () => void; children: ReactNode; tone?: "danger" }) {
+function ThemeAction({ label, onClick, children, danger }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean }) {
   return (
     <Tip label={label}>
-      <button
-        type="button"
-        aria-label={label}
-        onClick={onClick}
-        className={cn(
-          "inline-flex size-6 items-center justify-center rounded-md bg-popover/90 text-muted-foreground shadow-xs ring-1 ring-foreground/10 backdrop-blur hover:text-foreground [&_svg]:size-3.5",
-          tone === "danger" && "bg-destructive text-white ring-destructive hover:text-white",
-        )}
-      >
+      <Button size="icon-sm" variant={danger ? "destructive" : "ghost-muted"} aria-label={label} onClick={onClick}>
         {children}
-      </button>
+      </Button>
     </Tip>
   );
 }
 
-function ThemeCard({ theme, active, mode, actions }: { theme: BuiltInTheme | CustomTheme; active: boolean; mode: ThemeMode; actions: ReactNode }) {
+/** Two rows of five, or five of two, so ten themes always fill the grid. */
+export function ThemeGrid() {
   const t = useT();
-  const tokens = cardTokens(theme, mode);
-  const name = themeDisplayName(theme, t);
-  const single = !("nameKey" in theme) && theme.appearance !== "both" ? (theme.appearance === "light" ? t("theme.lightOnly") : t("theme.darkOnly")) : null;
+  const mode = usePreviewMode();
+  const activeId = useActiveThemeId();
+  const [editing, setEditing] = useState<CustomTheme | null>(null);
   return (
-    <div className="group/theme relative">
-      <button type="button" aria-pressed={active} onClick={() => setThemeId(theme.id)} className="flex w-full flex-col gap-1.5 rounded-xl text-left outline-none focus-visible:[&>div]:ring-2 focus-visible:[&>div]:ring-ring/60">
-        <div className={cn("w-full overflow-hidden rounded-lg border transition-shadow", active ? "ring-2 ring-ring ring-offset-2 ring-offset-background" : "group-hover/theme:border-foreground/25")}>
-          <MiniApp tokens={tokens} />
-        </div>
-        <span className="flex min-w-0 items-center gap-1.5 px-0.5 text-xs">
-          <span className={cn("truncate", active ? "font-medium text-foreground" : "text-foreground/80")}>{name}</span>
-          {single ? <span className="shrink-0 text-[10px] text-muted-foreground">{single}</span> : null}
-          {active ? <CheckIcon className="ms-auto size-3.5 shrink-0 text-primary" aria-label={t("theme.active")} /> : null}
-        </span>
-      </button>
-      <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 transition-opacity group-focus-within/theme:opacity-100 group-hover/theme:opacity-100 pointer-coarse:opacity-100">{actions}</div>
+    <div data-setting="themes" tabIndex={-1} className="@container p-3 outline-none">
+      <div role="group" aria-label={t("settings.themes")} className="grid grid-cols-2 gap-2.5 @min-[27rem]:grid-cols-5">
+        {BUILT_IN_THEMES.map((theme) => {
+          const active = theme.id === activeId;
+          return (
+            <div key={theme.id} className="group/theme relative">
+              <button
+                type="button"
+                aria-pressed={active}
+                onClick={() => setThemeId(theme.id)}
+                className={cn(
+                  "flex w-full flex-col overflow-hidden rounded-xl border text-start outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  active ? "border-primary bg-primary/10 ring-1 ring-primary" : "border-border hover:border-foreground/25",
+                )}
+              >
+                <MiniApp tokens={cardTokens(theme, mode)} />
+                <span className={cn("w-full truncate px-2 py-1.5 text-xs", active ? "text-foreground" : "text-secondary-foreground")}>{t(theme.nameKey)}</span>
+              </button>
+              <div className="absolute top-1 right-1 opacity-0 transition-opacity group-focus-within/theme:opacity-100 group-hover/theme:opacity-100 pointer-coarse:opacity-100">
+                <Tip label={t("theme.customize")}>
+                  <button
+                    type="button"
+                    aria-label={`${t("theme.customize")}: ${t(theme.nameKey)}`}
+                    onClick={() => setEditing(customFromBuiltIn(theme, t("theme.copyName", { name: t(theme.nameKey) })))}
+                    className="inline-flex size-6 items-center justify-center rounded-md bg-popover/90 text-muted-foreground shadow-xs ring-1 ring-foreground/10 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <PaintbrushIcon className="size-3.5" />
+                  </button>
+                </Tip>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {editing ? <ThemeEditorDialog key={editing.id} initial={editing} onClose={() => setEditing(null)} /> : null}
     </div>
   );
 }
 
-function GalleryGroup({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="text-xs font-medium text-muted-foreground">{title}</div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{children}</div>
-    </div>
-  );
+function useActiveThemeId() {
+  return usePrefs((s) => resolveTheme(s.themeId, s.customThemes).theme.id);
 }
 
-function exportTheme(theme: CustomTheme | BuiltInTheme, t: Translate) {
-  void copyText(exportThemeJson(theme)).then(() => toast.success(t("theme.exported")));
-}
-
-export function ThemeGallery() {
+/** The user's own themes, one row each, after the row that makes or imports one. */
+export function CustomThemes() {
   const t = useT();
   const themeId = usePrefs((s) => s.themeId);
   const custom = usePrefs((s) => s.customThemes);
+  const activeId = useActiveThemeId();
   const mode = usePreviewMode();
   const [editing, setEditing] = useState<CustomTheme | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const activeId = resolveTheme(themeId, custom).theme.id;
 
   const startNew = () => {
     const base = resolveTheme(themeId, custom);
@@ -160,80 +170,61 @@ export function ThemeGallery() {
     });
   };
 
-  const paper = BUILT_IN_THEMES.filter((theme) => theme.category === "paper");
-  const classics = BUILT_IN_THEMES.filter((theme) => theme.category === "t3");
-  const builtInActions = (theme: BuiltInTheme) => (
-    <CardAction label={t("theme.customize")} onClick={() => setEditing(customFromBuiltIn(theme, t("theme.copyName", { name: t(theme.nameKey) })))}>
-      <PaintbrushIcon />
-    </CardAction>
-  );
-
   return (
     <>
-      <div className="mt-6 mb-2 flex items-center justify-between gap-3">
-        <h3 className="text-sm font-medium text-muted-foreground">{t("settings.themes")}</h3>
-        <div className="flex items-center gap-1.5">
-          <Button size="xs" variant="ghost-muted" onClick={() => setImportOpen(true)}>
-            <FileUpIcon />
-            {t("theme.import")}
-          </Button>
-          <Button size="xs" variant="outline" onClick={startNew}>
-            <PlusIcon />
-            {t("theme.new")}
-          </Button>
-        </div>
-      </div>
-      <div className="flex flex-col gap-5 rounded-xl border bg-card/80 p-4">
-        <GalleryGroup title={t("theme.category.paper")}>
-          {paper.map((theme) => (
-            <ThemeCard key={theme.id} theme={theme} active={activeId === theme.id} mode={mode} actions={builtInActions(theme)} />
-          ))}
-        </GalleryGroup>
-        <GalleryGroup title={t("theme.category.t3")}>
-          {classics.map((theme) => (
-            <ThemeCard key={theme.id} theme={theme} active={activeId === theme.id} mode={mode} actions={builtInActions(theme)} />
-          ))}
-        </GalleryGroup>
-        {custom.length > 0 ? (
-          <GalleryGroup title={t("theme.category.custom")}>
-            {custom.map((theme) => (
-              <ThemeCard
-                key={theme.id}
-                theme={theme}
-                active={activeId === theme.id}
-                mode={mode}
-                actions={
-                  <>
-                    <CardAction label={t("theme.edit")} onClick={() => setEditing(theme)}>
-                      <PencilIcon />
-                    </CardAction>
-                    <CardAction label={t("theme.export")} onClick={() => exportTheme(theme, t)}>
-                      <DownloadIcon />
-                    </CardAction>
-                    <span onMouseLeave={() => setConfirmDelete(null)} className="contents">
-                      <CardAction
-                        label={confirmDelete === theme.id ? t("theme.deleteConfirm") : t("theme.delete")}
-                        tone={confirmDelete === theme.id ? "danger" : undefined}
-                        onClick={() => {
-                          if (confirmDelete !== theme.id) {
-                            setConfirmDelete(theme.id);
-                            return;
-                          }
-                          setConfirmDelete(null);
-                          deleteCustomTheme(theme.id);
-                          toast.info(t("theme.deleted", { name: theme.name }));
-                        }}
-                      >
-                        <Trash2Icon />
-                      </CardAction>
-                    </span>
-                  </>
+      <Row setting="customThemes">
+        <Button size="sm" variant="ghost-muted" onClick={() => setImportOpen(true)}>
+          <FileUpIcon />
+          {t("theme.import")}
+        </Button>
+        <Button size="sm" variant="outline" onClick={startNew}>
+          <PlusIcon />
+          {t("theme.new")}
+        </Button>
+      </Row>
+      {custom.map((theme) => (
+        <Row
+          key={theme.id}
+          label={
+            <span className="flex min-w-0 items-center gap-2">
+              <ThemeSwatchDot theme={theme} mode={mode} className="size-5" />
+              <span className="min-w-0 truncate">{theme.name}</span>
+            </span>
+          }
+          hint={theme.appearance === "both" ? undefined : t(theme.appearance === "light" ? "theme.lightOnly" : "theme.darkOnly")}
+        >
+          {theme.id === activeId ? (
+            <Badge variant="info">{t("theme.active")}</Badge>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => setThemeId(theme.id)}>
+              {t("theme.use")}
+            </Button>
+          )}
+          <span className="flex" onMouseLeave={() => setConfirmDelete(null)}>
+            <ThemeAction label={t("theme.edit")} onClick={() => setEditing(theme)}>
+              <PencilIcon />
+            </ThemeAction>
+            <ThemeAction label={t("theme.export")} onClick={() => void copyText(exportThemeJson(theme)).then(() => toast.success(t("theme.exported")))}>
+              <DownloadIcon />
+            </ThemeAction>
+            <ThemeAction
+              label={confirmDelete === theme.id ? t("theme.deleteConfirm") : t("theme.delete")}
+              danger={confirmDelete === theme.id}
+              onClick={() => {
+                if (confirmDelete !== theme.id) {
+                  setConfirmDelete(theme.id);
+                  return;
                 }
-              />
-            ))}
-          </GalleryGroup>
-        ) : null}
-      </div>
+                setConfirmDelete(null);
+                deleteCustomTheme(theme.id);
+                toast.info(t("theme.deleted", { name: theme.name }));
+              }}
+            >
+              <Trash2Icon />
+            </ThemeAction>
+          </span>
+        </Row>
+      ))}
       {editing ? <ThemeEditorDialog key={editing.id} initial={editing} onClose={() => setEditing(null)} /> : null}
       <ThemeImportDialog open={importOpen} onOpenChange={setImportOpen} />
     </>
@@ -332,6 +323,7 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
     previewThemeTokens(mode, tokens);
   }, [mode, tokens]);
   useEffect(() => clearThemePreview, []);
+  useSettingsAside();
 
   const close = () => {
     clearThemePreview();
@@ -356,7 +348,7 @@ export function ThemeEditorDialog({ initial, onClose }: { initial: CustomTheme; 
     <DialogPrimitive.Root open onOpenChange={(open) => (open ? undefined : close())}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-transparent" />
-        <DialogPrimitive.Popup initialFocus={nameRef} className="dialog-glass fixed inset-x-2 bottom-2 z-50 flex max-h-[min(40rem,calc(100dvh-1rem))] flex-col overflow-hidden rounded-2xl border text-popover-foreground outline-none transition-[translate,opacity] duration-200 ease-(--ease-drawer) data-ending-style:translate-y-4 data-ending-style:opacity-0 data-starting-style:translate-y-4 data-starting-style:opacity-0 sm:inset-x-auto sm:top-[calc(var(--workspace-topbar-height)+0.5rem)] sm:right-3 sm:bottom-3 sm:max-h-none sm:w-[23rem] sm:data-ending-style:translate-x-4 sm:data-ending-style:translate-y-0 sm:data-starting-style:translate-x-4 sm:data-starting-style:translate-y-0">
+        <DialogPrimitive.Popup initialFocus={nameRef} className="surface-dialog fixed inset-x-2 bottom-2 z-50 flex max-h-[min(40rem,calc(100dvh-1rem))] flex-col overflow-hidden rounded-2xl border text-popover-foreground outline-none transition-[translate,opacity] duration-200 ease-(--ease-drawer) data-ending-style:translate-y-4 data-ending-style:opacity-0 data-starting-style:translate-y-4 data-starting-style:opacity-0 sm:inset-x-auto sm:top-[calc(var(--workspace-topbar-height)+0.5rem)] sm:right-3 sm:bottom-3 sm:max-h-none sm:w-[23rem] sm:data-ending-style:translate-x-4 sm:data-ending-style:translate-y-0 sm:data-starting-style:translate-x-4 sm:data-starting-style:translate-y-0">
           <div className="flex shrink-0 items-start gap-3 border-b px-4 py-3">
             <div className="min-w-0 flex-1">
               <DialogPrimitive.Title className="text-sm font-semibold">{t("theme.editor.title")}</DialogPrimitive.Title>
@@ -496,7 +488,6 @@ export function ThemeImportDialog({ open, onOpenChange }: { open: boolean; onOpe
             <DialogDescription>{t("theme.importHint")}</DialogDescription>
           </div>
           <Textarea
-            autoFocus
             rows={10}
             spellCheck={false}
             value={text}

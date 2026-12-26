@@ -76,6 +76,10 @@ jobs:
       - name: Build web
         run: pnpm --dir apps/web build
 
+      - name: Test the interface in a browser
+        if: runner.os == 'Linux'
+        run: pnpm --dir apps/web e2e
+
       - name: Check Rust formatting
         run: cargo fmt --all --check
 

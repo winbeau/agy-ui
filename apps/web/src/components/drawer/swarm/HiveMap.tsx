@@ -10,7 +10,23 @@ import { isCoordinator, type SwarmOverview } from "./overviewModel";
 
 const PAD = 6;
 const HOME: Point = { x: 0, y: 0 };
-const NAME_WIDTH = 9;
+/** How far a line that waits bends away from the coordinator. */
+const DETOUR = 64;
+
+/** Where a line towards `other` leaves a bee: clear of the picture, and of the name below it. */
+function rim(at: Point, other: Point): Point {
+  const x = other.x - at.x;
+  const y = other.y - at.y;
+  const reach = 1 / (Math.hypot(x / 38, y / (y > 0 ? 40 : 24)) || 1);
+  return { x: at.x + x * reach, y: at.y + y * reach };
+}
+
+function detour(a: Point, b: Point): Point {
+  const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  const distance = Math.hypot(mid.x, mid.y);
+  if (distance < 1) return { x: mid.x + DETOUR, y: mid.y };
+  return { x: mid.x * (1 + DETOUR / distance), y: mid.y * (1 + DETOUR / distance) };
+}
 
 /** One cell for the coordinator and one around it for each thread, with the members at work inside.
  * A cell's outline fills clockwise as its tasks are done. */
@@ -44,7 +60,7 @@ export function HiveMap({
       const bee = cell.bees[seat]!;
       const at = { x: centre.x + spot.x, y: centre.y + spot.y };
       places.set(bee.name, at);
-      return { bee, at, scale: spot.scale };
+      return { bee, at, scale: spot.scale, letters: spot.letters };
     });
     return { cell, centre, bees, hidden };
   });
@@ -91,11 +107,10 @@ export function HiveMap({
           const a = places.get(name);
           const b = places.get(to);
           if (!a || !b) return null;
-          const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-          const inset = Math.min(26, length / 3);
-          const x = ((b.x - a.x) / length) * inset;
-          const y = ((b.y - a.y) / length) * inset;
-          return <line key={`${name}:${to}`} x1={a.x + x} y1={a.y + y} x2={b.x - x} y2={b.y - y} strokeDasharray="4 3" markerEnd="url(#swarm-waits-on)" className="stroke-warning stroke-[1.5]" />;
+          const bend = detour(a, b);
+          const start = rim(a, bend);
+          const end = rim(b, bend);
+          return <path key={`${name}:${to}`} d={`M${start.x} ${start.y}Q${bend.x} ${bend.y} ${end.x} ${end.y}`} strokeDasharray="4 3" markerEnd="url(#swarm-waits-on)" className="fill-none stroke-warning/80 stroke-[1.5]" />;
         })}
         {layout.map(({ cell, centre, bees, hidden }) => {
           const title = wrapText(cell.thread.title ?? t("swarm.other"), 17, 2);
@@ -113,11 +128,11 @@ export function HiveMap({
                   {cell.done}/{cell.thread.tasks.length}
                 </text>
               ) : null}
-              {bees.map(({ bee, at, scale }) => (
+              {bees.map(({ bee, at, scale, letters }) => (
                 <GraphBee
                   key={bee.name}
                   name={bee.name}
-                  label={scale === 1 ? wrapText(bee.name, NAME_WIDTH, 1)[0]! : null}
+                  label={letters > 0 ? wrapText(bee.name, letters, 1)[0]! : null}
                   at={at}
                   scale={2.25 * scale}
                   tone={bee.tone}

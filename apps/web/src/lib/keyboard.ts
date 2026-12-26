@@ -6,6 +6,7 @@ import { isMac } from "./utils";
 /** Every remappable shortcut. Handlers look commands up here instead of testing keys. */
 export type CommandId =
   | "palette"
+  | "settings"
   | "newThread"
   | "sidebar"
   | "find"
@@ -36,6 +37,7 @@ type Command = { id: CommandId; label: MessageKey; group: "app" | "thread" | "co
 export const COMMANDS: readonly Command[] = [
   { id: "palette", label: "keys.palette", group: "app" },
   { id: "newThread", label: "keys.newThread", group: "app" },
+  { id: "settings", label: "sidebar.settings", group: "app" },
   { id: "sidebar", label: "keys.sidebar", group: "app" },
   { id: "previousThread", label: "keys.previousThread", group: "app" },
   { id: "nextThread", label: "keys.nextThread", group: "app" },
@@ -63,6 +65,8 @@ export function defaultBinding(id: CommandId): string {
   switch (id) {
     case "palette":
       return "mod+k";
+    case "settings":
+      return "mod+,";
     case "newThread":
       return getDesktopChrome().chrome === "web" ? "mod+shift+o" : "mod+n";
     case "sidebar":
@@ -282,7 +286,7 @@ export function bindingProblem(id: CommandId, shortcut: string): BindingProblem 
   if (!shortcut) return null;
   const parsed = parseShortcut(shortcut);
   if (!parsed) return { kind: "modifier" };
-  const standsAlone = /^fd+$/.test(parsed.key) || (id === "stop" && parsed.key === "escape");
+  const standsAlone = /^f\d+$/.test(parsed.key) || (id === "stop" && parsed.key === "escape");
   if (!parsed.mod && !parsed.ctrl && !parsed.alt && !standsAlone) return { kind: "modifier" };
   const reserved = reservedBy(parsed);
   if (reserved) return { kind: "taken", by: reserved };

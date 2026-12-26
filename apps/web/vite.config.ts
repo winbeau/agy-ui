@@ -2,6 +2,7 @@ import { fileURLToPath, URL } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { demoHtml } from "./scripts/demo-html.mjs";
 
 const coreUrl = process.env.AGY_UI_CORE_URL ?? "http://127.0.0.1:47600";
 
@@ -21,8 +22,8 @@ function katexWoff2Only(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [katexWoff2Only(), react(), tailwindcss()],
+export default defineConfig(({ mode }) => ({
+  plugins: [katexWoff2Only(), react(), tailwindcss(), mode === "demo" && demoHtml()],
   resolve: {
     alias: { "~": fileURLToPath(new URL("./src", import.meta.url)) },
   },
@@ -48,4 +49,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

@@ -11,8 +11,10 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "e2e": "node scripts/ui.mjs",
     "preview": "vite preview",
-    "shots": "node scripts/shots.mjs"
+    "shots": "node scripts/shots.mjs",
+    "site": "node scripts/site.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

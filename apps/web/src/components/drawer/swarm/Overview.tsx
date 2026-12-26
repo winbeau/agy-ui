@@ -45,13 +45,26 @@ export function Overview({ board, model, live, now, onOpen }: { board: SwarmSnap
 
       {running.length > 0 ? <Running tasks={running} live={live} onOpen={onOpen} /> : null}
 
-      {tasks.length > 0 ? <Progress model={model} openThreads={cards.filter((card) => card.state !== "done").length} allOpen={allOpen} onToggle={foldable.length > 0 ? toggleAll : undefined} /> : null}
+      {tasks.length > 0 ? <Progress model={model} /> : null}
 
       {!goal && board.groups.length === 0 ? <p className="py-2 text-center text-[0.8125rem] text-muted-foreground">{t("swarm.noPlan")}</p> : null}
 
       {cards.length > 0 ? (
         <section className="mt-1 flex flex-col gap-5">
-          <h3 className="-mb-3 flex min-h-7 items-center text-[0.8125rem] font-semibold">{t("swarm.threads")}</h3>
+          <div className="-mb-3 flex min-h-7 items-center justify-between gap-3">
+            <h3 className="text-[0.8125rem] font-semibold">{t("swarm.threads")}</h3>
+            {foldable.length > 0 ? (
+              <button
+                type="button"
+                aria-expanded={allOpen}
+                onClick={toggleAll}
+                className={cn("inline-flex h-5 items-center gap-2 rounded-sm pe-3 text-xs whitespace-nowrap tabular-nums text-muted-foreground hover:text-foreground", FOCUS)}
+              >
+                {t("swarm.threadsOpen", { n: cards.filter((card) => card.state !== "done").length })}
+                <Chevron to={allOpen ? "up" : "down"} />
+              </button>
+            ) : null}
+          </div>
           {cards.map((card) =>
             card.kind === "alerts" ? (
               <Alerts key={card.id} card={card} onOpen={onOpen} />
@@ -112,7 +125,7 @@ function Running({ tasks, live, onOpen }: { tasks: SwarmTask[]; live: boolean; o
   );
 }
 
-function Progress({ model, openThreads, allOpen, onToggle }: { model: SwarmOverview; openThreads: number; allOpen: boolean; onToggle?: () => void }) {
+function Progress({ model }: { model: SwarmOverview }) {
   const t = useT();
   const { counts, tasks, needs, stuck } = model;
   const total = tasks.length;
@@ -137,18 +150,6 @@ function Progress({ model, openThreads, allOpen, onToggle }: { model: SwarmOverv
             {chip.label}
           </span>
         ))}
-        {openThreads > 0 || onToggle ? (
-          <button
-            type="button"
-            aria-expanded={allOpen}
-            disabled={!onToggle}
-            onClick={onToggle}
-            className={cn("inline-flex h-5 items-center gap-2 rounded-sm whitespace-nowrap tabular-nums text-muted-foreground enabled:hover:text-foreground", FOCUS)}
-          >
-            {openThreads > 0 ? t("swarm.threadsOpen", { n: openThreads }) : t("swarm.threads")}
-            {onToggle ? <Chevron to={allOpen ? "up" : "down"} /> : null}
-          </button>
-        ) : null}
       </span>
     </section>
   );

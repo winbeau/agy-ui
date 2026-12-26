@@ -74,7 +74,7 @@ export function VirtualRows({
   const top = Math.min(view.top, Math.max(0, offsets.at(-1)! - view.height));
   const [start, end] = rowRange(offsets, top - OVERSCAN, top + SCROLL_STEP + view.height + OVERSCAN);
   return (
-    <div ref={scrollerRef} data-sidebar-scroller onScroll={measure} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto ps-2 pt-3 pb-2">
+    <div ref={scrollerRef} data-sidebar-scroller onScroll={measure} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto ps-2 pt-1 pb-2">
       <ContextMenu content={() => (pressed ? <RowMenu row={pressed} onShown={setMenuKey} /> : null)}>
         {/* As wide as the sidebar less 8px on both sides, whether or not the scrollbar takes room. */}
         <div onContextMenu={pick} onTouchStart={pick} className="w-[calc(100cqw-16px)]" style={{ height: offsets.at(-1) }}>
@@ -89,6 +89,7 @@ export function VirtualRows({
                     unread={!!unread[row.thread.id]}
                     attaching={!!attaching[row.thread.id]}
                     menuOpen={row.key === menuKey}
+                    indent={row.indent}
                     context={row.context}
                     parentId={row.parentId}
                     childrenOpen={row.childrenOpen}
@@ -105,7 +106,7 @@ export function VirtualRows({
                 ) : row.kind === "heading" ? (
                   <HeadingRow heading={row.heading} count={row.count} open={row.open} status={row.status} />
                 ) : row.kind === "more" ? (
-                  <MoreRow path={row.path} step={row.step} onMore={onMore} />
+                  <MoreRow path={row.path} step={row.step} indent={row.indent} onMore={onMore} />
                 ) : row.kind === "swarm" ? (
                   <SwarmRow
                     swarm={row.swarm}

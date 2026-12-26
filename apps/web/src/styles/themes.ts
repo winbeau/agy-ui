@@ -1,9 +1,8 @@
-// The T3 Chat, Grove, Ocean, Ember and Iris palettes and the ThemeFile v1 import format are adapted
+// The T3 Chat (here Orchid), Grove, Ocean, Ember and Iris palettes and the ThemeFile v1 import format are adapted
 // from T3 Code (MIT, https://github.com/pingdotgg/t3code); see THIRD_PARTY_NOTICES.md.
 
 export type ThemeMode = "light" | "dark";
 export type ThemeAppearance = ThemeMode | "both";
-export type ThemeCategory = "paper" | "t3";
 
 export interface ThemePaletteTokens {
   bgHex: string;
@@ -59,7 +58,6 @@ export type ThemeSwatch = [background: string, sidebar: string, accent: string, 
 export interface BuiltInTheme {
   id: string;
   nameKey: BuiltInThemeNameKey;
-  category: ThemeCategory;
   swatch: Record<ThemeMode, ThemeSwatch>;
   light: ThemePaletteTokens;
   dark: ThemePaletteTokens;
@@ -89,7 +87,7 @@ export type BuiltInThemeNameKey =
   | "theme.name.solarized"
   | "theme.name.rosePine"
   | "theme.name.default"
-  | "theme.name.t3Chat"
+  | "theme.name.orchid"
   | "theme.name.grove"
   | "theme.name.ocean"
   | "theme.name.ember"
@@ -272,21 +270,79 @@ export function deriveTokensFromSeed(seed: CustomThemeSeed, mode: ThemeMode, ove
   return merged;
 }
 
-function builtIn(id: string, nameKey: BuiltInThemeNameKey, category: ThemeCategory, light: BaseTokens & { bgHex: string }, dark: BaseTokens & { bgHex: string }): BuiltInTheme {
+function builtIn(id: string, nameKey: BuiltInThemeNameKey, light: BaseTokens & { bgHex: string }, dark: BaseTokens & { bgHex: string }): BuiltInTheme {
   const lightTokens = completeTokens(light, "light");
   const darkTokens = completeTokens(dark, "dark");
   const swatch = (tokens: ThemePaletteTokens): ThemeSwatch => [tokens.background, tokens.sidebar, tokens.primary, tokens.foreground];
-  return { id, nameKey, category, swatch: { light: swatch(lightTokens), dark: swatch(darkTokens) }, light: lightTokens, dark: darkTokens };
+  return { id, nameKey, swatch: { light: swatch(lightTokens), dark: swatch(darkTokens) }, light: lightTokens, dark: darkTokens };
 }
 
 const T3_LIGHT_TEXT = "oklch(0.222003 0.03479 328.979)";
 const T3_DARK_TEXT = "oklch(0.990339 0.008411 325.64)";
 
+/** The default comes first. The settings lay them out in full rows of five, so ten fill the grid. */
 export const BUILT_IN_THEMES: BuiltInTheme[] = [
+  builtIn(
+    "default",
+    "theme.name.default",
+    {
+      bgHex: "#fafafa",
+      background: "#ffffff",
+      sidebar: "#fafafa",
+      card: "#ffffff",
+      surfaceRaised: "#ffffff",
+      popover: "#ffffff",
+      foreground: "#0a0a0c",
+      mutedForeground: "#71717a",
+      primary: "#2f75c3",
+      primaryForeground: "#ffffff",
+      secondary: "#f0f0f0",
+      secondaryForeground: "#3f3f46",
+      muted: "#f6f6f6",
+      accent: "#f0f0f0",
+      accentForeground: "#0a0a0c",
+      border: "#ebebeb",
+      input: "#dddddd",
+      messageSurface: "#ffffff",
+      codeBackground: "#f6f6f6",
+      sidebarRowHover: "#f0f0f0",
+      sidebarRowActive: "#e8e8e8",
+      sidebarBorder: "#ebebeb",
+      scrollbarThumb: "rgb(217 217 217)",
+      scrollbarThumbHover: "rgb(191 191 191)",
+    },
+    {
+      bgHex: "#111114",
+      background: "#070708",
+      sidebar: "#111114",
+      card: "#131317",
+      surfaceRaised: "#131317",
+      popover: "#17171c",
+      foreground: "#ffffff",
+      mutedForeground: "#92939b",
+      primary: "#2f71e3",
+      primaryForeground: "#ffffff",
+      secondary: "#1a1a1b",
+      secondaryForeground: "#bcbdc6",
+      muted: "#111112",
+      accent: "#1a1a1b",
+      accentForeground: "#ffffff",
+      border: "#1b1b1c",
+      input: "#2a2a2b",
+      messageSurface: "#131317",
+      codeBackground: "#111112",
+      sidebarForeground: "#ffffff",
+      sidebarMutedForeground: "#92939b",
+      sidebarRowHover: "#1c1c1f",
+      sidebarRowActive: "#262629",
+      sidebarBorder: "#1b1b1c",
+      scrollbarThumb: "rgb(255 255 255 / 36%)",
+      scrollbarThumbHover: "rgb(255 255 255 / 45%)",
+    },
+  ),
   builtIn(
     "paper",
     "theme.name.paper",
-    "paper",
     {
       bgHex: "#faf7f0",
       background: "#faf7f0",
@@ -295,7 +351,7 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
       surfaceRaised: "#fffdf8",
       popover: "#fffdf8",
       foreground: "#2b2723",
-      mutedForeground: "#736b61",
+      mutedForeground: "#726a61",
       primary: "#c96442",
       primaryForeground: "#fffdf8",
       secondary: "#efe9dc",
@@ -352,7 +408,6 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
   builtIn(
     "parchment",
     "theme.name.parchment",
-    "paper",
     {
       bgHex: "#f5edd8",
       background: "#f5edd8",
@@ -361,7 +416,7 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
       surfaceRaised: "#faf4e4",
       popover: "#fbf6e8",
       foreground: "#332a1e",
-      mutedForeground: "#766750",
+      mutedForeground: "#70624c",
       primary: "#a86220",
       primaryForeground: "#fdf9ef",
       secondary: "#e9ddb9",
@@ -418,7 +473,6 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
   builtIn(
     "solarized",
     "theme.name.solarized",
-    "paper",
     {
       bgHex: "#fdf6e3",
       background: "#fdf6e3",
@@ -427,7 +481,7 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
       surfaceRaised: "#fffbf0",
       popover: "#fffcf2",
       foreground: "#3b4c52",
-      mutedForeground: "#5c7179",
+      mutedForeground: "#576b73",
       primary: "#268bd2",
       primaryForeground: "#fdf6e3",
       secondary: "#eee8d5",
@@ -485,7 +539,6 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
   builtIn(
     "rose-pine",
     "theme.name.rosePine",
-    "paper",
     {
       bgHex: "#faf4ed",
       background: "#faf4ed",
@@ -494,7 +547,7 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
       surfaceRaised: "#fffaf3",
       popover: "#fffaf3",
       foreground: "#575279",
-      mutedForeground: "#6e6a88",
+      mutedForeground: "#6a6683",
       primary: "#b4637a",
       primaryForeground: "#fffaf3",
       secondary: "#f2e9e1",
@@ -525,7 +578,7 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
       surfaceRaised: "#2a273f",
       popover: "#2d2a45",
       foreground: "#e0def4",
-      mutedForeground: "#908caa",
+      mutedForeground: "#938fad",
       primary: "#ea9a97",
       primaryForeground: "#232136",
       secondary: "#302d47",
@@ -550,68 +603,8 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
     },
   ),
   builtIn(
-    "default",
-    "theme.name.default",
-    "t3",
-    {
-      bgHex: "#fafafa",
-      background: "#ffffff",
-      sidebar: "#fafafa",
-      card: "#ffffff",
-      surfaceRaised: "#ffffff",
-      popover: "#ffffff",
-      foreground: "#0a0a0c",
-      mutedForeground: "#71717a",
-      primary: "#2f75c3",
-      primaryForeground: "#ffffff",
-      secondary: "#f0f0f0",
-      secondaryForeground: "#3f3f46",
-      muted: "#f6f6f6",
-      accent: "#f0f0f0",
-      accentForeground: "#0a0a0c",
-      border: "#ebebeb",
-      input: "#dddddd",
-      messageSurface: "#ffffff",
-      codeBackground: "#f6f6f6",
-      sidebarRowHover: "#f0f0f0",
-      sidebarRowActive: "#e8e8e8",
-      sidebarBorder: "#ebebeb",
-      scrollbarThumb: "rgb(217 217 217)",
-      scrollbarThumbHover: "rgb(191 191 191)",
-    },
-    {
-      bgHex: "#111114",
-      background: "#070708",
-      sidebar: "#111114",
-      card: "#131317",
-      surfaceRaised: "#131317",
-      popover: "#17171c",
-      foreground: "#ffffff",
-      mutedForeground: "#92939b",
-      primary: "#2f71e3",
-      primaryForeground: "#ffffff",
-      secondary: "#1a1a1b",
-      secondaryForeground: "#bcbdc6",
-      muted: "#111112",
-      accent: "#1a1a1b",
-      accentForeground: "#ffffff",
-      border: "#1b1b1c",
-      input: "#2a2a2b",
-      messageSurface: "#131317",
-      codeBackground: "#111112",
-      sidebarForeground: "#ffffff",
-      sidebarMutedForeground: "#92939b",
-      sidebarRowHover: "#1c1c1f",
-      sidebarRowActive: "#262629",
-      sidebarBorder: "#1b1b1c",
-      scrollbarThumb: "rgb(255 255 255 / 36%)",
-      scrollbarThumbHover: "rgb(255 255 255 / 45%)",
-    },
-  ),
-  builtIn(
     "t3-chat",
-    "theme.name.t3Chat",
-    "t3",
+    "theme.name.orchid",
     {
       bgHex: "#fbf6fb",
       background: "oklch(0.982446 0.010114 325.653)",
@@ -651,7 +644,6 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
   builtIn(
     "grove",
     "theme.name.grove",
-    "t3",
     {
       bgHex: "#f4f7f5",
       background: "oklch(0.972369 0.005497 157.15)",
@@ -659,7 +651,7 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
       card: "oklch(0.985 0.003 157)",
       surfaceRaised: "oklch(0.949276 0.004496 159.002)",
       foreground: T3_LIGHT_TEXT,
-      mutedForeground: "oklch(0.527266 0.012309 320.683)",
+      mutedForeground: "oklch(0.522 0.012309 320.683)",
       primary: "oklch(0.523295 0.112292 158.089)",
       primaryForeground: "oklch(0.990339 0.008411 325.64)",
       border: "oklch(0.864831 0.01312 167.255)",
@@ -692,7 +684,6 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
   builtIn(
     "ocean",
     "theme.name.ocean",
-    "t3",
     {
       bgHex: "#f5f7fa",
       background: "oklch(0.974199 0.002856 241.597)",
@@ -700,7 +691,7 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
       card: "oklch(0.985 0.002 242)",
       surfaceRaised: "oklch(0.951058 0.002962 258.339)",
       foreground: T3_LIGHT_TEXT,
-      mutedForeground: "oklch(0.528741 0.01828 313.823)",
+      mutedForeground: "oklch(0.524 0.01828 313.823)",
       primary: "oklch(0.536684 0.120219 247.01)",
       primaryForeground: "oklch(0.990339 0.008411 325.64)",
       border: "oklch(0.867646 0.013482 252.362)",
@@ -733,7 +724,6 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
   builtIn(
     "ember",
     "theme.name.ember",
-    "t3",
     {
       bgHex: "#f9f6f3",
       background: "oklch(0.976527 0.002685 60.725)",
@@ -741,7 +731,7 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
       card: "oklch(0.988 0.002 60)",
       surfaceRaised: "oklch(0.953321 0.002701 42.266)",
       foreground: T3_LIGHT_TEXT,
-      mutedForeground: "oklch(0.530413 0.018453 341.181)",
+      mutedForeground: "oklch(0.525 0.018453 341.181)",
       primary: "oklch(0.552831 0.129438 44.656)",
       primaryForeground: "oklch(0.990339 0.008411 325.64)",
       border: "oklch(0.870631 0.013204 39.431)",
@@ -774,7 +764,6 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
   builtIn(
     "iris",
     "theme.name.iris",
-    "t3",
     {
       bgHex: "#f7f6fa",
       background: "oklch(0.976531 0.003855 303.226)",
@@ -782,7 +771,7 @@ export const BUILT_IN_THEMES: BuiltInTheme[] = [
       card: "oklch(0.988 0.003 303)",
       surfaceRaised: "oklch(0.953326 0.004536 307.676)",
       foreground: T3_LIGHT_TEXT,
-      mutedForeground: "oklch(0.529955 0.022319 321.556)",
+      mutedForeground: "oklch(0.524955 0.022319 321.556)",
       primary: "oklch(0.525348 0.15373 294.176)",
       primaryForeground: "oklch(0.990339 0.008411 325.64)",
       border: "oklch(0.869608 0.018226 303.859)",

@@ -9,7 +9,7 @@ terminal or browser-preview code is included.
 
 | AgyUI file | Taken from T3 Code |
 | --- | --- |
-| `src/index.css` | Theme tokens (light and dark palettes, sidebar, message and composer surfaces), `surface-glass` / `dropdown-glass` / `dialog-glass` / `dialog-backdrop` / `live-tool-shine` utilities, the 2xs/3xs text sizes, status pulse animation, scrollbar styling and the chat markdown rules, from `src/index.css`. |
+| `src/index.css` | Theme tokens (light and dark palettes, sidebar, message and composer surfaces), `surface-popover` / `surface-dialog` / `dialog-backdrop` / `live-tool-shine` utilities, the 2xs/3xs text sizes, status pulse animation, scrollbar styling and the chat markdown rules, from `src/index.css`. |
 | `src/components/ui/button.tsx` | Button variants and sizes from `src/components/ui/button.tsx`. |
 | `src/components/ui/primitives.tsx` | Badge, Kbd, Switch and input styling from `src/components/ui/{badge,kbd,switch,input}.tsx`. |
 | `src/components/ui/overlay.tsx` | Tooltip, menu, popover and dialog popup styling from `src/components/ui/{tooltip,menu,dialog,dialog-styles}.tsx`. |

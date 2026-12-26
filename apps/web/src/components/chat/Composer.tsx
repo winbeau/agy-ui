@@ -43,8 +43,9 @@ import { actions, emptyDraft, isSending, nextAttachmentId, shownOutgoing, useSto
 import { addAttachment, AttachmentError, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGE_BYTES, removeAttachment } from "~/api/attachments";
 import { toast } from "~/state/toast";
 import { FolderBrowser } from "../FolderBrowser";
+import { useNow } from "../hooks";
 import { Menu, MenuGroupLabel, MenuItem, MenuItemHint, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
-import { Spinner } from "../ui/primitives";
+import { Ring, Spinner } from "../ui/primitives";
 import { OptionPicker, composerControlClass } from "./OptionPicker";
 import { isDangerChoice, optionText } from "./optionChoices";
 import { RateLimitBadge, type UsageTone, rateLimitSource } from "./RateLimits";
@@ -634,6 +635,7 @@ export function Composer(props: ComposerProps) {
   const leavingCommand = props.readOnly ? null : threadLeavingCommand(draft, commands);
   const canSend = hasContent && !props.readOnly && !props.sendBlocked && !leavingCommand && !sending;
   const unconfirmed = useStore((s) => !!s.unconfirmedDrafts[props.draftKey]);
+  const elsewhere = useStore((s) => !!s.openElsewhere[props.draftKey]);
   const draftNotice = useStore((s) => s.draftNotices[props.draftKey]);
   const unknownCommand = props.readOnly ? null : unlistedCommand(draft, commands, attachments.length);
   const completingCommand = trigger?.kind === "command" && suggestions.length > 0 &&
@@ -665,7 +667,8 @@ export function Composer(props: ComposerProps) {
   const context = contextLevel(props.usage?.lastTurn);
   const showContext = usePrefs((s) => s.composerShowContext);
   const showLimits = usePrefs((s) => s.composerShowLimits);
-  const limits = useMemo(() => rateLimitSource(props.usage, props.agent), [props.usage, props.agent]);
+  const now = useNow(30_000);
+  const limits = useMemo(() => rateLimitSource(props.agent, now), [props.agent, now]);
   const contextVisible = showContext && !!context;
   const limitsVisible = showLimits && limits.limits.length > 0;
   const canCommand = commands.length > 0 && !props.readOnly;
@@ -681,33 +684,37 @@ export function Composer(props: ComposerProps) {
 
   return (
     <div className="mx-auto w-full max-w-(--chat-content-max-width)">
-      {unconfirmed && hasContent && !props.readOnly ? (
-        <div
-          role="alert"
-          className="mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning-surface/70 px-2.5 py-1.5 text-xs text-foreground"
-        >
-          <AlertTriangleIcon className="size-3.5 shrink-0 text-warning-foreground" />
-          <span className="min-w-0 flex-1">{t("composer.deliveryUnknown")}</span>
-          <button
-            type="button"
-            disabled={sending || !!props.sendBlocked}
-            onClick={() => {
-              actions.confirmVerbatimResend(props.draftKey);
-              submit();
-            }}
-            className="shrink-0 cursor-pointer rounded-md border border-border/80 bg-background/80 px-2 py-0.5 font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
-          >
-            {t("composer.resendAnyway")}
-          </button>
-          <button
-            type="button"
-            aria-label={t("common.close")}
-            onClick={() => actions.dismissUnconfirmedDraft(props.draftKey)}
-            className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <XIcon className="size-3" />
-          </button>
-        </div>
+      {elsewhere && !props.readOnly ? (
+        <HeldMessage
+          text={t("elsewhere.notice")}
+          disabled={sending}
+          actions={[
+            ...(props.agent?.capabilities.fork ? [{ label: t("elsewhere.copy"), run: () => void actions.continueInCopy(props.draftKey) }] : []),
+            {
+              label: t("elsewhere.sendAnyway"),
+              run: () => {
+                actions.settleOpenElsewhere(props.draftKey, true);
+                submit();
+              },
+            },
+          ]}
+          onClose={() => actions.settleOpenElsewhere(props.draftKey, false)}
+        />
+      ) : unconfirmed && hasContent && !props.readOnly ? (
+        <HeldMessage
+          text={t("composer.deliveryUnknown")}
+          disabled={sending || !!props.sendBlocked}
+          actions={[
+            {
+              label: t("composer.resendAnyway"),
+              run: () => {
+                actions.confirmVerbatimResend(props.draftKey);
+                submit();
+              },
+            },
+          ]}
+          onClose={() => actions.dismissUnconfirmedDraft(props.draftKey)}
+        />
       ) : null}
       {leavingCommand || (unknownCommand && !completingCommand) ? (
         <div role="status" className="mb-1.5 flex items-center gap-2 rounded-lg border border-border/70 bg-card/75 px-2.5 py-1 text-xs text-muted-foreground">
@@ -777,7 +784,7 @@ export function Composer(props: ComposerProps) {
         }}
       >
         {trigger && (suggestions.length > 0 || trigger.kind === "mention") ? (
-          <div className="dropdown-glass absolute inset-x-[5px] bottom-full z-20 mb-1.5 overflow-hidden rounded-2xl shadow-[0_16px_40px_-18px_rgb(0_0_0/45%)]">
+          <div className="surface-popover absolute inset-x-[5px] bottom-full z-20 mb-1.5 overflow-hidden rounded-2xl shadow-[0_16px_40px_-18px_rgb(0_0_0/45%)]">
             <div ref={listRef} className="max-h-72 overflow-y-auto py-1.5" role="listbox" aria-label={trigger.kind === "command" ? t("composer.actions") : t("composer.mentions")}>
               {suggestions.length === 0 ? (
                 <div className="px-3.5 py-1.5 text-sm text-muted-foreground">{t("composer.noFiles")}</div>
@@ -1085,12 +1092,39 @@ const stopIcon = (
   </svg>
 );
 
+/** Why the draft is still here, and what can be done with it. */
+function HeldMessage({ text, disabled, actions: choices, onClose }: { text: string; disabled: boolean; actions: { label: string; run: () => void }[]; onClose: () => void }) {
+  const t = useT();
+  return (
+    <div role="alert" className="mb-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning-surface/70 px-2.5 py-1.5 text-xs text-foreground">
+      <AlertTriangleIcon className="size-3.5 shrink-0 text-warning-foreground" />
+      <span className="min-w-0 flex-1 basis-56">{text}</span>
+      {choices.map(({ label, run }) => (
+        <button
+          key={label}
+          type="button"
+          disabled={disabled}
+          onClick={run}
+          className="shrink-0 cursor-pointer rounded-md border border-border/80 bg-background/80 px-2 py-0.5 font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
+        >
+          {label}
+        </button>
+      ))}
+      <button
+        type="button"
+        aria-label={t("common.close")}
+        onClick={onClose}
+        className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <XIcon className="size-3" />
+      </button>
+    </div>
+  );
+}
+
 function ContextMeter({ percent, tokens }: ContextLevel) {
   const t = useT();
-  const ratio = percent / 100;
   const tone: UsageTone = percent >= 90 ? "error" : percent >= 80 ? "warning" : null;
-  const radius = 6;
-  const circumference = 2 * Math.PI * radius;
   const summary = t("composer.contextUsed", { n: percent });
   const details = (
     <div className="flex flex-col gap-0.5">
@@ -1105,22 +1139,7 @@ function ContextMeter({ percent, tokens }: ContextLevel) {
   return (
     <Tip label={details}>
       <span role="img" tabIndex={0} aria-label={summary} className="inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="shrink-0 -rotate-90">
-          <circle cx="8" cy="8" r={radius} fill="none" strokeWidth="2.25" className="stroke-muted-foreground/30 dark:stroke-muted-foreground/20" />
-          {ratio > 0 ? (
-            <circle
-              cx="8"
-              cy="8"
-              r={radius}
-              fill="none"
-              strokeWidth="2.25"
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={circumference * (1 - ratio)}
-              className={tone === "error" ? "stroke-error" : tone === "warning" ? "stroke-warning" : "stroke-muted-foreground"}
-            />
-          ) : null}
-        </svg>
+        <Ring percent={percent} tone={tone ?? "neutral"} />
       </span>
     </Tip>
   );
