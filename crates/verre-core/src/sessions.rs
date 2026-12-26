@@ -850,7 +850,7 @@ impl Thread {
 
     /// Shows cached options and commands on a thread that has none, unless its session attached
     /// or reported its own in the meantime.
-    fn show_idle_options(&self, core: &Core, cached: AgentOptionsResult) {
+    pub(crate) fn show_idle_options(&self, core: &Core, cached: AgentOptionsResult) {
         let mut state = self.state.lock().unwrap();
         if state.session.is_some() || state.options_live {
             return;
@@ -1575,6 +1575,9 @@ impl Thread {
         });
         if summary.agent_id == "codex" && saved.contains_key("permissions") {
             saved.remove("sandbox");
+        }
+        if let Some(mode) = core.inherited_mode(&summary) {
+            saved.insert(crate::service::MODE_OPTION.to_owned(), mode);
         }
         if let Some((id, value)) = change {
             remove_incompatible_option(&summary.id, &mut saved, id);
@@ -5659,6 +5662,197 @@ mod tests {
         assert_eq!(saved("model").as_deref(), Some("pro"));
         assert_eq!(saved("thought_level").as_deref(), Some("high"));
         assert_eq!(saved("effort"), None);
+    }
+
+    #[tokio::test]
+    async fn a_subagent_goes_by_the_mode_of_its_parent_until_it_has_its_own() {
+        let (_root, core) = test_core();
+        let summary = |id: &str, parent: Option<&str>| {
+            let summary = new_summary("antigravity", id, id.into(), None);
+            let parent = parent.map(|parent| format!("antigravity:{parent}"));
+            core.store
+                .mark(&summary, parent.as_deref(), "1", id)
+                .unwrap();
+            core.store.get(&summary.id).unwrap().unwrap()
+        };
+        let root = summary("c1", None);
+        let child = summary("c2", Some("c1"));
+        let grandchild = summary("c3", Some("c2"));
+        let own = options(&["model", "mode"], "pro");
+        for id in ["c1", "c2", "c3"] {
+            core.store
+                .set_thread_options(&format!("antigravity:{id}"), &own)
+                .unwrap();
+        }
+        let save = |id: &str, option: &str, value: &str| {
+            Thread::save_option(&core, &format!("antigravity:{id}"), option, value).unwrap();
+        };
+        let shown = |summary: &ThreadSummary| {
+            let options = core.cached_thread_options(summary).0.options;
+            (
+                options[0].current_value.clone(),
+                options[1].current_value.clone(),
+            )
+        };
+        let is = |model: &str, mode: &str| (model.to_owned(), mode.to_owned());
+        assert_eq!(core.inherited_mode(&grandchild), None);
+        assert_eq!(shown(&child), is("pro", "default"));
+
+        // Only the mode is passed on: a subagent keeps the model it was started with.
+        save("c1", "mode", "flash");
+        save("c1", "model", "flash");
+        assert_eq!(core.inherited_mode(&root), None);
+        assert_eq!(core.inherited_mode(&child).as_deref(), Some("flash"));
+        assert_eq!(shown(&child), is("pro", "flash"));
+        assert_eq!(shown(&grandchild), is("pro", "flash"));
+
+        // A mode the subagent does not offer is not shown as if it applied.
+        save("c1", "mode", "gone");
+        assert_eq!(shown(&child), is("pro", "default"));
+
+        // Its own choice counts, also when that is the default, and is passed on from there.
+        save("c1", "mode", "flash");
+        save("c2", "mode", "default");
+        assert_eq!(core.inherited_mode(&child), None);
+        assert_eq!(core.inherited_mode(&grandchild).as_deref(), Some("default"));
+        assert_eq!(shown(&grandchild), is("pro", "default"));
+    }
+
+    /// Resumes any session, and keeps the options it was asked to set on it.
+    #[derive(Clone, Default)]
+    struct Resumer {
+        native_id: String,
+        asked: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    #[verre_agent_api::async_trait]
+    impl Session for Resumer {
+        fn native_id(&self) -> &str {
+            &self.native_id
+        }
+        async fn send(&self, _: Vec<ContentBlock>) -> Result<()> {
+            Ok(())
+        }
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+        async fn set_option(&self, id: &str, value: &str) -> Result<Vec<ConfigOption>> {
+            self.asked.lock().unwrap().push((id.into(), value.into()));
+            let mut options = options(&["model", "mode"], "pro");
+            for option in options.iter_mut().filter(|option| option.id == id) {
+                option.current_value = value.into();
+            }
+            Ok(options)
+        }
+        async fn respond(&self, _: &str, _: RequestResolution) -> Result<()> {
+            Ok(())
+        }
+        async fn detach(&self) {}
+        fn wire_log(&self) -> Arc<verre_agent_api::WireLog> {
+            Arc::new(verre_agent_api::WireLog::new(1024))
+        }
+    }
+
+    #[verre_agent_api::async_trait]
+    impl verre_agent_api::Agent for Resumer {
+        fn id(&self) -> &str {
+            "antigravity"
+        }
+        async fn info(&self) -> verre_proto::AgentInfo {
+            unreachable!()
+        }
+        async fn authenticate(&self, _: &str) -> Result<verre_proto::rpc::AuthenticateResult> {
+            unreachable!()
+        }
+        async fn options(
+            &self,
+            _: Option<&Path>,
+            _: &BTreeMap<String, String>,
+        ) -> Result<verre_agent_api::AgentOptions> {
+            unreachable!()
+        }
+        async fn list(&self, _: Option<String>) -> Result<verre_agent_api::SessionPage> {
+            unreachable!()
+        }
+        async fn read(&self, _: &str, _: Option<&Path>) -> Result<verre_agent_api::Transcript> {
+            unreachable!()
+        }
+        async fn start(
+            &self,
+            _: verre_agent_api::StartRequest,
+            _: verre_agent_api::EventSink,
+        ) -> Result<Arc<dyn Session>> {
+            unreachable!()
+        }
+        async fn attach(
+            &self,
+            native_id: &str,
+            _: Option<&Path>,
+            _: verre_agent_api::EventSink,
+        ) -> Result<Arc<dyn Session>> {
+            Ok(Arc::new(Self {
+                native_id: native_id.into(),
+                asked: self.asked.clone(),
+            }))
+        }
+        async fn shutdown(&self) {}
+    }
+
+    #[tokio::test]
+    async fn a_resumed_subagent_is_sent_on_with_the_mode_it_shows() {
+        let root = tempfile::tempdir().unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
+        let agent = Resumer::default();
+        let registry = crate::registry::Registry::new([
+            Arc::new(agent.clone()) as Arc<dyn verre_agent_api::Agent>
+        ])
+        .unwrap();
+        let core = Core::new(home, registry);
+        let thread = |id: &str, parent: Option<&str>| {
+            let summary = new_summary("antigravity", id, id.into(), None);
+            core.store.mark(&summary, parent, "1", id).unwrap();
+            core.store
+                .set_thread_options(&summary.id, &options(&["model", "mode"], "pro"))
+                .unwrap();
+            let summary = core.store.get(&summary.id).unwrap().unwrap();
+            let mut state = Timeline::new(summary.clone());
+            state.options = core.cached_thread_options(&summary).0.options;
+            core.sessions.insert(Arc::new(Thread::new(&core, state)))
+        };
+        let parent = thread("c1", None);
+        let child = thread("c2", Some("antigravity:c1"));
+        let mode = |thread: &Thread| {
+            thread.state.lock().unwrap().options[1]
+                .current_value
+                .clone()
+        };
+        assert_eq!(mode(&child), "default");
+
+        parent
+            .set_option(ThreadSetOptionParams {
+                thread_id: "antigravity:c1".into(),
+                option_id: "mode".into(),
+                value: "flash".into(),
+            })
+            .await
+            .unwrap();
+        core.show_inherited_mode();
+        assert_eq!(mode(&child), "flash");
+
+        agent.asked.lock().unwrap().clear();
+        child.attach(None).await.unwrap();
+        assert_eq!(
+            *agent.asked.lock().unwrap(),
+            [("mode".to_owned(), "flash".to_owned())]
+        );
+        let own = core.home.read_state(|state| {
+            state
+                .threads
+                .get("antigravity:c2")
+                .map(|overlay| overlay.options.clone())
+        });
+        assert!(own.unwrap_or_default().is_empty());
     }
 
     #[tokio::test]

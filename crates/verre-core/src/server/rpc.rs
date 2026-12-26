@@ -572,12 +572,13 @@ async fn call(
         }
         "threads.setOption" => {
             let params: ThreadSetOptionParams = parse(params)?;
-            output(
-                core.thread(&params.thread_id)
-                    .await?
-                    .set_option(params)
-                    .await?,
-            )
+            let mode = params.option_id == crate::service::MODE_OPTION;
+            let thread = core.thread(&params.thread_id).await?;
+            let result = thread.set_option(params).await?;
+            if mode {
+                core.show_inherited_mode();
+            }
+            output(result)
         }
         "threads.respond" => {
             let params: ThreadRespondParams = parse(params)?;

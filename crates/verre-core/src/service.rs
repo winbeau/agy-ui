@@ -70,6 +70,12 @@ pub struct Core {
     pub home: Home,
 }
 
+/// The option by which agents name how much they do without asking.
+pub(crate) const MODE_OPTION: &str = "mode";
+
+/// More levels of subagents than any agent starts; ends the walk if links ever form a circle.
+const MAX_NESTING: usize = 16;
+
 const EFFORTS_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 /// How soon a list that could not be read is asked for again.
 const EFFORTS_RETRY: Duration = Duration::from_secs(5 * 60);
@@ -1596,6 +1602,39 @@ impl Core {
     /// ranked by version, model and folder; older-version entries are a last resort so an agent
     /// update never leaves the composer empty. Live options replace either on attach.
     /// The second value tells where the options came from.
+    /// The mode a thread without a choice of its own goes by: the one chosen for the thread whose
+    /// agent started it. Otherwise a subagent would show, and be sent on with, the agent's default.
+    pub(crate) fn inherited_mode(&self, summary: &ThreadSummary) -> Option<String> {
+        let chosen = |id: &str| {
+            self.home.read_state(|state| {
+                let overlay = state.threads.get(id)?;
+                overlay.options.get(MODE_OPTION).cloned()
+            })
+        };
+        if chosen(&summary.id).is_some() {
+            return None;
+        }
+        let mut parent = summary.parent.clone();
+        for _ in 0..MAX_NESTING {
+            let id = parent?.thread_id;
+            if let Some(mode) = chosen(&id) {
+                return Some(mode);
+            }
+            parent = self.store.get(&id).ok().flatten()?.parent;
+        }
+        None
+    }
+
+    /// Shows a newly chosen mode on the open threads that go by it.
+    pub(crate) fn show_inherited_mode(&self) {
+        for thread in self.sessions.snapshot() {
+            let summary = thread.summary();
+            if !thread.options_reported() && self.inherited_mode(&summary).is_some() {
+                thread.show_idle_options(self, self.cached_thread_options(&summary).0);
+            }
+        }
+    }
+
     pub(crate) fn cached_thread_options(
         &self,
         summary: &ThreadSummary,
@@ -1606,6 +1645,7 @@ impl Core {
             .ok()
             .flatten()
             .filter(|options| options.iter().all(|option| !option.choices.is_empty()));
+        let inherited = self.inherited_mode(summary);
         let native_commands = self
             .registry()
             .get(&summary.agent_id)
@@ -1624,6 +1664,7 @@ impl Core {
             let chosen = |option: &verre_proto::ConfigOption| {
                 selected
                     .and_then(|selected| selected.get(&option.id))
+                    .or_else(|| inherited.as_ref().filter(|_| option.id == MODE_OPTION))
                     .or_else(|| {
                         (option.category == ConfigCategory::Model)
                             .then_some(summary.model.as_ref())
@@ -1657,7 +1698,14 @@ impl Core {
                     .map(|(_, _, _, value)| value.commands.clone())
                     .unwrap_or_default()
             });
-            if let Some(options) = own {
+            if let Some(mut options) = own {
+                if inherited.is_some() {
+                    if let Some(mode) = options.iter_mut().find(|option| option.id == MODE_OPTION) {
+                        if let Some(value) = chosen(mode) {
+                            mode.current_value = value;
+                        }
+                    }
+                }
                 let result = AgentOptionsResult {
                     options,
                     commands,
