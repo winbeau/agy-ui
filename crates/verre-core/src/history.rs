@@ -2534,7 +2534,7 @@ mod tests {
                 resets_at: None,
                 detail: None,
             }],
-            now(),
+            now() - 1_000,
         );
         let initial = core.agents(false).await;
         assert_eq!(initial[0].rate_limits[0].used_percent, 40.0);
