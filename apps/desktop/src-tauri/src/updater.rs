@@ -138,7 +138,7 @@ impl UpdateDriver for DesktopUpdater {
                 match install(&app, &core, update, &progress, proceed).await {
                     Ok(Takeover::Restart) => {
                         std::mem::forget(installing);
-                        app.restart();
+                        restart(&app);
                     }
                     Ok(_) => {}
                     Err(message) => progress.failed(message),
@@ -200,6 +200,53 @@ async fn install(
         }
     }
     Ok(takeover)
+}
+
+/// Tauri's restart opens the new app while this one still runs. The Dock then has an icon for each,
+/// and the new one stays beside the icon the user keeps there. So the new app waits for this one.
+#[cfg(target_os = "macos")]
+fn restart(app: &AppHandle) {
+    use std::{
+        os::unix::process::CommandExt,
+        process::{Command, Stdio},
+    };
+
+    const OPEN_AFTER: &str = r#"
+        tries=0
+        while [ $tries -lt 200 ] && /bin/kill -0 "$1" 2>/dev/null; do
+            tries=$((tries + 1))
+            /bin/sleep 0.05
+        done
+        shift
+        exec /usr/bin/open -n -g "$@"
+    "#;
+    let env = app.env();
+    let opened = tauri::process::current_binary(&env).and_then(|binary| {
+        let bundle = binary
+            .ancestors()
+            .find(|path| path.extension().is_some_and(|extension| extension == "app"))
+            .ok_or(std::io::ErrorKind::NotFound)?;
+        Command::new("/bin/sh")
+            .args(["-c", OPEN_AFTER, "sh"])
+            .arg(std::process::id().to_string())
+            .arg(bundle)
+            .arg("--args")
+            .args(env.args_os.iter().skip(1))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+    });
+    match opened {
+        Ok(_) => app.exit(0),
+        Err(_) => app.restart(),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn restart(app: &AppHandle) {
+    app.restart();
 }
 
 /// Whether AgyUI is only in the tray: no window of it, including those of other hosts, is shown.

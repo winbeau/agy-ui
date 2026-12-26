@@ -213,6 +213,7 @@ Matching prefers exact evidence, then prompts, then matching directories and exe
 - An update the user asks for never stops running work by itself. Once it is downloaded and verified, the driver asks `when_to_take_over`, which answers when nothing is running, when the user insists, or when the app quits; quitting installs the update without starting it. Until then the program stays the old one, and so do the agents it runs.
 - Meanwhile the core serves the new interface (`interface.rs`). A release carries the web build on its own, signed with the same key, as the `interface` entry of `latest.json`. Its `interface.json` holds a digest of the wire contract (`apps/web/scripts/interface-manifest.mjs`: the generated bindings, the method table and the shell commands used). The core takes it over only if that digest equals the one of its own interface, so a release that changes the contract switches as a whole instead. It is kept in memory, beside the built-in files that pages opened earlier still load. A page moves on by itself, keeps drafts and side panels, and waits while it has a shell open.
 - `state.json` keeps a `restart` marker while an update restarts AgyUI, so remote access that was on comes back even without `remoteResume`, and a window that was in the tray stays there. It is used once and ignored after 10 minutes.
+- On macOS the updated app is opened only after the old process is gone. With both running for a moment the Dock gives the new one an icon of its own, next to the one the user keeps there.
 
 ## Verifiable cleanliness
 
