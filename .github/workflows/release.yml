@@ -135,7 +135,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Enable macOS signing and notarization (optional)
-        # Tauri signs Verre.app and the DMG. With notarization credentials it staples the ticket to Verre.app.
+        # Tauri signs AgyUI.app and the DMG. With notarization credentials it staples the ticket to AgyUI.app.
         #   APPLE_CERTIFICATE            base64-encoded .p12 Developer ID cert
         #   APPLE_CERTIFICATE_PASSWORD   .p12 password
         #   APPLE_SIGNING_IDENTITY       e.g. "Developer ID Application: Name (TEAMID)"
@@ -266,9 +266,9 @@ jobs:
           DISTRIBUTION_SIGNED: ${{ steps.signing.outputs.apple }}
         run: |
           bundles="$TARGET_RELEASE_DIR/bundle"
-          app="$bundles/macos/Verre.app"
+          app="$bundles/macos/AgyUI.app"
           expected_arch=$([ "$RUST_TARGET" = "x86_64-apple-darwin" ] && echo x86_64 || echo arm64)
-          test "$(lipo -archs "$app/Contents/MacOS/verre-desktop" | tr -d '[:space:]')" = "$expected_arch"
+          test "$(lipo -archs "$app/Contents/MacOS/AgyUI" | tr -d '[:space:]')" = "$expected_arch"
           codesign --verify --strict "$app"
           test -n "$(plutil -extract NSMicrophoneUsageDescription raw -expect string -o - "$app/Contents/Info.plist")"
           codesign -d --xml --entitlements - "$app" > "$RUNNER_TEMP/verre-entitlements.plist"
@@ -278,7 +278,7 @@ jobs:
           elif [ -n "${VERRE_MACOS_SIGNING_FINGERPRINT:-}" ]; then
             codesign -d -r- "$app" 2>&1 | grep -iF "certificate leaf = H\"$VERRE_MACOS_SIGNING_FINGERPRINT\""
           else
-            echo "::warning::Verre.app is signed ad hoc, so macOS will ask users for its permissions again after this update"
+            echo "::warning::AgyUI.app is signed ad hoc, so macOS will ask users for its permissions again after this update"
           fi
           if [ "${VERRE_VERIFY_NOTARIZATION:-false}" = true ]; then
             xcrun stapler validate "$app"
@@ -322,9 +322,9 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one Windows installer" }
           $installer = $installers[0].FullName
           $installDir = Join-Path $env:RUNNER_TEMP "verre-nsis-smoke"
-          $app = Join-Path $installDir "verre-desktop.exe"
+          $app = Join-Path $installDir "AgyUI.exe"
           $uninstaller = Join-Path $installDir "uninstall.exe"
-          $registration = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Verre"
+          $registration = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AgyUI"
           if ((Test-Path -LiteralPath $installDir) -or (Test-Path -LiteralPath $registration)) {
             throw "Windows installer verification requires a fresh install location"
           }
@@ -375,15 +375,15 @@ jobs:
           case "$RUNNER_OS" in
             Windows)
               ext=".exe"
-              copy_as "Verre-$VERSION-windows-x64-setup.exe" "$B"/nsis/*.exe
+              copy_as "AgyUI-$VERSION-windows-x64-setup.exe" "$B"/nsis/*.exe
               set -- "$B"/nsis/*.exe.sig
               if [ "$#" -eq 1 ] && [ -s "$1" ]; then
-                cp -- "$1" "dist-release/Verre-$VERSION-windows-x64-setup.exe.sig"
+                cp -- "$1" "dist-release/AgyUI-$VERSION-windows-x64-setup.exe.sig"
               fi
               ;;
             macOS)
-              copy_as "Verre-$VERSION-$ASSET_TARGET.dmg" "$B"/dmg/*.dmg
-              ditto -c -k --keepParent "$B/macos/Verre.app" "dist-release/verre-portable-$ASSET_TARGET.zip"
+              copy_as "AgyUI-$VERSION-$ASSET_TARGET.dmg" "$B"/dmg/*.dmg
+              ditto -c -k --keepParent "$B/macos/AgyUI.app" "dist-release/agy-ui-portable-$ASSET_TARGET.zip"
               set -- "$B"/macos/*.app.tar.gz
               if [ "$#" -eq 1 ] && [ -s "$1" ] && [ -s "$1.sig" ]; then
                 cp -- "$1" "dist-release/verre-updater-$ASSET_TARGET.app.tar.gz"
@@ -391,12 +391,12 @@ jobs:
               fi
               ;;
             Linux)
-              copy_as "Verre-$VERSION-linux-x64.AppImage" "$B"/appimage/*.AppImage
+              copy_as "AgyUI-$VERSION-linux-x64.AppImage" "$B"/appimage/*.AppImage
               set -- "$B"/appimage/*.AppImage.sig
               if [ "$#" -eq 1 ] && [ -s "$1" ]; then
-                cp -- "$1" "dist-release/Verre-$VERSION-linux-x64.AppImage.sig"
+                cp -- "$1" "dist-release/AgyUI-$VERSION-linux-x64.AppImage.sig"
               fi
-              copy_as "Verre-$VERSION-linux-x64.deb" "$B"/deb/*.deb
+              copy_as "AgyUI-$VERSION-linux-x64.deb" "$B"/deb/*.deb
               ;;
             *)
               printf 'Unexpected runner OS: %s\n' "$RUNNER_OS" >&2
@@ -405,7 +405,7 @@ jobs:
           esac
           if [ "$RUNNER_OS" != Linux ]; then
             test -s "$AGY_UI_CLI"
-            cp "$AGY_UI_CLI" "dist-release/verre-cli-$ASSET_TARGET$ext"
+            cp "$AGY_UI_CLI" "dist-release/agy-ui-cli-$ASSET_TARGET$ext"
           fi
           ls -la dist-release
 
@@ -427,11 +427,11 @@ jobs:
           - name: linux-x64-cli
             os: ubuntu-24.04
             target: x86_64-unknown-linux-musl
-            asset: verre-cli-linux-x64
+            asset: agy-ui-cli-linux-x64
           - name: linux-arm64-cli
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            asset: verre-cli-linux-arm64
+            asset: agy-ui-cli-linux-arm64
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -564,12 +564,12 @@ jobs:
               version,
               pub_date: new Date().toISOString(),
               platforms: {
-                "windows-x86_64": pick(/^Verre-.*-windows-x64-setup\.exe$/),
+                "windows-x86_64": pick(/^AgyUI-.*-windows-x64-setup\.exe$/),
                 "darwin-aarch64": pick(/^verre-updater-macos-arm64\.app\.tar\.gz$/),
                 "darwin-x86_64": pick(/^verre-updater-macos-x64\.app\.tar\.gz$/),
-                "linux-x86_64": pick(/^Verre-.*-linux-x64\.AppImage$/),
-                "linux-x86_64-cli": pick(/^verre-cli-linux-x64$/),
-                "linux-aarch64-cli": pick(/^verre-cli-linux-arm64$/),
+                "linux-x86_64": pick(/^AgyUI-.*-linux-x64\.AppImage$/),
+                "linux-x86_64-cli": pick(/^agy-ui-cli-linux-x64$/),
+                "linux-aarch64-cli": pick(/^agy-ui-cli-linux-arm64$/),
               },
             };
             fs.writeFileSync(path.join(dir, "latest.json"), JSON.stringify(manifest, null, 2) + "\n");
@@ -577,15 +577,15 @@ jobs:
               if (name.endsWith(".sig")) fs.unlinkSync(path.join(dir, name));
             }
           }
-          const winExe = `Verre-${version}-windows-x64-setup.exe`;
-          const macArm = `Verre-${version}-macos-arm64.dmg`;
-          const macX64 = `Verre-${version}-macos-x64.dmg`;
-          const linDeb = `Verre-${version}-linux-x64.deb`;
-          const linApp = `Verre-${version}-linux-x64.AppImage`;
+          const winExe = `AgyUI-${version}-windows-x64-setup.exe`;
+          const macArm = `AgyUI-${version}-macos-arm64.dmg`;
+          const macX64 = `AgyUI-${version}-macos-x64.dmg`;
+          const linDeb = `AgyUI-${version}-linux-x64.deb`;
+          const linApp = `AgyUI-${version}-linux-x64.AppImage`;
           const body = [
             "## What's changed",
             "",
-            "<!-- List the user-visible changes here before publishing. Verre shows this section in Settings > About when the update is offered. -->",
+            "<!-- List the user-visible changes here before publishing. AgyUI shows this section in Settings > About when the update is offered. -->",
             "",
             "## Downloads",
             "",
@@ -600,10 +600,10 @@ jobs:
             "<details>",
             "<summary>Headless CLI &amp; portable archives</summary>",
             "",
-            `- **Windows CLI:** [verre-cli-windows-x64.exe](${urlOf("verre-cli-windows-x64.exe")})`,
-            `- **macOS CLI (Apple Silicon / Intel):** [verre-cli-macos-arm64](${urlOf("verre-cli-macos-arm64")}) · [verre-cli-macos-x64](${urlOf("verre-cli-macos-x64")})`,
-            `- **Linux CLI, static (x64 / ARM64, also Alpine):** [verre-cli-linux-x64](${urlOf("verre-cli-linux-x64")}) · [verre-cli-linux-arm64](${urlOf("verre-cli-linux-arm64")})`,
-            `- **macOS portable \`.app\` zips:** [verre-portable-macos-arm64.zip](${urlOf("verre-portable-macos-arm64.zip")}) · [verre-portable-macos-x64.zip](${urlOf("verre-portable-macos-x64.zip")})`,
+            `- **Windows CLI:** [agy-ui-cli-windows-x64.exe](${urlOf("agy-ui-cli-windows-x64.exe")})`,
+            `- **macOS CLI (Apple Silicon / Intel):** [agy-ui-cli-macos-arm64](${urlOf("agy-ui-cli-macos-arm64")}) · [agy-ui-cli-macos-x64](${urlOf("agy-ui-cli-macos-x64")})`,
+            `- **Linux CLI, static (x64 / ARM64, also Alpine):** [agy-ui-cli-linux-x64](${urlOf("agy-ui-cli-linux-x64")}) · [agy-ui-cli-linux-arm64](${urlOf("agy-ui-cli-linux-arm64")})`,
+            `- **macOS portable \`.app\` zips:** [agy-ui-portable-macos-arm64.zip](${urlOf("agy-ui-portable-macos-arm64.zip")}) · [agy-ui-portable-macos-x64.zip](${urlOf("agy-ui-portable-macos-x64.zip")})`,
             "",
             "</details>",
             "",
@@ -616,7 +616,7 @@ jobs:
         with:
           draft: true
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Verre ${{ env.RELEASE_TAG }}
+          name: AgyUI ${{ env.RELEASE_TAG }}
           body_path: release-body.md
           fail_on_unmatched_files: true
           files: dist-release/*

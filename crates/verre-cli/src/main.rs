@@ -12,7 +12,11 @@ use verre_proto::rpc::{AuthenticateParams, SearchParams, ThreadsListParams};
 mod probe;
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(
+    name = "agy-ui",
+    version,
+    about = "AgyUI: a window over the Antigravity CLI"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

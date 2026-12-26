@@ -523,6 +523,7 @@ export const ko: Record<MessageKey, string> = {
   "storage.indexUnavailable": "검색 색인을 열 수 없어 AgyUI를 시작할 때마다 검색과 세션 목록을 다시 만듭니다.",
   "settings.host": "기기",
   "settings.protocol": "프로토콜",
+  "settings.source": "소스 코드",
   "settings.signInOptional": "{agent}에서 다음 로그인 방식을 보고했습니다. 인증 오류로 프롬프트가 실패하면 하나를 선택해 로그인하세요.",
   "settings.remoteReadOnly": "설정은 AgyUI가 실행 중인 컴퓨터에서만 변경할 수 있습니다.",
   "remote.signInLocal": "로그인은 AgyUI가 실행 중인 컴퓨터에서 진행됩니다.",

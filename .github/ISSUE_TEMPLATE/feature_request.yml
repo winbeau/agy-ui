@@ -1,11 +1,11 @@
 name: Feature request
-description: Suggest an idea for Verre
+description: Suggest an idea for AgyUI
 labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        Verre is a thin client: requests that need injected prompts or tools,
+        AgyUI is a thin client: requests that need injected prompts or tools,
         bundled agent binaries, or writes outside `~/.agy-ui` are out of scope
         (see `AGENTS.md`).
   - type: textarea

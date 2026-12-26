@@ -1,8 +1,6 @@
 name: Native Settings Drift Watch
 
 on:
-  schedule:
-    - cron: "0 7 * * 1"
   workflow_dispatch:
 
 concurrency:
@@ -29,7 +27,7 @@ jobs:
       - name: Install the latest Codex and Claude Code
         run: npm install --global @openai/codex@latest @anthropic-ai/claude-code@latest
 
-      - name: Compare their settings and methods with Verre's decisions
+      - name: Compare their settings and methods with AgyUI's decisions
         run: node scripts/check-native-options.mjs --no-claude-models --json drift-result.json
 
       - name: Create or update drift issue when changes are detected

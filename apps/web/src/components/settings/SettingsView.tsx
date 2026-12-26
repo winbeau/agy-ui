@@ -2769,6 +2769,8 @@ function StorageRow({
   );
 }
 
+const REPOSITORY = "winbeau/agy-ui";
+
 function AboutSection() {
   const t = useT();
   const app = useStore((s) => s.device);
@@ -2788,6 +2790,17 @@ function AboutSection() {
         </Row>
         <Row label={t("settings.protocol")}>
           <span className="font-mono text-xs text-muted-foreground">v{app?.protocolVersion}</span>
+        </Row>
+        <Row label={t("settings.source")}>
+          <a
+            href={`https://github.com/${REPOSITORY}`}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          >
+            {REPOSITORY}
+            <ExternalLinkIcon aria-hidden className="size-3" />
+          </a>
         </Row>
       </Group>
       {host && shown ? (

@@ -523,6 +523,7 @@ export const zhHant: Record<MessageKey, string> = {
   "storage.indexUnavailable": "搜尋索引無法開啟，每次啟動 AgyUI 都會重新建立搜尋和工作階段清單。",
   "settings.host": "主機",
   "settings.protocol": "通訊協定",
+  "settings.source": "原始碼",
   "settings.signInOptional": "{agent} 回報了以下登入方式。若提示因驗證錯誤失敗，可使用其中一種登入。",
   "settings.remoteReadOnly": "只能在執行 AgyUI 的電腦上變更設定。",
   "remote.signInLocal": "登入需在執行 AgyUI 的電腦上進行。",

@@ -220,7 +220,10 @@ fn instance_tag(
         return Some(format!("pid-{}", std::process::id()));
     }
     let stem = stem?.to_string_lossy();
-    if stem.eq_ignore_ascii_case("verre-desktop") {
+    if ["AgyUI", "verre-desktop"]
+        .iter()
+        .any(|name| stem.eq_ignore_ascii_case(name))
+    {
         return None;
     }
     Some(
@@ -241,7 +244,8 @@ fn instance_title(base: &str, tag: Option<&str>) -> String {
         return base.into();
     };
     let label = tag
-        .strip_prefix("verre-desktop-")
+        .strip_prefix("AgyUI-")
+        .or_else(|| tag.strip_prefix("verre-desktop-"))
         .or_else(|| tag.strip_prefix("verre-"))
         .filter(|label| !label.is_empty())
         .unwrap_or(tag);
@@ -1065,6 +1069,9 @@ mod tests {
             instance_tag(false, Some(OsStr::new("1")), normal).as_deref(),
             Some(pid_tag.as_str())
         );
+        assert_eq!(instance_tag(false, None, Some(OsStr::new("agyui"))), None);
+        let tag = instance_tag(false, None, Some(OsStr::new("AgyUI-next")));
+        assert_eq!(instance_title("AgyUI", tag.as_deref()), "AgyUI (next)");
         let tag = instance_tag(false, None, Some(OsStr::new("verre-desktop-new build!_2")));
         assert_eq!(tag.as_deref(), Some("verre-desktop-new-build-_2"));
         assert_eq!(

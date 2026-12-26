@@ -523,6 +523,7 @@ export const ja: Record<MessageKey, string> = {
   "storage.indexUnavailable": "検索インデックスを開けないため、AgyUI を起動するたびに検索とセッション一覧を作り直します。",
   "settings.host": "マシン",
   "settings.protocol": "プロトコル",
+  "settings.source": "ソースコード",
   "settings.signInOptional": "{agent} はこれらのサインイン方法に対応しています。認証エラーが発生する場合はいずれかを使用してください。",
   "settings.remoteReadOnly": "設定は AgyUI を実行しているコンピューター上でのみ変更できます。",
   "remote.signInLocal": "サインインは AgyUI を実行しているコンピューター上で行います。",

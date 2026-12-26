@@ -17,10 +17,10 @@ use verre_proto::rpc::{
 
 use crate::{internal, now, Core};
 
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/EveningStudy/verre/releases/latest";
-const RELEASE_BY_TAG_API: &str = "https://api.github.com/repos/EveningStudy/verre/releases/tags/v";
-const RELEASES_PAGE: &str = "https://github.com/EveningStudy/verre/releases/latest";
-const REPO_URL_PREFIX: &str = "https://github.com/EveningStudy/verre/";
+const LATEST_RELEASE_API: &str = "https://api.github.com/repos/winbeau/agy-ui/releases/latest";
+const RELEASE_BY_TAG_API: &str = "https://api.github.com/repos/winbeau/agy-ui/releases/tags/v";
+const RELEASES_PAGE: &str = "https://github.com/winbeau/agy-ui/releases/latest";
+const REPO_URL_PREFIX: &str = "https://github.com/winbeau/agy-ui/";
 
 pub type UpdateFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 

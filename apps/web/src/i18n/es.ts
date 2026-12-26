@@ -523,6 +523,7 @@ export const es: Record<MessageKey, string> = {
   "storage.indexUnavailable": "No se pudo abrir el índice de búsqueda, así que la búsqueda y la lista de sesiones se reconstruyen cada vez que se inicia AgyUI.",
   "settings.host": "Equipo",
   "settings.protocol": "Protocolo",
+  "settings.source": "Código fuente",
   "settings.signInOptional": "{agent} informa estos métodos de inicio de sesión. Usa uno si los mensajes fallan por autenticación.",
   "settings.remoteReadOnly": "Los ajustes solo pueden cambiarse en el equipo que ejecuta AgyUI.",
   "remote.signInLocal": "El inicio de sesión se realiza en el equipo que ejecuta AgyUI.",

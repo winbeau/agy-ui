@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AgyUI",
-  "version": "0.8.7",
+  "mainBinaryName": "AgyUI",
+  "version": "0.9.0",
   "identifier": "dev.winbeau.agy-ui",
   "build": {
     "frontendDist": "../frontend"

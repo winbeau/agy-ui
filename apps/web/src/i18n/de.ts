@@ -523,6 +523,7 @@ export const de: Record<MessageKey, string> = {
   "storage.indexUnavailable": "Der Suchindex lässt sich nicht öffnen, daher werden Suche und Sitzungsliste bei jedem Start von AgyUI neu aufgebaut.",
   "settings.host": "Rechner",
   "settings.protocol": "Protokoll",
+  "settings.source": "Quellcode",
   "settings.signInOptional": "{agent} meldet diese Anmeldemethoden. Nutze eine, falls Prompts wegen Auth fehlschlagen.",
   "settings.remoteReadOnly": "Einstellungen können nur auf dem Rechner geändert werden, auf dem AgyUI läuft.",
   "remote.signInLocal": "Die Anmeldung erfolgt auf dem Rechner, auf dem AgyUI läuft.",

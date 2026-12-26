@@ -521,6 +521,7 @@ export const en = {
   "storage.indexUnavailable": "The search index couldn't open, so search and the session list are rebuilt every time AgyUI starts.",
   "settings.host": "Machine",
   "settings.protocol": "Protocol",
+  "settings.source": "Source code",
   "settings.signInOptional": "{agent} reports these sign-in methods. Use one if prompts fail with an auth error.",
   "settings.remoteReadOnly": "Settings can only be changed on the computer running AgyUI.",
   "remote.signInLocal": "Sign-in runs on the computer running AgyUI.",

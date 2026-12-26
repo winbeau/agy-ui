@@ -19,7 +19,7 @@ use verre_proto::rpc::{ErrorCode, UpdateCheckResult};
 use crate::CoreShutdown;
 
 const UPDATER_ENDPOINT: &str =
-    "https://github.com/EveningStudy/verre/releases/latest/download/latest.json";
+    "https://github.com/winbeau/agy-ui/releases/latest/download/latest.json";
 const UPDATER_PUBKEY: Option<&str> = option_env!("VERRE_UPDATER_PUBKEY");
 
 pub struct DesktopUpdater {

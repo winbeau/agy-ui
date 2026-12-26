@@ -36,7 +36,7 @@ const PUSH_SERVICES: &[&str] = &[
     "push.services.mozilla.com",
     "notify.windows.com",
 ];
-const CONTACT: &str = "https://github.com/EveningStudy/verre";
+const CONTACT: &str = "https://github.com/winbeau/agy-ui";
 const RECORD_SIZE: u32 = 4096;
 /** Keeps a subscription small enough to store and every message under one record. */
 const LABEL_BYTES: usize = 256;

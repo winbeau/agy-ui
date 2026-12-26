@@ -3,10 +3,10 @@ resolver = "2"
 members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.8.7"
+version = "0.9.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/EveningStudy/verre"
+repository = "https://github.com/winbeau/agy-ui"
 rust-version = "1.88"
 
 [workspace.dependencies]

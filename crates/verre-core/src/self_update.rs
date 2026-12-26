@@ -28,7 +28,7 @@ use crate::{
     Core,
 };
 
-const MANIFEST: &str = "https://github.com/EveningStudy/verre/releases/latest/download/latest.json";
+const MANIFEST: &str = "https://github.com/winbeau/agy-ui/releases/latest/download/latest.json";
 const STAGED: &str = ".agy-ui-update-";
 const MAX_BINARY: usize = 256 * 1024 * 1024;
 

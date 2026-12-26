@@ -523,6 +523,7 @@ export const zh: Record<MessageKey, string> = {
   "storage.indexUnavailable": "搜索索引无法打开，每次启动 AgyUI 都会重新建立搜索和会话列表。",
   "settings.host": "主机",
   "settings.protocol": "协议",
+  "settings.source": "源代码",
   "settings.signInOptional": "{agent} 提供以下登录方式。如果提问时出现认证错误，可以用它们登录。",
   "settings.remoteReadOnly": "只能在运行 AgyUI 的电脑上修改设置。",
   "remote.signInLocal": "登录需要在运行 AgyUI 的电脑上进行。",
