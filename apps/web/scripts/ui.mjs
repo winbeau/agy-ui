@@ -1,6 +1,7 @@
 // Goes through the interface with the demo data in a headless browser, a few pages at a time.
 // What the unit tests cannot see is checked here: sizes, positions, colours, focus and history.
-// Usage: pnpm e2e [name-filter]     builds the demo first; SKIP_BUILD=1 takes dist-mock as it is
+// Usage: pnpm e2e [name-filter]     builds the demo first; SKIP_BUILD=1 takes dist-mock as it is,
+//                                   INPUT=touch stands for a device without a mouse
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, mkdtempSync, statSync } from "node:fs";
@@ -141,7 +142,7 @@ check("a link into settings opens the dialog", "/settings/appearance", async ({ 
 
 check("a conversation open in a terminal holds the message back", `${SWARM}?elsewhere=1`, async ({ type, press, evaluate, textOnScreen, click }) => {
   await type("One more thing");
-  await press("Enter", 13);
+  await click('button[aria-label="Send"]');
   await textOnScreen("This conversation is also open in a terminal.");
   assert.equal(await evaluate(`document.querySelector("textarea[data-composer]").value`), "One more thing");
   await click('[role="alert"] button', "Send anyway");
@@ -181,7 +182,7 @@ check("a side chat can be opened again and deleted", SWARM, async ({ type, press
   const rows = () => evaluate(`document.querySelectorAll('aside section[aria-label="Side Questions"] [data-entry]').length`);
   const before = await rows();
   await type("/btw How long is left?");
-  await press("Enter", 13);
+  await click('button[aria-label="Send"]');
   await waitFor(() => evaluate(`document.querySelector('[data-right-drawer="side"]')?.innerText.includes("the main conversation never sees")`), "the answer");
   await click('[data-right-drawer] button[aria-label="Toggle side panel"]');
   await waitFor(async () => await rows() === before + 1, "the chat in the overview");
@@ -228,7 +229,10 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
 const profile = mkdtempSync(join(tmpdir(), "agy-ui-e2e-"));
-const browser = await openBrowser({ profile });
+// A machine without a mouse, like a CI runner, would otherwise get the interface for touch screens.
+const input = process.env.INPUT === "touch" ? { hover: 1, pointer: 2 } : { hover: 2, pointer: 4 };
+const flags = [`--blink-settings=primaryHoverType=${input.hover},availableHoverTypes=${input.hover},primaryPointerType=${input.pointer},availablePointerTypes=${input.pointer}`];
+const browser = await openBrowser({ profile, flags });
 const failed = [];
 
 async function run({ name, path, run: steps, view }) {

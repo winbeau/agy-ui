@@ -15,7 +15,7 @@
 
 :root {
   --app-scrollbar-width: 6px;
-  /* Room a scrollbar takes from its box; on touch screens it lies over the content. */
+  /* Room a scrollbar takes from its box; none where no pointer could make it show. */
   --scroller-gutter: var(--app-scrollbar-width);
   --app-scrollbar-thumb: rgb(217 217 217);
   --app-scrollbar-thumb-hover: rgb(191 191 191);
@@ -45,7 +45,7 @@
 
 @media (hover: none) {
   :root {
-    --scroller-gutter: 0px;
+    --app-scrollbar-width: 0px;
   }
 }
 
