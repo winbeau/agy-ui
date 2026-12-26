@@ -148,6 +148,15 @@ pub enum ServerEvent {
         done: bool,
         error: Option<String>,
     },
+    /// An Antigravity CLI Swarm board (`board.jsonl`, `members.json`, or `plan.json`) changed on disk.
+    #[serde(rename = "swarm.updated")]
+    SwarmUpdated {
+        session_id: String,
+        #[ts(type = "number")]
+        last_seq: u64,
+        #[ts(type = "number")]
+        updated_at: i64,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -1681,4 +1690,157 @@ pub struct HostCheck {
     pub version: Option<String>,
     /// Why the host could not be reached.
     pub message: Option<String>,
+}
+
+// --- Antigravity CLI Swarm ---------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmSummary {
+    pub session_id: String,
+    pub swarm_id: String,
+    pub title: String,
+    pub goal: Option<String>,
+    pub backend: Option<String>,
+    pub created_at: Option<String>,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+    pub member_count: u32,
+    pub active_count: u32,
+    pub message_count: u32,
+    #[ts(type = "number")]
+    pub last_seq: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmListResult {
+    pub swarms: Vec<SwarmSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct SwarmGetParams {
+    /// Raw Antigravity CLI conversation UUID or `antigravity:<uuid>` thread id.
+    pub session_id: String,
+    /// Only return board messages with `seq > afterSeq`.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub after_seq: Option<u64>,
+    /// Maximum number of messages to return (from the tail when `afterSeq` is omitted).
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmMember {
+    pub name: String,
+    pub conversation_id: Option<String>,
+    pub role: String,
+    pub phase: Option<String>,
+    pub desired_state: Option<String>,
+    pub model: Option<String>,
+    pub desired_model: Option<String>,
+    pub applied_model: Option<String>,
+    pub workspace_mode: Option<String>,
+    pub wake_mode: Option<String>,
+    #[ts(type = "number | null")]
+    pub wait_since: Option<u64>,
+    #[ts(type = "number | null")]
+    pub last_read_seq: Option<u64>,
+    pub killed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmPlanGroup {
+    pub name: String,
+    pub status: Option<String>,
+    pub owner: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmMessage {
+    #[ts(type = "number")]
+    pub seq: u64,
+    pub agent: String,
+    pub text: String,
+    pub time: Option<String>,
+    pub kind: Option<String>,
+    pub request_id: Option<String>,
+    pub mentions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmArtifact {
+    pub name: String,
+    pub rel_path: String,
+    pub kind: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmSnapshot {
+    pub exists: bool,
+    pub session_id: String,
+    pub swarm_id: Option<String>,
+    pub title: Option<String>,
+    pub backend: Option<String>,
+    pub created_at: Option<String>,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+    pub goal: Option<String>,
+    pub groups: Vec<SwarmPlanGroup>,
+    pub raw_plan: Option<Value>,
+    pub members: Vec<SwarmMember>,
+    pub messages: Vec<SwarmMessage>,
+    #[ts(type = "number")]
+    pub last_seq: u64,
+    pub total_messages: u32,
+    pub artifacts: Vec<SwarmArtifact>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmArtifactParams {
+    pub session_id: String,
+    pub rel_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SwarmArtifactResult {
+    pub rel_path: String,
+    pub mime: String,
+    pub text: Option<String>,
+    pub base64: Option<String>,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct SwarmWatchParams {
+    /// Session to watch for live `swarm.updated` events (`null` stops watching).
+    #[serde(default)]
+    pub session_id: Option<String>,
 }

@@ -220,6 +220,32 @@ impl Connection {
         self.call_ordered(method, params, |_| {}).await
     }
 
+    pub async fn call_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Reply {
+        let (sender, receiver) = oneshot::channel();
+        let id = self.reserve(Box::new(move |reply| {
+            let _ = sender.send(reply);
+        }))?;
+        let pending = Pending(self, id);
+        let result = tokio::time::timeout(timeout, async {
+            self.write(json!({ "id": id, "method": method, "params": params }))
+                .await?;
+            receiver.await.map_err(|_| Error::Closed)?
+        })
+        .await;
+        drop(pending);
+        result.map_err(|_| {
+            Error::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("ACP {method} timed out"),
+            ))
+        })?
+    }
+
     pub async fn call_ordered(
         &self,
         method: &str,

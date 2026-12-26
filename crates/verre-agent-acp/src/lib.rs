@@ -126,6 +126,8 @@ pub(crate) struct Capabilities {
     fork: bool,
     fork_point: Option<ForkPointProtocol>,
     quota: Option<(Arc<quota::QuotaReader>, SpawnSpec)>,
+    delete_cleanup: Option<(DeleteCommand, SpawnSpec)>,
+    unused: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 impl AcpAgent {
@@ -356,6 +358,11 @@ impl AcpAgent {
                 fork,
                 fork_point,
                 quota: self.quota.clone().zip(self.resolved_spec().ok()),
+                delete_cleanup: self.delete_command.zip(self.resolved_spec().ok()),
+                unused: self
+                    .delete_command
+                    .is_some()
+                    .then(|| Arc::clone(&self.unused)),
             },
             methods: array(&initial["authMethods"])
                 .filter_map(|method| {
@@ -899,8 +906,8 @@ impl Agent for AcpAgent {
                         at_turn: caps.fork_point.is_some(),
                     },
                     history_edit: self.history_edit_capabilities(),
-                    side_question: false,
-                    side_question_history: false,
+                    side_question: caps.fork,
+                    side_question_history: caps.fork,
                     mention_targets: false,
                     session_management: self.session_management(Some(caps)),
                 };

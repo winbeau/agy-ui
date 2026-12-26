@@ -13,3 +13,6 @@ serde_json.workspace = true
 verre-agent-api = { path = "../verre-agent-api" }
 verre-proto = { path = "../verre-proto" }
 verre-store-sqlite = { path = "../verre-store-sqlite" }
+
+[dev-dependencies]
+tempfile = "3"

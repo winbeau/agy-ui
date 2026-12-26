@@ -462,6 +462,13 @@ async fn call(
             core.thread(&params.thread_id).await?.clear_side_answers();
             empty()
         }
+        "swarm.list" => output(core.swarm_list().await?),
+        "swarm.get" => output(core.swarm_get(parse(params)?).await?),
+        "swarm.readArtifact" => output(core.swarm_read_artifact(parse(params)?).await?),
+        "swarm.watch" => {
+            core.swarm_watch(parse(params)?)?;
+            empty()
+        }
         "threads.send" => {
             let mut params: ThreadSendParams = parse(params)?;
             let recover_only = params.recover_only.unwrap_or_default();

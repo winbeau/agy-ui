@@ -73,7 +73,7 @@ export const agents: AgentInfo[] = [
       ],
       account: null,
     },
-    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false, resumeCommand: ["agy", "--conversation", "{id}"] } },
+    capabilities: { imageInput: true, midTurnInput: true, resume: true, listSessions: true, fork: { whole: true, atTurn: true }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: true, sideQuestionHistory: true, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false, resumeCommand: ["agy", "--conversation", "{id}"] } },
     error: null,
     rateLimits: [
       { label: "Gemini Models (7d)", usedPercent: 27, resetsAt: now + 5 * DAY },

@@ -752,6 +752,7 @@ function handleEvent(event: ServerEvent) {
       updateProgressed("device", event.data);
       break;
     case "index.progress":
+    case "swarm.updated":
       break;
     case "app.resync":
       void loadLists().catch((error) => toast.error(errorMessage(error)));

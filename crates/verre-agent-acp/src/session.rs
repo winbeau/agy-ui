@@ -60,8 +60,12 @@ pub(crate) struct AcpSession {
     steering: bool,
     kiro_steering: bool,
     pub can_close: bool,
+    can_fork: bool,
+    can_delete: bool,
     /// The agent's own quota command, read again after each turn.
     quota: Option<(Arc<crate::quota::QuotaReader>, SpawnSpec)>,
+    delete_cleanup: Option<(crate::DeleteCommand, SpawnSpec)>,
+    unused: Option<Arc<Mutex<Vec<String>>>>,
     outbound: AsyncMutex<()>,
     responses: AsyncMutex<()>,
     state: Mutex<State>,
@@ -177,7 +181,11 @@ impl AcpSession {
             steering: capabilities.steering,
             kiro_steering: capabilities.kiro_steering,
             can_close: capabilities.close,
+            can_fork: capabilities.fork,
+            can_delete: capabilities.delete,
             quota: capabilities.quota.clone(),
+            delete_cleanup: capabilities.delete_cleanup.clone(),
+            unused: capabilities.unused.clone(),
             outbound: AsyncMutex::new(()),
             responses: AsyncMutex::new(()),
             initial_options: OnceLock::new(),
@@ -1114,6 +1122,161 @@ impl Session for AcpSession {
             .map_err(|error| AgentError::new(ErrorCode::Internal, error.to_string()))?
     }
 
+    async fn side_question(
+        &self,
+        question: &str,
+        earlier: &[verre_proto::SideAnswer],
+    ) -> Result<String> {
+        {
+            let state = self.state.lock().unwrap();
+            state.ensure_open()?;
+        }
+        if !self.can_fork {
+            return Err(AgentError::new(
+                ErrorCode::BadRequest,
+                "This ACP agent does not support session forking for side questions (/btw)",
+            ));
+        }
+
+        // Fork the conversation cleanly so `/btw` sees full context without interrupting
+        // or polluting the main thread.
+        let fork_params = json!({
+            "sessionId": self.id,
+            "cwd": self.cwd,
+            "mcpServers": [],
+        });
+        let (fork_id, fork_session, mut rx) = {
+            let _lifecycle = self.connection.lifecycle.lock().await;
+            let _capture = self.connection.capture_new();
+            let result = self
+                .connection
+                .call_with_timeout("session/fork", fork_params, Duration::from_secs(60))
+                .await
+                .map_err(agent_error)?;
+            let fork_id = string(&result, "sessionId").ok_or_else(|| {
+                AgentError::new(ErrorCode::Internal, "ACP session/fork omitted sessionId")
+            })?;
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let caps = crate::Capabilities {
+                image: self.image,
+                steering: false,
+                kiro_steering: false,
+                kiro_presets: false,
+                load: false,
+                resume: false,
+                list: false,
+                close: self.can_close,
+                delete: self.can_delete,
+                fork: false,
+                fork_point: None,
+                quota: None,
+                delete_cleanup: None,
+                unused: None,
+            };
+            let fork_session = AcpSession::new(
+                Arc::clone(&self.connection),
+                fork_id.clone(),
+                self.cwd.clone(),
+                &caps,
+                Some(tx),
+                false,
+            );
+            fork_session.initialize(&result);
+            self.connection.register(&fork_id, &fork_session)?;
+            (fork_id, fork_session, rx)
+        };
+
+        // Drain events from the ephemeral fork and collect its final assistant text.
+        // Auto-cancel any permission prompt so `/btw` stays strictly non-mutating.
+        let collector_session = Arc::clone(&fork_session);
+        let collector = tokio::spawn(async move {
+            let mut order: Vec<String> = Vec::new();
+            let mut chunks: HashMap<String, String> = HashMap::new();
+            while let Some(event) = rx.recv().await {
+                if let SessionEvent::Item(draft) = event {
+                    match draft.kind {
+                        ItemKind::AgentMessage { text, .. } => {
+                            if !chunks.contains_key(&draft.id) {
+                                order.push(draft.id.clone());
+                            }
+                            chunks.insert(draft.id, text);
+                        }
+                        ItemKind::Request(req) if req.resolution.is_none() => {
+                            let s = Arc::clone(&collector_session);
+                            let req_id = req.request_id.clone();
+                            tokio::spawn(async move {
+                                let _ = s.respond_pending(&req_id, RequestResolution::Cancelled).await;
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            order
+                .into_iter()
+                .filter_map(|id| chunks.remove(&id))
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        });
+
+        let prompt_text = format_side_question_prompt(question, earlier);
+        let prompt_result = self
+            .connection
+            .call_with_timeout(
+                "session/prompt",
+                json!({
+                    "sessionId": fork_id,
+                    "prompt": [{ "type": "text", "text": prompt_text }],
+                }),
+                Duration::from_secs(180),
+            )
+            .await
+            .map_err(agent_error);
+
+        // Always close, unregister, and remove the ephemeral fork so it never clutters history.
+        if self.can_close {
+            let _ = self
+                .connection
+                .call("session/close", json!({ "sessionId": fork_id }))
+                .await;
+        }
+        self.connection.unregister(&fork_id);
+        fork_session.closed(None);
+        drop(fork_session);
+
+        let collected = collector.await.unwrap_or_default();
+
+        if self.can_delete {
+            let conn = Arc::clone(&self.connection);
+            let id = fork_id.clone();
+            tokio::spawn(async move {
+                let _ = conn.call("session/delete", json!({ "sessionId": id })).await;
+            });
+        } else if let Some((cmd, spec)) = self.delete_cleanup.clone() {
+            let unused = self.unused.clone();
+            let id = fork_id.clone();
+            tokio::spawn(async move {
+                if cmd.run(&spec, &[id.clone()]).await.is_err() {
+                    if let Some(unused) = unused {
+                        unused.lock().unwrap().push(id);
+                    }
+                }
+            });
+        }
+
+        prompt_result?;
+        let trimmed = collected.trim().to_owned();
+        if trimmed.is_empty() {
+            return Err(AgentError::new(
+                ErrorCode::Internal,
+                "Antigravity gave no text answer to the side question",
+            ));
+        }
+        Ok(trimmed)
+    }
+
     async fn detach(&self) {
         let _lifecycle = self.connection.lifecycle.lock().await;
         let _outbound = self.outbound.lock().await;
@@ -1147,6 +1310,29 @@ impl Session for AcpSession {
     fn background_processes(&self) -> usize {
         self.connection.background_processes()
     }
+}
+
+fn format_side_question_prompt(question: &str, earlier: &[verre_proto::SideAnswer]) -> String {
+    let mut prompt = String::from(
+        "[Side Question (/btw)]\n\
+         Answer the user's side question directly and concisely based on the conversation so far \
+         (and read-only workspace inspection if needed). \
+         Do NOT edit files, modify external state, spawn subagents, or start background tasks. \
+         This reply appears in a side panel and is not added to the main conversation.\n",
+    );
+    if !earlier.is_empty() {
+        prompt.push_str("\nPrevious side questions in this panel:\n");
+        for item in earlier {
+            prompt.push_str("\nQ: ");
+            prompt.push_str(item.question.trim());
+            prompt.push_str("\nA: ");
+            prompt.push_str(item.answer.trim());
+            prompt.push('\n');
+        }
+    }
+    prompt.push_str("\nSide Question: ");
+    prompt.push_str(question.trim());
+    prompt
 }
 
 fn steering_id(reply: &Value) -> Option<&str> {

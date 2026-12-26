@@ -20,6 +20,7 @@ use crate::wire::{timestamp_ms, Msg};
 pub mod steps;
 #[cfg(test)]
 mod store_tests;
+pub mod swarm;
 mod util;
 pub mod wire;
 

@@ -985,6 +985,32 @@ export class MockTransport implements Transport {
       this.threadEvent(threadId, { type: "side_answers", answers: [] });
       return {};
     },
+    "swarm.list": () => ({ swarms: [] }),
+    "swarm.get": ({ sessionId }) => ({
+      exists: false,
+      sessionId,
+      swarmId: null,
+      title: null,
+      backend: null,
+      createdAt: null,
+      updatedAt: 0,
+      goal: null,
+      groups: [],
+      rawPlan: null,
+      members: [],
+      messages: [],
+      lastSeq: 0,
+      totalMessages: 0,
+      artifacts: [],
+    }),
+    "swarm.readArtifact": ({ relPath }) => ({
+      relPath,
+      mime: "text/plain",
+      text: "",
+      base64: null,
+      sizeBytes: 0,
+    }),
+    "swarm.watch": () => ({}),
     "threads.rewindFiles": (params) => {
       const thread = this.thread(params.threadId);
       if (!thread.items.some((item) => item.id === params.userMessageId && item.type === "user_message"))

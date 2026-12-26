@@ -22,6 +22,7 @@ pub mod server;
 pub mod service;
 mod sessions;
 pub mod storage;
+mod swarm;
 pub mod updater;
 mod voice;
 pub mod workspace;

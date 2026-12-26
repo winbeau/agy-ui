@@ -63,6 +63,7 @@ pub struct Core {
     /// When cached options were last checked against their agent, by `option_key`.
     options_checked: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     pub(crate) updates: crate::updater::Updates,
+    pub(crate) swarm_watcher: crate::swarm::SwarmWatcher,
     pub home: Home,
 }
 
@@ -141,6 +142,7 @@ impl Core {
             agent_config_epochs: Default::default(),
             options_checked: Default::default(),
             updates: Default::default(),
+            swarm_watcher: Default::default(),
         })
     }
 

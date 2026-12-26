@@ -11,4 +11,4 @@ export type ServerEvent = { "event": "app.resync", "data": Record<symbol, never>
 /**
  * The saved host the thread lives on; missing for a thread of this machine.
  */
-hostId?: string, } } | { "event": "hosts.updated", "data": { hosts: Array<SavedHost>, } } | { "event": "voice.progress", "data": { stage: string, downloadedBytes: number, totalBytes: number, done: boolean, error: string | null, } } | { "event": "update.progress", "data": { stage: string, downloadedBytes: number, totalBytes: number | null, done: boolean, error: string | null, } };
+hostId?: string, } } | { "event": "hosts.updated", "data": { hosts: Array<SavedHost>, } } | { "event": "voice.progress", "data": { stage: string, downloadedBytes: number, totalBytes: number, done: boolean, error: string | null, } } | { "event": "update.progress", "data": { stage: string, downloadedBytes: number, totalBytes: number | null, done: boolean, error: string | null, } } | { "event": "swarm.updated", "data": { sessionId: string, lastSeq: number, updatedAt: number, } };

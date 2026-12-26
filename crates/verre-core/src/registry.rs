@@ -88,10 +88,7 @@ impl Registry {
         if let Some(home) = std::env::home_dir() {
             registry.history_paths.insert(
                 "antigravity".into(),
-                vec![
-                    home.join(".gemini/antigravity"),
-                    home.join(".gemini/antigravity-cli"),
-                ],
+                antigravity::configured_roots(&home),
             );
         }
         #[cfg(feature = "acp")]

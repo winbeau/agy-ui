@@ -386,6 +386,7 @@ fn is_recoverable_by_resync(event: &verre_proto::rpc::ServerEvent) -> bool {
             | ServerEvent::AgentOptionsChanged { .. }
             | ServerEvent::ProjectsUpdated { .. }
             | ServerEvent::IndexProgress { .. }
+            | ServerEvent::SwarmUpdated { .. }
     )
 }
 
@@ -404,6 +405,9 @@ fn is_priority_method(method: &str) -> bool {
             | "settings.get"
             | "voice.status"
             | "remote.revokeDevice"
+            | "swarm.list"
+            | "swarm.get"
+            | "swarm.watch"
     )
 }
 

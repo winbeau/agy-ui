@@ -14,21 +14,42 @@ use verre_store_antigravity::{ListCache, Store};
 
 use crate::{bad_request, internal};
 
+pub(crate) fn include_desktop_store() -> bool {
+    std::env::var("VERRE_INCLUDE_ANTIGRAVITY_DESKTOP")
+        .ok()
+        .is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+}
+
+pub(crate) fn configured_roots(home: &Path) -> Vec<PathBuf> {
+    let gemini = home.join(".gemini");
+    if include_desktop_store() {
+        vec![gemini.join("antigravity"), gemini.join("antigravity-cli")]
+    } else {
+        vec![gemini.join("antigravity-cli")]
+    }
+}
+
 pub(crate) struct Antigravity {
     acp: AcpAgent,
-    roots: [PathBuf; 2],
+    roots: Vec<PathBuf>,
     acp_records: Mutex<Vec<SessionRecord>>,
-    caches: Arc<[Mutex<ListCache>; 2]>,
+    caches: Arc<Vec<Mutex<ListCache>>>,
 }
 
 impl Antigravity {
     pub(crate) fn new(acp: AcpAgent, home: PathBuf) -> Self {
-        let gemini = home.join(".gemini");
+        let roots = configured_roots(&home);
+        let caches = Arc::new((0..roots.len()).map(|_| Mutex::default()).collect());
         Self {
             acp,
-            roots: [gemini.join("antigravity"), gemini.join("antigravity-cli")],
+            roots,
             acp_records: Mutex::default(),
-            caches: Arc::default(),
+            caches,
         }
     }
 
@@ -56,9 +77,11 @@ impl Antigravity {
         let roots = self.roots.clone();
         let caches = self.caches.clone();
         let disk = tokio::task::spawn_blocking(move || {
-            [0, 1].map(|index| {
-                Store::open(&roots[index]).list_cached(&mut caches[index].lock().unwrap())
-            })
+            (0..roots.len())
+                .map(|index| {
+                    Store::open(&roots[index]).list_cached(&mut caches[index].lock().unwrap())
+                })
+                .collect::<Vec<_>>()
         });
         let acp = if use_acp {
             self.acp_list().await
