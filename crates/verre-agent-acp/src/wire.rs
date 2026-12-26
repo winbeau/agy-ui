@@ -220,12 +220,7 @@ impl Connection {
         self.call_ordered(method, params, |_| {}).await
     }
 
-    pub async fn call_with_timeout(
-        &self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Reply {
+    pub async fn call_with_timeout(&self, method: &str, params: Value, timeout: Duration) -> Reply {
         let (sender, receiver) = oneshot::channel();
         let id = self.reserve(Box::new(move |reply| {
             let _ = sender.send(reply);

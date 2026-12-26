@@ -13,26 +13,26 @@ The core owns its data directory exclusively. The on-disk SQLite index uses a WA
                 +----------- verre-core --------+        one Rust process
                 |  server      (axum, embedded UI, auth, pairing)
                 |  sessions    (live threads, event log, subscriptions, idle release)
-                |  adapters    claude | codex | acp (22 built-in presets + custom ACP)
+                |  adapters    claude | codex | acp (Antigravity; others with `other-agents`)
                 |  history     read-only readers of each agent's own store
                 |  links       parent/child sessions across agents
-                |  index       ~/.verre/index.db (SQLite + FTS5)
+                |  index       ~/.agy-ui/index.db (SQLite + FTS5)
                 +-------------------------------+
                      | stdio (JSON lines), one child process tree, job object / process group
         claude -p (stream-json)   codex app-server   agy/devin/kiro-cli/dsh/codebuddy/... (acp)
 ```
 
-The desktop app and `verre serve` are the same core. The Tauri shell only creates a window that loads the core's local URL, a tray icon and single-instance handling. The UI is identical in the window and in a remote browser.
+The desktop app and `agy-ui serve` are the same core. The Tauri shell only creates a window that loads the core's local URL, a tray icon and single-instance handling. The UI is identical in the window and in a remote browser.
 
 The desktop window can show one other host at a time (`?host=<id>`). The page is still the local one; the local core relays that host's WebSocket and files under `/api/hosts/<id>/`, signed in as an ordinary paired device. Switching hosts reloads the page, so state from two hosts never mixes. A second light connection to each host not shown supplies its alerts and status. See `server/hosts.rs` and `apps/web/src/state/hosts.ts`.
 
 ## Data directory
 
-Verre writes under `~/.verre` (`VERRE_HOME` overrides), and in the quick chat and voice folders the user may choose instead in **Settings → Storage**:
+Verre writes under `~/.agy-ui` (`AGY_UI_HOME` overrides), and in the quick chat and voice folders the user may choose instead in **Settings → Storage**:
 
-- `core.lock`: an operating system lock held for the lifetime of the core. Each data directory has one owner. To run a desktop or CLI build alongside another core, give each a different `VERRE_HOME`.
+- `core.lock`: an operating system lock held for the lifetime of the core. Each data directory has one owner. To run a desktop or CLI build alongside another core, give each a different `AGY_UI_HOME`.
 - `config.json`: `Settings` from `verre-proto`.
-- `state.json`: local bootstrap token, session token hashes, paired devices and their push subscriptions, the push signing key, per-device preferences, thread and project overlays, cached agent options, official rate-limit snapshots, the folders chosen in Settings → Storage (`locations`), the other hosts saved on this computer with its session for each (`hosts`, at most 16), the port of the running core for `verre pair` (`port`), the version automatic updates last tried (`updateTried`), the desktop window's last position, size and maximized state (`window`), and, while an update restarts Verre, what to bring back afterwards (`restart`).
+- `state.json`: local bootstrap token, session token hashes, paired devices and their push subscriptions, the push signing key, per-device preferences, thread and project overlays, cached agent options, official rate-limit snapshots, the folders chosen in Settings → Storage (`locations`), the other hosts saved on this computer with its session for each (`hosts`, at most 16), the port of the running core for `agy-ui pair` (`port`), the version automatic updates last tried (`updateTried`), the desktop window's last position, size and maximized state (`window`), and, while an update restarts Verre, what to bring back afterwards (`restart`).
 - `index.db`: thread index and full-text search. Disposable; rebuilt from the agents' stores. Hourly upkeep rebuilds the file when at least 64 MiB and a quarter of it are free pages. When it cannot open, the core runs on an in-memory index and reports why in `AppInfo.indexError`.
 - `raw/<sha256(thread-id)>.jsonl`: wire log of each session attached in Verre (4 MiB per-session ring cap preserving the launch/handshake prefix; `spawn` env values and Codex `config/read` replies redacted). Hourly upkeep keeps the files changed in the last 7 days within 32 MiB, newest first; `storage.clearDiagnostics` removes them all. A session's log, title, archive and pin overlays go when an authoritative listing of its agent no longer has it.
 - `attachments/<sha256(device)>/<id>`: images attached to drafts. A message refers to them by id and the core puts the image in before the agent sees it, so WebSocket messages stay small and drafts keep their images across restarts. The client drops an image once it is sent or removed from its draft. Hourly upkeep removes the rest after 14 days and those of unpaired devices, and the folder is held to 256 MiB, oldest out first.
@@ -132,7 +132,7 @@ The history readers produce `ThreadSummary` rows for the index and items on dema
 
 Foreign SQLite readers take no write or exclusive locks and create no files. A WAL database is read with `mode=ro`, using a shared read mark for the duration of one short batch in the Antigravity store. An unavailable WAL is retried on a subsequent scan. A database without a WAL can be opened with `immutable=1`. The index stores summaries and searchable text only and can be deleted at any time. A file watcher keeps threads that are being written by other apps fresh. Watching must not keep files locked on Windows.
 
-The core opens `index.db` before serving requests. One worker per agent lists metadata and reads changed transcripts one at a time. The native mark and successfully indexed mark are separate, so interrupted work resumes without listing again. The indexed mark records the transcript's own file when there is one, so a rewritten summary or title updates the sidebar row without re-reading the transcript. A transcript that fails to index is retried when its file changes or the user refreshes. Devin's local snapshot supports browsing and indexing while another process holds the native session or before ACP sign-in. It dates each session by its last message, because Devin also moves the session's activity time when an idle session is released. Resuming still requires ACP sign-in and the native session lock.
+The core opens `index.db` before serving requests. One worker per agent lists metadata and reads changed transcripts one at a time. The native mark and successfully indexed mark are separate, so interrupted work resumes without listing again. The indexed mark records the transcript's own file when there is one, so a rewritten summary or title updates the sidebar row without re-reading the transcript. A transcript that fails to index is retried when its file changes or the user refreshes. Devin's local snapshot supports browsing and indexing while another process holds the native session or before ACP sign-in. It dates each session by its last message, because Devin also moves the session's activity time when an idle session is released. Resuming still requires ACP sign-in and the native session lock. A conversation that keeps growing is listed as it changes, but its text and links are indexed again only after 30 seconds without a change, and every five minutes while it never pauses; a view that is open follows every step. Calls that did not change are not matched again, and new ones only against the threads they can have started. Sessions Verre opens for itself (the branch that answers a side question, readers of options) are announced by the adapter before the agent creates them and never enter the index.
 
 Asking an agent for its sessions can launch it, and agents write their own logs and caches when they start, so the workers keep protocol calls rare:
 
@@ -142,7 +142,7 @@ Asking an agent for its sessions can launch it, and agents write their own logs 
 - An ACP agent that lists a session without a title gets the first line of its preview, else the title Verre already knows (from the first message of a session started in Verre), else "Untitled conversation". Opening a session the agent cannot replay shows a notice in place of the history; the search index keeps what it already holds for it. A session the agent cannot find when asked to continue it becomes read-only until Verre restarts.
 - An agent whose binary is missing is never asked; sessions it left on disk are still read, and a refresh looks for the binary again. A failing agent is retried with a delay that doubles from one minute to thirty, and the same error is logged once.
 
-`ThreadSource` comes from the agent's own records, with one exception: a session Verre created or forked is remembered in `~/.verre/state.json` and keeps `ThreadSource::Verre` after the agent's store reports how it was launched (for example Claude's `sdk-cli` entrypoint). A Verre session is never internal. Internal means the native record says the session was non-interactive or a sub-agent, or that it never had a single step; Verre does not infer it from prompt text, because wrapper conventions belong to the user, not to the product.
+`ThreadSource` comes from the agent's own records, with one exception: a session Verre created or forked is remembered in `~/.agy-ui/state.json` and keeps `ThreadSource::Verre` after the agent's store reports how it was launched (for example Claude's `sdk-cli` entrypoint). A Verre session is never internal. Internal means the native record says the session was non-interactive or a sub-agent, or that it never had a single step; Verre does not infer it from prompt text, because wrapper conventions belong to the user, not to the product.
 
 `updatedAt` is the newest event timestamp recorded in the native session, not the file's modification time. Agents append untimestamped metadata (titles, tool lists, lineage) long after the conversation, so mtime is only a fallback when a record carries no timestamps.
 
@@ -187,18 +187,18 @@ A link sets `ThreadSummary.parent` on the child and adds the child to `ToolCall.
 
 Matching prefers exact evidence, then prompts, then matching directories and execution windows. Known timestamps rule out a child that started before the parent call. Ambiguous matches at the strongest tier stay unlinked unless the native store identifies a parent. Native sub-agent sessions appear under their parents when that relationship is available. Inline sidechains remain timeline items.
 
-`verre threads` lists indexed roots, including archived roots. `verre threads --children-of <id>` lists children. `verre threads --search <phrase>` searches titles and messages. Both leave out automated and internal sessions unless `--include-internal` is given. `verre links` lists the tier and both thread IDs and titles.
+`agy-ui threads` lists indexed roots, including archived roots. `agy-ui threads --children-of <id>` lists children. `agy-ui threads --search <phrase>` searches titles and messages. Both leave out automated and internal sessions unless `--include-internal` is given. `agy-ui links` lists the tier and both thread IDs and titles.
 
 ## Server and remote access
 
 - The server binds `127.0.0.1`. The desktop client can explicitly enable remote access and start Tailscale Serve on HTTPS port `8443` for the machine's Tailscale DNS name. Verre runs a process-scoped Serve entry in the background. Disabling remote access or exiting removes that entry. If the Serve process exits, Core clears its address and pending pairing code, disconnects its clients, and publishes the new status. Verre refuses to take an occupied port `8443`.
-- The host can instead explicitly allow one HTTPS origin served by an independently managed reverse proxy. The proxy forwards HTTP and WebSocket to the same loopback Core instance. A headless host can declare the origin with `verre serve --port … --remote-url …`. See [remote access](remote.md).
+- The host can instead explicitly allow one HTTPS origin served by an independently managed reverse proxy. The proxy forwards HTTP and WebSocket to the same loopback Core instance. A headless host can declare the origin with `agy-ui serve --port … --remote-url …`. See [remote access](remote.md).
 - LAN / private-network access enumerates available RFC 1918 IPv4 interfaces plus recognized VPN overlay interfaces in `100.64.0.0/10` (such as Tailscale and ZeroTier) on the host and binds a second listener on the chosen interface (or the preferred default-route LAN interface when omitted, same port when free), serving the same app over plain HTTP. Public, unspecified (`0.0.0.0`), link-local, loopback, and unrecognized carrier CGNAT addresses are never exposed. Requests on it are classified by the listener, never by `Host`: they must name that exact address, accept only an `http` origin, never reach local token exchange, and use the TCP peer for pairing limits (`X-Forwarded-For` is ignored). Stopping LAN access closes the listener and its sockets.
 - With `remoteResume` on, the server restarts the method kept in `state.json` (`remote`, cleared when the user stops remote access) at launch, retrying for about a minute while Tailscale or the network comes up; the last failure is reported as `resumeError`.
 - All HTTP routes and WebSocket upgrades check `Host` and any supplied `Origin`. The active remote authority must match the configured proxy or Verre's active Serve entry. Only the loopback origin supports local token exchange. Stopping remote access or switching its origin clears the pairing code and disconnects sockets on the old origin.
 - The desktop exchanges its bootstrap token for a local session token. Remote devices exchange a single-use, 10-minute code for a paired session token. Global and per-peer budgets apply to each pairing code. The core stores session hashes and validates the supplied token in `app.hello` or the HTTP bearer header. WebSockets must authenticate within four seconds. Disabling remote access or revoking a device closes its remote sockets. The local client can revoke its issued session tokens through `remote.revokeDevice` with device ID `local`.
 - HTTP endpoints: `GET /api/health`, `POST /api/auth/local`, `POST /api/auth/pair`, `GET /api/ws`, the `/api/hosts/<id>/` relay, and the static UI with SPA fallback. Everything else goes over the WebSocket (see `docs/API.md`).
-- The UI is embedded in the binary from `apps/web/dist`. In development `VERRE_WEB_DIR` serves it from disk, and the Vite dev server proxies `/api` to the core.
+- The UI is embedded in the binary from `apps/web/dist`. In development `AGY_UI_WEB_DIR` serves it from disk, and the Vite dev server proxies `/api` to the core.
 
 ## Updates
 
@@ -209,15 +209,15 @@ Matching prefers exact evidence, then prompts, then matching directories and exe
 ## Verifiable cleanliness
 
 1. **Raw view.** `threads.raw` returns the wire log, including the command line and the names of environment overrides used to start the agent. Environment override values are masked.
-2. **Footprint test.** An integration test runs full sessions against fake agents with `HOME`/`USERPROFILE` pointed at a temp directory, snapshots the tree before and after, and fails on any change outside `.verre` that the fake agent did not make itself.
+2. **Footprint test.** An integration test runs full sessions against fake agents with `HOME`/`USERPROFILE` pointed at a temp directory, snapshots the tree before and after, and fails on any change outside `.agy-ui` that the fake agent did not make itself.
 3. **No-injection test.** For every adapter, a test sends a prompt through a fake agent and asserts that the user text arrives byte-for-byte and that no system prompt, instruction, tool or MCP field is present in any outgoing message.
 4. **Orphan test.** Start agents, kill the core hard, assert no child survives.
 
 ## Milestones
 
-- **M0** core skeleton, three adapters, `verre probe <agent>` (new session, one prompt, streaming, one permission round-trip, resume by id) with wire logs.
+- **M0** core skeleton, three adapters, `agy-ui probe <agent>` (new session, one prompt, streaming, one permission round-trip, resume by id) with wire logs.
 - **M1** server + UI + desktop shell on Windows: new and continued threads for all four agents.
 - **M2** history for all four agents, filters, full-text search.
 - **M3** links between agents, live child sessions.
 - **M4** remote access: pairing, `tailscale serve`, phone layout, reconnect.
-- **M5** macOS and Linux builds, installers, `verre serve`, docs.
+- **M5** macOS and Linux builds, installers, `agy-ui serve`, docs.

@@ -8,6 +8,7 @@ use std::{
 };
 
 use rusqlite::{params, Connection};
+use verre_agent_api::SIDE_QUESTION_MARK;
 use verre_proto::{
     ContentBlock, ItemKind, NoticeLevel, ThreadSource, ToolContent, ToolKind, ToolStatus,
 };
@@ -954,4 +955,58 @@ fn a_session_opened_and_never_used_is_listed_with_automated_runs() {
         !by_id("gggg-7").internal,
         "it has steps, even without a name"
     );
+}
+
+#[test]
+fn branches_of_side_questions_are_left_out() {
+    let tmp = TempDir::new("side");
+    let root = tmp.0.join("antigravity-cli");
+    let conversations = root.join("conversations");
+    fs::create_dir_all(&conversations).unwrap();
+    let row = |id, title| {
+        (
+            id,
+            title,
+            "Count the lines",
+            "2026-12-26 10:15:00+00:00",
+            r#"["file:///w"]"#,
+            "",
+            Vec::new(),
+        )
+    };
+    create_summaries(
+        &root,
+        &[
+            row("aaaa-1", "Count lines"),
+            row("bbbb-2", ""),
+            row("cccc-3", "Count lines"),
+        ],
+        &[],
+    );
+    let question = format!("{SIDE_QUESTION_MARK}\nAnswer directly.\n\nSide Question: Why?");
+    let first = || user_step(0, "Count the lines");
+    // The user may well write about side questions; only a message that starts like one counts.
+    let quoting = user_step(4, &format!("What does {SIDE_QUESTION_MARK} mean?"));
+    drop(create_conversation(
+        &conversations.join("aaaa-1.db"),
+        None,
+        &[first(), quoting],
+    ));
+    for id in ["bbbb-2", "cccc-3"] {
+        drop(create_conversation(
+            &conversations.join(format!("{id}.db")),
+            None,
+            &[first(), user_step(4, &question)],
+        ));
+    }
+
+    let mut cache = ListCache::default();
+    for _ in 0..2 {
+        let listed = Store::open(&root).list_cached(&mut cache).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].0.native_id, "aaaa-1");
+        let mut branches = cache.side_branches().to_vec();
+        branches.sort_unstable();
+        assert_eq!(branches, ["bbbb-2", "cccc-3"]);
+    }
 }

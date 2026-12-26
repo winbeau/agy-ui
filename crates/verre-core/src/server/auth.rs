@@ -469,7 +469,7 @@ impl Auth {
                 .lock()
                 .unwrap()
                 .clone()
-                .ok_or_else(|| bad_request("Verre is not serving"))?;
+                .ok_or_else(|| bad_request("AgyUI is not serving"))?;
             let next = LanServer::start(
                 router,
                 state.address.port(),
@@ -775,7 +775,7 @@ pub(super) struct PairingRequest {
     manage_host: bool,
 }
 
-/// Issues a pairing code to `verre pair`, which reads the local token from the data folder.
+/// Issues a pairing code to `agy-ui pair`, which reads the local token from the data folder.
 pub(super) async fn pairing(
     State(state): State<std::sync::Arc<HttpState>>,
     axum::Extension(host): axum::Extension<RequestHost>,
@@ -799,7 +799,7 @@ pub(super) async fn pairing(
     }
 }
 
-/// Asks the core running on this machine for a pairing code, for `verre pair`.
+/// Asks the core running on this machine for a pairing code, for `agy-ui pair`.
 pub(super) async fn request_pairing(port: u16, token: &str, manage_host: bool) -> Result<Pairing> {
     let response = reqwest::Client::builder()
         .no_proxy()
@@ -810,14 +810,14 @@ pub(super) async fn request_pairing(port: u16, token: &str, manage_host: bool) -
         .json(&json!({"token": token, "manageHost": manage_host}))
         .send()
         .await
-        .map_err(|error| crate::internal(format!("Could not reach Verre: {error}")))?;
+        .map_err(|error| crate::internal(format!("Could not reach AgyUI: {error}")))?;
     match response.status() {
         StatusCode::OK => response.json().await.map_err(crate::internal),
         StatusCode::BAD_REQUEST => {
             Err(bad_request(response.text().await.map_err(crate::internal)?))
         }
         StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => Err(bad_request(
-            "The running Verre is older than this command. Restart it first.",
+            "The running AgyUI is older than this command. Restart it first.",
         )),
         status => Err(crate::internal(format!("HTTP {}", status.as_u16()))),
     }
@@ -1038,7 +1038,7 @@ mod tests {
     #[test]
     fn pairing_limits_each_peer_and_all_peers_until_local_reissue() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let auth = Auth::new();
         auth.enable_remote_proxy("https://verre.example.test")
             .unwrap();

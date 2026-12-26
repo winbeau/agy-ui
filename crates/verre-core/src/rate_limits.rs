@@ -1,4 +1,4 @@
-//! An optional rate-limit feed another local tool writes to `<VERRE_HOME>/rate-limits.json`.
+//! An optional rate-limit feed another local tool writes to `<AGY_UI_HOME>/rate-limits.json`.
 //! Verre only reads that file; it never fetches quota with an agent's credentials itself.
 
 use std::{

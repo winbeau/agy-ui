@@ -9,8 +9,8 @@ use std::{
 use serde_json::{json, Value};
 use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 use verre_agent_api::{
-    async_trait, process::Process, Agent, AgentError, AgentOptions, EventSink, Result, Session,
-    SessionPage, SessionWatch, StartRequest, Transcript, WireLog,
+    async_trait, process::Process, Agent, AgentError, AgentOptions, EventSink, OwnSessions, Result,
+    Session, SessionPage, SessionWatch, StartRequest, Transcript, WireLog,
 };
 use verre_proto::{
     rpc::{AuthenticateResult, ErrorCode},
@@ -19,12 +19,14 @@ use verre_proto::{
 };
 
 pub use commands::DeleteCommand;
+pub use efforts::ModelsCommand;
 pub use mapping::ensure_antigravity_turbo_option;
 pub use quota::QuotaCommand;
 pub use verre_agent_api::process::SpawnSpec;
 
 mod commands;
 mod devin_history;
+mod efforts;
 mod interaction;
 mod kiro_history;
 mod mapping;
@@ -74,11 +76,13 @@ pub struct AcpAgent {
     refused: Mutex<HashSet<String>>,
     previous_method: Option<Arc<Mutex<Option<String>>>>,
     quota: Option<Arc<quota::QuotaReader>>,
+    models: Option<ModelsCommand>,
     delete_command: Option<DeleteCommand>,
     resume_command: Option<Vec<String>>,
     /// Unused sessions Verre opened to read options, deleted with `delete_command` once the
     /// agent process that holds them has stopped.
     unused: Arc<Mutex<Vec<String>>>,
+    own: Arc<OwnSessions>,
 }
 
 struct Runtime {
@@ -88,6 +92,7 @@ struct Runtime {
     prepared: Mutex<Option<(Instant, Arc<AcpSession>)>>,
     auth_probe: OnceCell<()>,
     unused: Option<Arc<Mutex<Vec<String>>>>,
+    own: Arc<OwnSessions>,
     last_used: Mutex<Instant>,
 }
 
@@ -128,6 +133,7 @@ pub(crate) struct Capabilities {
     quota: Option<(Arc<quota::QuotaReader>, SpawnSpec)>,
     delete_cleanup: Option<(DeleteCommand, SpawnSpec)>,
     unused: Option<Arc<Mutex<Vec<String>>>>,
+    own: Arc<OwnSessions>,
 }
 
 impl AcpAgent {
@@ -148,10 +154,17 @@ impl AcpAgent {
             deletes: Mutex::new(None),
             refused: Mutex::default(),
             quota: None,
+            models: None,
             delete_command: None,
             resume_command: None,
             unused: Arc::default(),
+            own: Arc::default(),
         }
+    }
+
+    /// Sessions that exist only for Verre's own use.
+    pub fn own_sessions(&self) -> &Arc<OwnSessions> {
+        &self.own
     }
 
     pub fn with_runtime_scope(mut self, scope: RuntimeScope) -> Self {
@@ -162,6 +175,7 @@ impl AcpAgent {
     pub fn antigravity() -> Self {
         Self::new("antigravity", "Antigravity", standard_spec("agy"))
             .with_quota(QuotaCommand::ANTIGRAVITY)
+            .with_models(ModelsCommand::ANTIGRAVITY)
             .with_delete_command(DeleteCommand::ANTIGRAVITY)
             .with_resume_command(&["agy", "--conversation", "{id}"])
     }
@@ -181,6 +195,12 @@ impl AcpAgent {
     /// The agent reports account quota through its own command; ACP has no quota message.
     pub fn with_quota(mut self, command: QuotaCommand) -> Self {
         self.quota = Some(quota::QuotaReader::new(command));
+        self
+    }
+
+    /// The agent lists its models and their effort levels with its own command.
+    pub fn with_models(mut self, command: ModelsCommand) -> Self {
+        self.models = Some(command);
         self
     }
 
@@ -338,6 +358,7 @@ impl AcpAgent {
                 .delete_command
                 .is_some()
                 .then(|| Arc::clone(&self.unused)),
+            own: Arc::clone(&self.own),
             last_used: Mutex::new(Instant::now()),
             capabilities: Capabilities {
                 image: agent["promptCapabilities"]["image"]
@@ -363,6 +384,7 @@ impl AcpAgent {
                     .delete_command
                     .is_some()
                     .then(|| Arc::clone(&self.unused)),
+                own: Arc::clone(&self.own),
             },
             methods: array(&initial["authMethods"])
                 .filter_map(|method| {
@@ -526,16 +548,7 @@ impl AcpAgent {
         }
         let params = cursor.map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
         let result = runtime.call("session/list", params).await?;
-        let prepared = runtime
-            .prepared
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|(_, session)| session.id.clone());
         let mut sessions = array(&result["sessions"])
-            .filter(|session| {
-                session["sessionId"].as_str() != prepared.as_deref() || prepared.is_none()
-            })
             .filter_map(|session| {
                 mapping::record(
                     &self.id,
@@ -560,6 +573,7 @@ impl AcpAgent {
                     .iter()
                     .any(|session| session["sessionId"].as_str().is_none_or(str::is_empty))
             }),
+            ..Default::default()
         })
     }
 
@@ -758,6 +772,7 @@ impl Runtime {
     }
 
     async fn discard_prepared(&self, session: Arc<AcpSession>) {
+        self.own.add(&session.id);
         self.close_session(&session.id).await;
         if self.capabilities.delete {
             let _ = self
@@ -830,6 +845,15 @@ impl Agent for AcpAgent {
         let reader = self.quota.as_ref()?;
         let spec = self.resolved_spec().ok()?;
         reader.read(&spec, QUOTA_MAX_AGE).await
+    }
+
+    fn lists_model_efforts(&self) -> bool {
+        self.models.is_some()
+    }
+
+    async fn model_efforts(&self) -> Option<BTreeMap<String, Vec<String>>> {
+        let command = self.models?;
+        efforts::read(command, &self.resolved_spec().ok()?).await
     }
 
     async fn info(&self) -> AgentInfo {
@@ -1072,8 +1096,12 @@ impl Agent for AcpAgent {
                     runtime.discard_prepared(session).await;
                 }
                 let permissions = runtime.permission_preset(&cwd, None).await?;
-                self.new_session(&runtime, cwd, None, permissions.as_ref())
-                    .await?
+                let opening = self.own.open();
+                let session = self
+                    .new_session(&runtime, cwd, None, permissions.as_ref())
+                    .await?;
+                opening.done(&session.id);
+                session
             }
         };
         let mut selected = selected.clone();
@@ -1165,6 +1193,7 @@ impl Agent for AcpAgent {
                     sessions,
                     next_cursor: None,
                     incomplete: true,
+                    ..Default::default()
                 }
             }
             _ => {
@@ -1177,6 +1206,7 @@ impl Agent for AcpAgent {
             }
         };
         self.mark_refused(&mut page);
+        self.own.hide(&mut page).await?;
         Ok(page)
     }
 
@@ -1187,6 +1217,7 @@ impl Agent for AcpAgent {
         let mut page = devin_history::list(&self.spec).await?;
         if let Some(page) = &mut page {
             self.mark_refused(page);
+            self.own.hide(page).await?;
         }
         Ok(page)
     }
@@ -1245,6 +1276,7 @@ impl Agent for AcpAgent {
                         && created.elapsed() < PREPARED_TTL
                         && uses_default_permissions =>
                 {
+                    self.own.release(&session.id);
                     session.activate(&Value::Null, sink);
                     (session, true)
                 }

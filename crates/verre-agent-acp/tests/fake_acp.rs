@@ -244,6 +244,10 @@ fn fake(scenario: &str) {
                         json!({"name": "Antigravity ACP Server", "version": "1.5.32"});
                     result["agentCapabilities"]["sessionCapabilities"]["fork"] = json!({});
                 }
+                if scenario == "side-question" {
+                    result["agentCapabilities"]["sessionCapabilities"] =
+                        json!({"list": {}, "fork": {}});
+                }
                 if scenario == "antigravity-old-fork" {
                     result["agentInfo"] =
                         json!({"name": "Antigravity ACP Server", "version": "1.5.25"});
@@ -332,7 +336,14 @@ fn fake(scenario: &str) {
                 }
                 assert!(params.as_object().is_some());
                 let cwd = env::current_dir().unwrap();
-                if scenario == "workspace-echo" {
+                if scenario == "side-question" {
+                    // Everything opened so far, each branch named like its parent.
+                    let sessions: Vec<_> = (1..=session_count)
+                        .flat_map(|n| [format!("new-{n}"), format!("fork-{n}")])
+                        .map(|id| json!({"sessionId":id,"cwd":cwd,"title":"Saved"}))
+                        .collect();
+                    json!({"sessions": sessions})
+                } else if scenario == "workspace-echo" {
                     let pid = std::process::id();
                     if params["cursor"].as_str() == Some("page-2") {
                         json!({"sessions":[{"sessionId":format!("stored-{pid}-p2"),"cwd":cwd,"title":"Saved 2","updatedAt":"2026-11-23T00:00:00.200Z"}]})
@@ -700,6 +711,17 @@ fn fake(scenario: &str) {
                         output(json!({"id":id,"error":{"code":-32603,"message":"Not now"}}));
                         continue;
                     }
+                    "side-parent" if scenario == "side-question" => {
+                        chunk(session, "agent_message_chunk", "ok");
+                    }
+                    question
+                        if scenario == "side-question"
+                            && question.starts_with(verre_agent_api::SIDE_QUESTION_MARK) =>
+                    {
+                        assert_eq!(session, "fork-2");
+                        assert!(question.ends_with("\nSide Question: Why?"), "{question}");
+                        chunk(session, "agent_message_chunk", "because");
+                    }
                     "hello-pi" if scenario == "startup-banner" => {
                         chunk(session, "agent_message_chunk", "Real pi answer.");
                     }
@@ -784,6 +806,8 @@ fn fake(scenario: &str) {
                             json!({"jetbrains": {"air": {"fork": {"messageId": "step-4"}}}})
                         );
                     }
+                    // Slow enough for a listing to start before the id is known.
+                    "side-question" => std::thread::sleep(Duration::from_millis(200)),
                     "antigravity-old-fork" => {
                         assert_eq!(params["sessionId"], "stored");
                         assert!(params.get("_meta").is_none());
@@ -1768,6 +1792,36 @@ async fn acp_per_turn_fork() {
 
 /// A preset's quota command stays off the blocking `info()` path, reports limits through
 /// `rate_limits()` and again after each turn; an agent without one reports none.
+async fn a_side_question_is_never_listed() {
+    let agy = Arc::new(agent("side-question"));
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let session = agy
+        .start(request(vec![text("side-parent")]), sink)
+        .await
+        .unwrap();
+    until_end(&mut events).await;
+    let listed = |page: verre_agent_api::SessionPage| {
+        page.sessions
+            .into_iter()
+            .map(|record| record.native_id)
+            .filter(|id| !id.starts_with("fork-1") && id != "new-2")
+            .collect::<Vec<_>>()
+    };
+    let (answer, during) = tokio::join!(session.side_question("Why?", &[]), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        agy.list(None).await.unwrap()
+    });
+    assert_eq!(answer.unwrap(), "because");
+    assert_eq!(during.hidden, ["fork-2"]);
+    assert_eq!(listed(during), ["new-1"]);
+    // This agent cannot delete the branch, so it stays, unlisted.
+    let after = agy.list(None).await.unwrap();
+    assert_eq!(after.hidden, ["fork-2"]);
+    assert_eq!(listed(after), ["new-1"]);
+    session.detach().await;
+    agy.shutdown().await;
+}
+
 async fn replay_while_resuming_starts_no_turn() {
     let agent = agent("load-only");
     let (sink, mut events) = mpsc::unbounded_channel();
@@ -1861,6 +1915,7 @@ async fn suites() {
     antigravity_turbo_mode().await;
     degraded_prepared_session_is_not_reused().await;
     acp_per_turn_fork().await;
+    a_side_question_is_never_listed().await;
     replay_while_resuming_starts_no_turn().await;
     native_quota_command().await;
     a_session_the_agent_cannot_find_becomes_read_only().await;

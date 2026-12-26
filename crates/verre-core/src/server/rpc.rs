@@ -25,7 +25,7 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Connection {
     pub(super) hello: bool,
-    /// Set on the socket's own connection, so `app.presence` knows which client it describes.
+    /// The client this connection belongs to, for `app.presence` and the terminals it opens.
     pub(super) presence: Option<u64>,
     /// A paired device does not follow the desktop shell to the thread of a clicked notification.
     pub(super) remote: bool,
@@ -136,7 +136,7 @@ impl Drop for SendingMessage {
 fn delivery_unknown() -> AgentError {
     AgentError::new(
         ErrorCode::DeliveryUnknown,
-        "Verre could not confirm delivery. Check the thread history before sending again.",
+        "AgyUI could not confirm delivery. Check the thread history before sending again.",
     )
 }
 
@@ -175,7 +175,10 @@ impl Connection {
     pub(super) fn accepts(&mut self, event: &ServerEvent) -> bool {
         let local_only = matches!(
             event,
-            ServerEvent::AppNavigate { .. } | ServerEvent::HostsUpdated { .. }
+            ServerEvent::AppNavigate { .. }
+                | ServerEvent::HostsUpdated { .. }
+                | ServerEvent::TerminalOutput { .. }
+                | ServerEvent::TerminalExit { .. }
         );
         if !self.hello || (self.remote && local_only) {
             return false;
@@ -190,6 +193,11 @@ impl Connection {
             subscription.seq = *seq;
         }
         true
+    }
+
+    fn client(&self) -> Result<u64> {
+        self.presence
+            .ok_or_else(|| bad_request("Terminals need an open connection"))
     }
 
     /// The threads this connection follows.
@@ -297,7 +305,7 @@ async fn call(
         }
         "app.ping" => empty(),
         "agents.list" => output(AgentsResult {
-            agents: core.agents(false).await,
+            agents: core.agents_so_far().await,
         }),
         "agents.refresh" => {
             let agents = core.agents(true).await;
@@ -416,7 +424,7 @@ async fn call(
                         let result = tokio::select! {
                             biased;
                             _ = stopping.wait_for(|stopping| *stopping) => {
-                                Err(AgentError::new(ErrorCode::Busy, "Verre is shutting down"))
+                                Err(AgentError::new(ErrorCode::Busy, "AgyUI is shutting down"))
                             }
                             result = start(&core, params, &sending) => {
                                 result.map(|(summary, _)| summary.id)
@@ -462,6 +470,7 @@ async fn call(
             core.thread(&params.thread_id).await?.clear_side_answers();
             empty()
         }
+        "threads.backgroundTasks" => output(core.background_tasks(parse(params)?).await?),
         "swarm.list" => output(core.swarm_list().await?),
         "swarm.get" => output(core.swarm_get(parse(params)?).await?),
         "swarm.readArtifact" => output(core.swarm_read_artifact(parse(params)?).await?),
@@ -495,7 +504,7 @@ async fn call(
                     tokio::select! {
                         biased;
                         _ = stopping.wait_for(|stopping| *stopping) => {
-                            Err(AgentError::new(ErrorCode::Busy, "Verre is shutting down"))
+                            Err(AgentError::new(ErrorCode::Busy, "AgyUI is shutting down"))
                         }
                         result = send(&core, &thread, params.content, Some(key), &sending) => result,
                     }
@@ -654,6 +663,32 @@ async fn call(
         "workspace.openExternal" => {
             client.desktop()?;
             core.open_external(parse(params)?).await?;
+            empty()
+        }
+        "terminal.open" => {
+            client.desktop()?;
+            output(
+                core.open_terminal(parse(params)?, connection.client()?)
+                    .await?,
+            )
+        }
+        "terminal.write" => {
+            client.desktop()?;
+            core.terminals.write(parse(params)?, connection.client()?)?;
+            empty()
+        }
+        "terminal.resize" => {
+            client.desktop()?;
+            core.terminals
+                .resize(parse(params)?, connection.client()?)?;
+            empty()
+        }
+        "terminal.close" => {
+            client.desktop()?;
+            let params: TerminalIdParams = parse(params)?;
+            core.terminals
+                .close(&params.id, connection.client()?)
+                .await?;
             empty()
         }
         "app.notify" => {

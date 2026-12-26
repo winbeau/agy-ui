@@ -334,7 +334,7 @@ impl Core {
                 device: device.to_owned(),
                 body: subscription.labels.enabled.clone(),
                 subscription,
-                title: "Verre".into(),
+                title: "AgyUI".into(),
                 thread_id: None,
                 urgent: false,
             });
@@ -640,7 +640,8 @@ mod tests {
     #[test]
     fn a_released_thread_is_forgotten() {
         let root = tempfile::tempdir().unwrap();
-        let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = crate::Core::new(home, crate::registry::Registry::default());
         core.push_thread_changed(&summary(ThreadStatus::Running, None));
         assert_eq!(core.push.seen.lock().unwrap().len(), 1);
@@ -731,7 +732,8 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let root = tempfile::tempdir().unwrap();
-        let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, crate::registry::Registry::default());
         tokio::spawn(core.clone().push_worker());
         let rng = SystemRandom::new();

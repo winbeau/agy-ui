@@ -91,7 +91,7 @@ impl Hosts {
         health["version"]
             .as_str()
             .map(str::to_owned)
-            .ok_or_else(|| "No Verre host answered at this address".into())
+            .ok_or_else(|| "No AgyUI host answered at this address".into())
     }
 
     /// Signs in the way a client would, so what this reports is what a client will meet.
@@ -334,7 +334,7 @@ async fn add_origin(state: &HttpState, address: String, code: &str) -> Result<Sa
         .map_err(|message| internal(format!("Could not reach the host: {message}")))?;
     if !supported(&version) {
         return Err(bad_request(format!(
-            "The host runs Verre {version}. Update it to {} or later.",
+            "The host runs AgyUI {version}. Update it to {} or later.",
             OLDEST_HOST.map(|part| part.to_string()).join(".")
         )));
     }
@@ -937,21 +937,21 @@ mod tests {
                 "index.html",
                 include_str!("../../../../apps/web/index.html"),
                 [
-                    r#"<title>Verre · oracle</title>"#,
-                    r#"content="Verre · oracle""#,
+                    r#"<title>AgyUI · oracle</title>"#,
+                    r#"content="AgyUI · oracle""#,
                 ],
             ),
             (
                 "manifest.webmanifest",
                 include_str!("../../../../apps/web/public/manifest.webmanifest"),
                 [
-                    r#""name": "Verre · oracle""#,
-                    r#""short_name": "Verre · oracle""#,
+                    r#""name": "AgyUI · oracle""#,
+                    r#""short_name": "AgyUI · oracle""#,
                 ],
             ),
         ] {
             let body =
-                super::super::with_app_name(file, Body::from(source), "Verre · oracle").await;
+                super::super::with_app_name(file, Body::from(source), "AgyUI · oracle").await;
             let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
             let named = std::str::from_utf8(&bytes).unwrap();
             for text in expected {

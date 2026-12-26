@@ -415,6 +415,7 @@ impl Agent for ClaudeAgent {
             incomplete: false,
             sessions: disk(move || history::list(&root)).await?,
             next_cursor: None,
+            ..Default::default()
         })
     }
 

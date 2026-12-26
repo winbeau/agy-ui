@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS calls (
     PRIMARY KEY(parent, call)
 );
 CREATE INDEX IF NOT EXISTS calls_target ON calls(target);
+CREATE INDEX IF NOT EXISTS calls_launch ON calls(evidence->>'start') WHERE target IS NULL AND evidence->>'launch';
+CREATE INDEX IF NOT EXISTS threads_started ON threads(summary->>'createdAt') WHERE source IN ('exec','unknown');
 CREATE TABLE IF NOT EXISTS call_sessions (
     child TEXT NOT NULL, parent TEXT NOT NULL, call TEXT NOT NULL,
     PRIMARY KEY(child,parent,call)
@@ -541,17 +543,17 @@ impl Index {
         // keeps bulk reindexing from rescanning all possible children of each parent. A workspace
         // file a call fed to a child is read again when that child relinks itself; rereading it
         // for every parent reindex made the rebuild as slow as before.
-        let calls_changed = match &new_calls {
-            Some(rows) => *rows != stored_call_rows(&tx, &thread.id)?,
-            None => false,
+        let calls = match &new_calls {
+            Some(rows) => rows.changes_from(&stored_call_rows(&tx, &thread.id)?),
+            None => CallChanges::default(),
         };
-        if calls_changed
-            || old
-                .as_ref()
-                .is_none_or(|old| old.created_at != chosen.created_at)
+        if old
+            .as_ref()
+            .is_none_or(|old| old.created_at != chosen.created_at)
         {
             affected.extend(dependents(&tx, &thread.id)?);
         }
+        affected.extend(affected_by(&tx, &thread.id, &calls)?);
         let internal_flag = chosen.source != ThreadSource::Verre
             && (classified(chosen)
                 || (chosen.live && (classified(thread) || old.as_ref().is_some_and(classified))));
@@ -584,26 +586,36 @@ impl Index {
                 )
                 .map_err(internal)?;
                 replace_documents(&tx, &thread.id, mark, &projection.messages, part)?;
-                if let Some(rows) = new_calls.as_ref().filter(|_| calls_changed) {
-                    tx.execute("DELETE FROM calls WHERE parent=?1", [&thread.id])
-                        .map_err(internal)?;
-                    tx.execute("DELETE FROM call_sessions WHERE parent=?1", [&thread.id])
-                        .map_err(internal)?;
+                for (sql, rows) in [
+                    ("DELETE FROM calls WHERE parent=?1 AND call=?2", &calls.old),
+                    ("INSERT INTO calls VALUES (?1,?2,?3,?4)", &calls.new),
+                ] {
+                    let mut stmt = tx.prepare_cached(sql).map_err(internal)?;
+                    let whole = stmt.parameter_count() == 4;
                     for (key, target, evidence) in &rows.calls {
-                        tx.execute(
-                            "INSERT INTO calls VALUES (?1,?2,?3,?4)",
-                            params![thread.id, key, target, evidence],
-                        )
+                        if whole {
+                            stmt.execute(params![thread.id, key, target, evidence])
+                        } else {
+                            stmt.execute(params![thread.id, key])
+                        }
                         .map_err(internal)?;
                     }
+                }
+                for (sql, rows) in [
+                    (
+                        "DELETE FROM call_sessions WHERE child=?1 AND parent=?2 AND call=?3",
+                        &calls.old,
+                    ),
+                    (
+                        "INSERT OR IGNORE INTO call_sessions VALUES (?1,?2,?3)",
+                        &calls.new,
+                    ),
+                ] {
+                    let mut stmt = tx.prepare_cached(sql).map_err(internal)?;
                     for (child, key) in &rows.sessions {
-                        tx.execute(
-                            "INSERT OR IGNORE INTO call_sessions VALUES (?1,?2,?3)",
-                            params![child, thread.id, key],
-                        )
-                        .map_err(internal)?;
+                        stmt.execute(params![child, thread.id, key])
+                            .map_err(internal)?;
                     }
-                    affected.extend(dependents(&tx, &thread.id)?);
                 }
             }
         }
@@ -615,7 +627,7 @@ impl Index {
         }
         // A child rejected because linking it would close a cycle through this thread may be
         // acceptable once this thread's own parent changes.
-        if !calls_changed && parent(&tx, &thread.id).map_err(internal)? != own_link {
+        if parent(&tx, &thread.id).map_err(internal)? != own_link {
             for id in dependents(&tx, &thread.id)? {
                 relink(&tx, &id, &mut relinked, self.1).map_err(internal)?;
             }
@@ -935,13 +947,38 @@ fn parent(conn: &Connection, id: &str) -> rusqlite::Result<Option<ThreadParent>>
 }
 
 /// The `calls` and `call_sessions` rows one parent's projection stores, in a stable order.
-#[derive(PartialEq, Eq)]
+#[derive(Default)]
 struct CallRows {
     calls: Vec<(String, Option<String>, String)>,
     sessions: Vec<(String, String)>,
 }
 
+/// The call rows of a thread that differ from those stored.
+#[derive(Default)]
+struct CallChanges {
+    old: CallRows,
+    new: CallRows,
+}
+
 impl CallRows {
+    fn changes_from(&self, stored: &CallRows) -> CallChanges {
+        fn missing<T: Clone + Eq + std::hash::Hash>(rows: &[T], other: &[T]) -> Vec<T> {
+            let other: HashSet<_> = other.iter().collect();
+            rows.iter()
+                .filter(|row| !other.contains(row))
+                .cloned()
+                .collect()
+        }
+        let only = |rows: &CallRows, other: &CallRows| CallRows {
+            calls: missing(&rows.calls, &other.calls),
+            sessions: missing(&rows.sessions, &other.sessions),
+        };
+        CallChanges {
+            old: only(stored, self),
+            new: only(self, stored),
+        }
+    }
+
     /// These rows plus the stored ones they do not replace.
     fn merged(mut self, stored: CallRows) -> CallRows {
         let keys: HashSet<String> = self.calls.iter().map(|(key, ..)| key.clone()).collect();
@@ -1014,6 +1051,7 @@ fn stored_call_rows(conn: &Connection, parent: &str) -> Result<CallRows> {
     Ok(CallRows { calls, sessions })
 }
 
+/// Every thread whose link the calls of `id` may decide.
 fn dependents(conn: &Connection, id: &str) -> Result<Vec<String>> {
     let mut stmt = conn
         .prepare_cached(
@@ -1025,8 +1063,8 @@ fn dependents(conn: &Connection, id: &str) -> Result<Vec<String>> {
            WHERE s.parent=?1 AND s.child LIKE ':%' UNION
          SELECT t.id FROM threads t JOIN (SELECT DISTINCT target FROM calls WHERE parent=?1) c
          ON t.agent=c.target WHERE t.source IN ('exec','unknown') UNION
-         SELECT t.id FROM threads t JOIN calls c ON c.parent=?1 AND c.target IS NULL
-           AND c.evidence->>'launch' WHERE t.source IN ('exec','unknown')
+         SELECT t.id FROM calls c CROSS JOIN threads t INDEXED BY threads_started WHERE c.parent=?1 AND c.target IS NULL
+           AND c.evidence->>'launch' AND t.source IN ('exec','unknown')
            AND t.summary->>'createdAt' BETWEEN c.evidence->>'start'
            AND c.evidence->>'start' + ?2",
         )
@@ -1035,6 +1073,65 @@ fn dependents(conn: &Connection, id: &str) -> Result<Vec<String>> {
         row.get(0)
     })
 }
+
+/// Threads whose link may be another one because these calls of `parent` changed: those linked
+/// through one of them, those one of them names, and those one of them may have started. Mirrors
+/// what `links::Matcher` accepts.
+fn affected_by(conn: &Connection, parent: &str, changes: &CallChanges) -> Result<Vec<String>> {
+    if changes.old.calls.is_empty() && changes.new.calls.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut calls = Vec::new();
+    let mut named = HashSet::new();
+    for rows in [&changes.old, &changes.new] {
+        for (_, target, evidence) in &rows.calls {
+            let call: Call = serde_json::from_str(evidence).map_err(internal)?;
+            for id in &call.ids {
+                named.insert(format!("{}:{id}", target.as_deref().unwrap_or_default()));
+            }
+            calls.push(serde_json::json!({
+                "id": call.id, "target": target, "launch": call.launch(), "start": call.start,
+            }));
+        }
+    }
+    let mut stmt = conn
+        .prepare_cached(
+            "WITH d AS MATERIALIZED (SELECT value->>'id' AS id, value->>'target' AS target,
+                 value->>'launch' AS launch, value->>'start' AS start FROM json_each(?2))
+         SELECT child FROM links WHERE parent=?1 AND data->>'callId' IN (SELECT id FROM d) UNION
+         SELECT t.id FROM threads t WHERE t.hint=?1 AND EXISTS(SELECT 1 FROM d
+           WHERE d.target IS NOT NULL OR (d.launch
+             AND t.summary->>'createdAt' BETWEEN d.start AND d.start + ?4)) UNION
+         SELECT t.id FROM threads t JOIN json_each(?3) n ON t.id=n.value UNION
+         SELECT t.id FROM json_each(?3) n CROSS JOIN threads t
+           WHERE ':' || lower(substr(t.id,instr(t.id,':')+1))=n.value UNION
+         SELECT t.id FROM threads t JOIN d ON t.agent=d.target
+           WHERE t.source IN ('exec','unknown') AND (d.start IS NULL
+             OR t.summary->>'createdAt' IS NULL OR t.summary->>'createdAt'>=d.start) UNION
+         SELECT t.id FROM d CROSS JOIN threads t INDEXED BY threads_started WHERE d.launch AND t.source IN ('exec','unknown')
+           AND t.summary->>'createdAt' BETWEEN d.start AND d.start + ?4",
+        )
+        .map_err(internal)?;
+    collect(
+        &mut stmt,
+        params![parent, json(&calls)?, json(&named)?, links::LAUNCH_WINDOW],
+        |row| row.get(0),
+    )
+}
+
+/// The calls that may have started a thread, with their parents. `?1` thread, `?2` its agent, `?3`
+/// the parent its agent names, `?4` its id without the agent, `?5` its creation, `?6` the window.
+const CANDIDATES: &str = "WITH found AS (
+     SELECT parent, evidence FROM calls WHERE target=?2 AND (?5 IS NULL
+         OR evidence->>'start' IS NULL OR evidence->>'start'<=?5) UNION
+     SELECT parent, evidence FROM calls WHERE parent=?3 AND target IS NOT NULL UNION
+     SELECT c.parent, c.evidence FROM call_sessions s JOIN calls c
+         ON c.parent=s.parent AND c.call=s.call WHERE s.child=?4 AND c.target IS NULL UNION
+     SELECT parent, evidence FROM calls INDEXED BY calls_launch
+         WHERE target IS NULL AND evidence->>'launch'
+         AND evidence->>'start' BETWEEN ?5 - ?6 AND ?5)
+     SELECT f.parent, f.evidence FROM found f JOIN threads p ON p.id=f.parent
+     WHERE f.parent<>?1 AND (?3 IS NULL OR f.parent=?3)";
 
 fn relink(
     tx: &Transaction<'_>,
@@ -1069,14 +1166,7 @@ fn relink(
         |row| row.get(0),
     )?;
     let matching = if known_exact || hint.is_some() || links::eligible(&summary) {
-        let mut stmt = tx.prepare_cached(
-            "SELECT DISTINCT c.parent,c.evidence
-             FROM calls c JOIN threads p ON p.id=c.parent WHERE c.parent<>?1 AND
-             (c.target=?2 OR (c.target IS NOT NULL AND c.parent=?3) OR (c.target IS NULL AND (EXISTS(
-               SELECT 1 FROM call_sessions s WHERE s.child=?4 AND s.parent=c.parent AND s.call=c.call
-             ) OR (c.evidence->>'launch' AND ?5 BETWEEN c.evidence->>'start'
-               AND c.evidence->>'start' + ?6))))",
-        )?;
+        let mut stmt = tx.prepare_cached(CANDIDATES)?;
         let calls = stmt.query_map(
             params![
                 id,
@@ -1126,6 +1216,33 @@ fn relink(
     Ok(())
 }
 
+/// Whether exactly these messages are indexed already, as when only tool calls were added.
+fn same_documents(conn: &Connection, id: &str, messages: &[IndexedMessage]) -> Result<bool> {
+    let documents: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM documents WHERE thread=?1 AND row_id>0",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(internal)?;
+    if usize::try_from(documents).ok() != Some(messages.len()) {
+        return Ok(false);
+    }
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT i.item, m.body FROM message_items i JOIN messages m ON m.rowid=i.row_id
+             WHERE i.thread=?1 ORDER BY i.row_id",
+        )
+        .map_err(internal)?;
+    let stored = collect(&mut stmt, [id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    Ok(stored.len() == messages.len()
+        && stored.iter().zip(messages).all(|((item, body), message)| {
+            *item == message.item_id && *body == tokenize(&message.text)
+        }))
+}
+
 fn replace_documents(
     conn: &Connection,
     id: &str,
@@ -1133,6 +1250,14 @@ fn replace_documents(
     messages: &[IndexedMessage],
     part: Option<&str>,
 ) -> Result<()> {
+    if part.is_none() && same_documents(conn, id, messages)? {
+        conn.execute(
+            "UPDATE message_items SET mark=?2 WHERE thread=?1",
+            params![id, mark],
+        )
+        .map_err(internal)?;
+        return Ok(());
+    }
     if let Some(part) = part {
         conn.execute(
             "DELETE FROM messages WHERE rowid IN
@@ -2017,6 +2142,263 @@ mod tests {
             .iter()
             .any(|thread| thread.id == "codex:child"));
         assert!(linked().is_empty());
+    }
+
+    fn started(native: &str, source: ThreadSource, created: i64) -> ThreadSummary {
+        crate::service::summary(
+            "codex",
+            verre_agent_api::SessionRecord {
+                native_id: native.into(),
+                title: native.into(),
+                preview: None,
+                cwd: Some("/w".into()),
+                created_at: Some(created),
+                updated_at: created,
+                source,
+                origin: None,
+                model: None,
+                resumable: true,
+                parent_native_id: None,
+                internal: false,
+            },
+        )
+    }
+
+    fn launched(id: &str, start: i64, targets: &[&str], ids: &[&str]) -> Call {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "targets": targets, "ids": ids, "command": "run", "cwd": "/w",
+            "start": start, "end": null, "launch": targets.is_empty()
+        }))
+        .unwrap()
+    }
+
+    fn calls_only(calls: &[Call]) -> Projection {
+        Projection {
+            calls: calls.to_vec(),
+            ..Projection::default()
+        }
+    }
+
+    #[test]
+    fn appended_calls_relink_only_what_they_can_affect() {
+        const MINUTE: i64 = 60_000;
+        let index = Index::temporary();
+        let parent = started("parent", ThreadSource::Cli, 0);
+        for (child, created) in [("early", 2 * MINUTE), ("late", 20 * MINUTE)] {
+            let child = started(child, ThreadSource::Exec, created);
+            index.mark(&child, None, "m", &child.title).unwrap();
+        }
+        let first = launched("a", 2 * MINUTE - 5, &[], &[]);
+        let index_calls = |mark: &str, calls: &[Call]| {
+            index
+                .index(&parent, Some(mark), &calls_only(calls), "parent")
+                .unwrap()
+        };
+        let linked = || {
+            index
+                .links()
+                .unwrap()
+                .into_iter()
+                .map(|(child, link)| (child, link.call_id.unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let link = |child: &str, call: &str| (format!("codex:{child}"), call.to_owned());
+        index_calls("1", std::slice::from_ref(&first));
+        assert_eq!(linked(), [link("early", "a")]);
+
+        // Removed behind the index's back, the first link would come back if it were looked at.
+        index.execute_for_test("DELETE FROM links");
+        let second = launched("b", 20 * MINUTE - 5, &[], &[]);
+        index_calls("2", &[first.clone(), second.clone()]);
+        assert_eq!(linked(), [link("late", "b")]);
+
+        // An agent started by name can only be younger than the call.
+        index.execute_for_test("DELETE FROM links");
+        let named = launched("c", 30 * MINUTE, &["codex"], &[]);
+        index_calls("3", &[first.clone(), second.clone(), named.clone()]);
+        assert!(linked().is_empty());
+
+        // A call that changes, or goes, is looked at with what it was linked to.
+        let mut ended = serde_json::to_value(&second).unwrap();
+        ended["end"] = serde_json::json!(20 * MINUTE - 1);
+        let ended: Call = serde_json::from_value(ended).unwrap();
+        index_calls("4", &[first.clone(), second.clone(), named.clone()]);
+        index
+            .mark(
+                &started("late", ThreadSource::Exec, 20 * MINUTE),
+                None,
+                "m2",
+                "late",
+            )
+            .unwrap();
+        assert_eq!(linked(), [link("late", "b")]);
+        index_calls("5", &[first, ended, named]);
+        assert!(linked().is_empty());
+    }
+
+    #[test]
+    fn an_index_that_grew_links_like_one_built_at_once() {
+        let mut seed = 7_u64;
+        let mut next = move |below: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % below
+        };
+        for round in 0..40 {
+            let children: Vec<_> = (0..12)
+                .map(|n| {
+                    let source = if next(4) == 0 {
+                        ThreadSource::Cli
+                    } else {
+                        ThreadSource::Exec
+                    };
+                    let created = i64::try_from(next(20)).unwrap() * 20_000;
+                    let hint = (next(4) == 0).then(|| format!("codex:parent{}", next(3)));
+                    (started(&format!("child{n}"), source, created), hint)
+                })
+                .collect();
+            let parents: Vec<_> = (0..3)
+                .map(|n| {
+                    let calls: Vec<_> = (0..8)
+                        .map(|call| {
+                            let named = format!("child{}", next(12));
+                            let named = [named.as_str()];
+                            launched(
+                                &format!("call{call}"),
+                                i64::try_from(next(20)).unwrap() * 20_000 - 1,
+                                if next(3) == 0 { &["codex"] } else { &[] },
+                                if next(3) == 0 { &named } else { &[] },
+                            )
+                        })
+                        .collect();
+                    (started(&format!("parent{n}"), ThreadSource::Cli, 0), calls)
+                })
+                .collect();
+            let fill = |index: &Index| {
+                for (child, hint) in &children {
+                    index
+                        .mark(child, hint.as_deref(), "m", &child.title)
+                        .unwrap();
+                }
+                for (parent, _) in &parents {
+                    index.mark(parent, None, "m", &parent.title).unwrap();
+                }
+            };
+            let whole = Index::temporary();
+            fill(&whole);
+            for (parent, calls) in &parents {
+                whole
+                    .index(parent, Some("all"), &calls_only(calls), &parent.title)
+                    .unwrap();
+            }
+            let grown = Index::temporary();
+            fill(&grown);
+            for step in 1..=8 {
+                for (parent, calls) in &parents {
+                    // One call is dropped again on the way, as a rewound conversation would.
+                    let mut calls = calls[..step].to_vec();
+                    if step == 5 {
+                        calls.remove(1);
+                    }
+                    grown
+                        .index(
+                            parent,
+                            Some(&step.to_string()),
+                            &calls_only(&calls),
+                            &parent.title,
+                        )
+                        .unwrap();
+                }
+            }
+            assert_eq!(
+                grown.links().unwrap(),
+                whole.links().unwrap(),
+                "round {round}"
+            );
+            // Looking at every child again finds nothing that was missed.
+            let before = grown.links().unwrap();
+            for (child, hint) in &children {
+                grown
+                    .mark(child, hint.as_deref(), "again", &child.title)
+                    .unwrap();
+            }
+            assert_eq!(grown.links().unwrap(), before, "round {round}");
+        }
+    }
+
+    #[test]
+    fn launches_are_found_by_index() {
+        let index = Index::temporary();
+        let conn = index.0.lock().unwrap();
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {CANDIDATES}"))
+            .unwrap()
+            .query_map(params!["a", "b", None::<i64>, ":a", 5, 6], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("USING INDEX calls_launch (<expr>>? AND <expr><?)")),
+            "{plan:?}"
+        );
+        assert!(plan.iter().all(|step| !step.starts_with("SCAN calls")));
+    }
+
+    #[test]
+    fn unchanged_messages_keep_their_rows_when_only_calls_were_added() {
+        let index = Index::temporary();
+        let thread = started("t", ThreadSource::Cli, 0);
+        let projection = |texts: &[&str]| Projection {
+            messages: texts
+                .iter()
+                .enumerate()
+                .map(|(n, text)| IndexedMessage {
+                    item_id: format!("t:{n}"),
+                    text: (*text).to_owned(),
+                })
+                .collect(),
+            ..Projection::default()
+        };
+        let rows = || {
+            let conn = index.0.lock().unwrap();
+            let rows = conn
+                .prepare("SELECT row_id, mark FROM message_items ORDER BY row_id")
+                .unwrap()
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            rows
+        };
+        let save = |mark: &str, texts: &[&str]| {
+            index
+                .index(&thread, Some(mark), &projection(texts), "t")
+                .unwrap()
+        };
+        save("1", &["one 一", "two"]);
+        let before = rows();
+        save("2", &["one 一", "two"]);
+        let after = rows();
+        assert_eq!(
+            before.iter().map(|row| row.0).collect::<Vec<_>>(),
+            after.iter().map(|row| row.0).collect::<Vec<_>>()
+        );
+        assert!(
+            after.iter().all(|row| row.1 == "2"),
+            "search needs the current mark"
+        );
+        save("3", &["one 二", "two"]);
+        let hits = |query| {
+            index
+                .search(query, 5, "{}", EVERYTHING, |_| true)
+                .unwrap()
+                .len()
+        };
+        assert_eq!((hits("一"), hits("二"), hits("two")), (0, 1, 1));
     }
 
     #[test]

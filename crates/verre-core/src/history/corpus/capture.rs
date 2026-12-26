@@ -48,9 +48,9 @@ pub(super) fn run(repo: &Path) -> Outcome<()> {
         .tempdir_in(&final_path)?;
     let root = stage.path();
     let home = env::home_dir().ok_or("Home directory is unavailable")?;
-    let verre = env::var_os("VERRE_HOME")
+    let verre = env::var_os("AGY_UI_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".verre"));
+        .unwrap_or_else(|| home.join(".agy-ui"));
     let mut expected = Expectations::default();
     let origins = known_origins(&verre.join("index.db"))?;
     let claude_home = env::var_os("CLAUDE_CONFIG_DIR")

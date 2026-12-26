@@ -16,9 +16,30 @@ use verre_proto::rpc::{
     SwarmSummary,
 };
 
-use crate::{internal, mtime_ms, valid_id};
+use crate::{
+    activity::{self, plain_line},
+    internal, mtime_ms,
+    transcript::{cut, now_ms, transcript_path, FileCache},
+    valid_id,
+};
 
 const MAX_ARTIFACT_BYTES: u64 = 10 * 1024 * 1024;
+const BRIEF_CHARS: usize = 160;
+const LAST_POST_CHARS: usize = 400;
+
+static BOARD_STATS: FileCache<(u64, u32)> = FileCache::new(64);
+static ROSTERS: FileCache<Vec<SwarmMember>> = FileCache::new(64);
+
+/// What the live watcher compares to notice that a swarm changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SwarmHead {
+    pub last_seq: u64,
+    /// Newest activity in ms, the members' transcripts included.
+    pub updated_at: i64,
+    /// Members whose transcript has been quiet long enough for a failed step, or for silence, to
+    /// count. No file changes when that happens.
+    quiet: (usize, usize),
+}
 
 /// Normalize either `antigravity:<uuid>` or `<uuid>` into a validated raw session id.
 pub fn normalize_session_id(raw: &str) -> Result<&str> {
@@ -44,15 +65,76 @@ pub fn swarm_dir(cli_root: &Path, session_id: &str) -> Result<PathBuf> {
         .join("swarm"))
 }
 
-/// Fast check of `(last_seq, updated_at_ms)` for live watcher change detection.
-pub fn swarm_head(cli_root: &Path, session_id: &str) -> Option<(u64, i64)> {
+/// State of a swarm for change detection. Unchanged files are only looked up, never read.
+pub fn swarm_head(cli_root: &Path, session_id: &str) -> Option<SwarmHead> {
     let dir = swarm_dir(cli_root, session_id).ok()?;
     if !dir.is_dir() {
         return None;
     }
-    let updated_at = latest_swarm_mtime(&dir);
-    let (last_seq, _) = scan_board_stats(&dir.join("board.jsonl"));
-    Some((last_seq, updated_at))
+    let now = now_ms();
+    let mut updated_at = latest_swarm_mtime(&dir);
+    let mut quiet = (0, 0);
+    for member in roster(&dir) {
+        let Some(at) = transcript_mtime(cli_root, &member) else {
+            continue;
+        };
+        updated_at = updated_at.max(at);
+        if !member.killed {
+            quiet.0 += usize::from(now - at >= activity::SETTLED_MS);
+            quiet.1 += usize::from(now - at > activity::STUCK_MS);
+        }
+    }
+    Some(SwarmHead {
+        last_seq: board_stats(&dir).0,
+        updated_at,
+        quiet,
+    })
+}
+
+fn board_stats(dir: &Path) -> (u64, u32) {
+    BOARD_STATS
+        .get(&dir.join("board.jsonl"), |path| Ok(scan_board_stats(path)))
+        .map_or((0, 0), |(_, stats)| *stats)
+}
+
+/// The members as `members.json` lists them, without their activity.
+fn roster(dir: &Path) -> Vec<SwarmMember> {
+    ROSTERS
+        .get(&dir.join("members.json"), |path| {
+            Ok(parse_members(read_json(path).as_ref()))
+        })
+        .map(|(_, members)| members.to_vec())
+        .unwrap_or_default()
+}
+
+fn transcript_mtime(cli_root: &Path, member: &SwarmMember) -> Option<i64> {
+    mtime_ms(&transcript_path(
+        cli_root,
+        member.conversation_id.as_deref()?,
+    )?)
+}
+
+/// Fills in what the members' transcripts say. Returns how many are at work and their newest
+/// activity.
+fn observe(cli_root: &Path, members: &mut [SwarmMember]) -> (u32, i64) {
+    let now = now_ms();
+    let mut active = 0;
+    let mut newest = 0;
+    for member in members {
+        let observed = member
+            .conversation_id
+            .as_deref()
+            .and_then(|id| activity::of_member(cli_root, id, member.killed, now));
+        active += u32::from(match &observed {
+            Some(observed) => observed.working,
+            None => !member.killed && is_member_active(member),
+        });
+        member.activity = observed.map(|observed| observed.activity);
+        if let Some(activity) = &member.activity {
+            newest = newest.max(activity.updated_at);
+        }
+    }
+    (active, newest)
 }
 
 /// Lists all Antigravity CLI sessions that contain a Swarm board directory, newest first.
@@ -80,7 +162,7 @@ pub fn list_swarms(cli_root: &Path) -> Result<Vec<SwarmSummary>> {
         if !dir.is_dir() {
             continue;
         }
-        if let Some(summary) = read_summary(session_id, &dir) {
+        if let Some(summary) = read_summary(cli_root, session_id, &dir) {
             swarms.push(summary);
         }
     }
@@ -136,18 +218,35 @@ pub fn get_swarm(
     let created_at = swarm_meta.as_ref().and_then(|v| str_field(v, "created_at"));
 
     let title = members_json.as_ref().and_then(|v| str_field(v, "title"));
-    let members = parse_members(members_json.as_ref());
+    let mut members = parse_members(members_json.as_ref());
+    let (_, newest_activity) = observe(cli_root, &mut members);
     let (goal, groups) = parse_plan(plan_json.as_ref());
 
     let all_messages = parse_board(&dir.join("board.jsonl"));
+    for member in &mut members {
+        member.brief = all_messages
+            .iter()
+            .filter(|message| message.kind.as_deref() == Some("brief"))
+            .find_map(|message| {
+                let (names, text) = addressed_to(&message.text);
+                names
+                    .contains(&&*member.name)
+                    .then(|| plain_line(text, BRIEF_CHARS))?
+            });
+        member.last_post = all_messages
+            .iter()
+            .rev()
+            .find(|message| message.agent == member.name)
+            .map(|message| SwarmMessage {
+                text: cut(&message.text, LAST_POST_CHARS),
+                ..message.clone()
+            });
+    }
     let total_messages = all_messages.len() as u32;
     let last_seq = all_messages.last().map(|m| m.seq).unwrap_or(0);
 
     let mut messages: Vec<SwarmMessage> = match after_seq {
-        Some(after) => all_messages
-            .into_iter()
-            .filter(|m| m.seq > after)
-            .collect(),
+        Some(after) => all_messages.into_iter().filter(|m| m.seq > after).collect(),
         None => all_messages,
     };
     if let Some(limit) = limit {
@@ -165,7 +264,7 @@ pub fn get_swarm(
         title,
         backend,
         created_at,
-        updated_at: latest_swarm_mtime(&dir),
+        updated_at: latest_swarm_mtime(&dir).max(newest_activity),
         goal,
         groups,
         raw_plan: plan_json,
@@ -226,19 +325,16 @@ pub fn read_artifact_bytes(
     Ok((normalized, bytes))
 }
 
-fn read_summary(session_id: &str, dir: &Path) -> Option<SwarmSummary> {
+fn read_summary(cli_root: &Path, session_id: &str, dir: &Path) -> Option<SwarmSummary> {
     let swarm_meta = read_json(&dir.join("swarm.json"));
     let members_json = read_json(&dir.join("members.json"));
     let plan_json = read_json(&dir.join("plan.json"));
 
-    let members = parse_members(members_json.as_ref());
-    let active_count = members
-        .iter()
-        .filter(|m| !m.killed && is_member_active(m))
-        .count() as u32;
+    let mut members = parse_members(members_json.as_ref());
+    let (active_count, newest_activity) = observe(cli_root, &mut members);
     let member_count = members.len() as u32;
 
-    let (last_seq, message_count) = scan_board_stats(&dir.join("board.jsonl"));
+    let (last_seq, message_count) = board_stats(dir);
     let title = members_json
         .as_ref()
         .and_then(|v| str_field(v, "title"))
@@ -256,7 +352,7 @@ fn read_summary(session_id: &str, dir: &Path) -> Option<SwarmSummary> {
         goal,
         backend: swarm_meta.as_ref().and_then(|v| str_field(v, "backend")),
         created_at: swarm_meta.as_ref().and_then(|v| str_field(v, "created_at")),
-        updated_at: latest_swarm_mtime(dir),
+        updated_at: latest_swarm_mtime(dir).max(newest_activity),
         member_count,
         active_count,
         message_count,
@@ -312,6 +408,9 @@ fn parse_members(value: Option<&Value>) -> Vec<SwarmMember> {
             wait_since: info.get("wait_since").and_then(Value::as_u64),
             last_read_seq: info.get("last_read_seq").and_then(Value::as_u64),
             killed: info.get("killed").and_then(Value::as_bool).unwrap_or(false),
+            activity: None,
+            brief: None,
+            last_post: None,
         });
     }
     out.sort_by(|a, b| {
@@ -325,11 +424,36 @@ fn parse_members(value: Option<&Value>) -> Vec<SwarmMember> {
     out
 }
 
+/// The names a message starts with, and the message without them. A name further on is only talked
+/// about.
+fn addressed_to(text: &str) -> (Vec<&str>, &str) {
+    let mut names = Vec::new();
+    let mut rest = text.trim_start();
+    while let Some(mention) = rest.strip_prefix('@') {
+        let name = mention
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+            .unwrap_or(mention.len());
+        if name == 0 {
+            break;
+        }
+        names.push(&mention[..name]);
+        rest = mention[name..].trim_start_matches([',', ':', ' ', '\t', '\n', '\r']);
+    }
+    (names, rest)
+}
+
 fn parse_plan(value: Option<&Value>) -> (Option<String>, Vec<SwarmPlanGroup>) {
     let Some(v) = value else {
         return (None, Vec::new());
     };
-    let goal = str_field(v, "goal");
+    let goal = str_field(v, "goal").or_else(|| {
+        let goal = v.get("goal")?;
+        let parts: Vec<_> = ["title", "line"]
+            .into_iter()
+            .filter_map(|key| str_field(goal, key))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    });
     let list = v
         .get("groups")
         .and_then(Value::as_array)
@@ -356,7 +480,10 @@ fn parse_board(path: &Path) -> Vec<SwarmMessage> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for line in BufReader::new(file).lines().map_while(std::result::Result::ok) {
+    for line in BufReader::new(file)
+        .lines()
+        .map_while(std::result::Result::ok)
+    {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -394,7 +521,10 @@ fn scan_board_stats(path: &Path) -> (u64, u32) {
     };
     let mut count = 0u32;
     let mut last_seq = 0u64;
-    for line in BufReader::new(file).lines().map_while(std::result::Result::ok) {
+    for line in BufReader::new(file)
+        .lines()
+        .map_while(std::result::Result::ok)
+    {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -423,9 +553,7 @@ fn extract_mentions(text: &str) -> Vec<String> {
             let start = i + 1;
             let mut end = start;
             while end < bytes.len()
-                && (bytes[end].is_ascii_alphanumeric()
-                    || bytes[end] == b'-'
-                    || bytes[end] == b'_')
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'-' || bytes[end] == b'_')
             {
                 end += 1;
             }
@@ -513,6 +641,7 @@ fn collect_artifacts(root: &Path, dir: &Path, depth: usize, out: &mut Vec<SwarmA
         out.push(SwarmArtifact {
             name: name.to_owned(),
             rel_path,
+            path: path.to_string_lossy().into_owned(),
             kind: kind.to_owned(),
             size_bytes: meta.len(),
             updated_at: mtime_ms(&path).unwrap_or(0),
@@ -576,10 +705,83 @@ mod tests {
         assert_eq!(snap.messages[0].mentions, vec!["coordinator"]);
         assert_eq!(snap.artifacts.len(), 1);
         assert_eq!(snap.artifacts[0].name, "walkthrough.md");
+        assert!(Path::new(&snap.artifacts[0].path).is_file());
 
         let (rel, bytes) = read_artifact_bytes(tmp.path(), sid, "walkthrough.md").unwrap();
         assert_eq!(rel, "walkthrough.md");
         assert_eq!(bytes, b"# Walkthrough\n");
         assert!(read_artifact_bytes(tmp.path(), sid, "../escape.txt").is_err());
+    }
+    #[test]
+    fn members_show_their_work_and_the_watcher_notices_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (coordinator, worker) = ("c0ffee00-0000", "c0ffee00-0001");
+        let generated = |id: &str| tmp.path().join("brain").join(id).join(".system_generated");
+        let sdir = generated(coordinator).join("swarm");
+        fs::create_dir_all(&sdir).unwrap();
+        fs::write(
+            sdir.join("plan.json"),
+            r#"{"goal":{"title":"Ship it","line":"In small steps."}}"#,
+        )
+        .unwrap();
+        fs::write(
+            sdir.join("members.json"),
+            format!(
+                r#"{{"members":{{"coordinator":{{"conversation_id":"{coordinator}","role":"coordinator","phase":"working"}},"ui-1":{{"conversation_id":"{worker}","phase":"working"}},"gone":{{"conversation_id":"missing","killed":true,"phase":"working"}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let long = "word ".repeat(200);
+        let board: String = [
+            serde_json::json!({"seq": 1, "agent": "coordinator", "kind": "brief", "text": "@ui-1 @ui-1:\n\n## You own **the sidebar**\nReport to @coordinator"}),
+            serde_json::json!({"seq": 2, "agent": "ui-1", "text": "first"}),
+            serde_json::json!({"seq": 3, "agent": "ui-1", "text": long}),
+        ]
+        .iter()
+        .map(|message| format!("{message}\n"))
+        .collect();
+        fs::write(sdir.join("board.jsonl"), board).unwrap();
+        let transcript = |id: &str, rows: &str| {
+            fs::create_dir_all(generated(id).join("logs")).unwrap();
+            fs::write(generated(id).join("logs/transcript.jsonl"), rows).unwrap();
+        };
+        transcript(
+            coordinator,
+            r#"{"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","content":"All set."}"#,
+        );
+        transcript(
+            worker,
+            r#"{"step_index":8,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"edit_file","args":{"Path":"\"/a/app.rs\""}}]}"#,
+        );
+
+        assert_eq!(list_swarms(tmp.path()).unwrap()[0].active_count, 1);
+        let snap = get_swarm(tmp.path(), coordinator, Some(3), None).unwrap();
+        assert_eq!(snap.goal.as_deref(), Some("Ship it\n\nIn small steps."));
+        assert!(snap.messages.is_empty());
+        let member = |name: &str| snap.members.iter().find(|m| m.name == name).unwrap();
+        let ui = member("ui-1");
+        assert_eq!(ui.brief.as_deref(), Some("You own the sidebar"));
+        let post = ui.last_post.as_ref().unwrap();
+        assert_eq!((post.seq, post.text.chars().count()), (3, LAST_POST_CHARS));
+        let activity = ui.activity.as_ref().unwrap();
+        assert!(activity.running);
+        assert_eq!(activity.text.as_deref(), Some("Edit app.rs"));
+        assert_eq!(activity.steps, 8);
+        assert_eq!(member("coordinator").brief, None);
+        assert!(!member("coordinator").activity.as_ref().unwrap().running);
+        assert!(member("gone").activity.is_none());
+
+        let head = swarm_head(tmp.path(), coordinator).unwrap();
+        assert_eq!(head.last_seq, 3);
+        assert_eq!(head.updated_at, snap.updated_at);
+        assert_eq!(swarm_head(tmp.path(), coordinator).unwrap(), head);
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        fs::File::options()
+            .append(true)
+            .open(generated(worker).join("logs/transcript.jsonl"))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(swarm_head(tmp.path(), coordinator).unwrap().updated_at > head.updated_at);
     }
 }

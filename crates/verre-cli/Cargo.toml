@@ -12,10 +12,11 @@ default = []
 claude = ["verre-core/claude"]
 codex = ["verre-core/codex"]
 acp = ["verre-core/acp"]
+other-agents = ["verre-core/other-agents"]
 antigravity-store = ["verre-core/antigravity-store"]
 
 [[bin]]
-name = "verre"
+name = "agy-ui"
 path = "src/main.rs"
 
 [dependencies]

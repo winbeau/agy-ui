@@ -59,7 +59,7 @@ pub(crate) struct State {
     /// Other machines this one is paired with, by id.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub hosts: BTreeMap<String, Host>,
-    /// The loopback port in use, so `verre pair` finds the running core.
+    /// The loopback port in use, so `agy-ui pair` finds the running core.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
     /// Set while an update restarts Verre.
@@ -167,17 +167,17 @@ impl Home {
     pub fn discover() -> Result<Self> {
         let user_home =
             std::env::home_dir().ok_or_else(|| internal("Home directory unavailable"))?;
-        let root = std::env::var_os("VERRE_HOME")
+        let root = std::env::var_os("AGY_UI_HOME")
             .map(PathBuf::from)
-            .unwrap_or_else(|| user_home.join(".verre"));
+            .unwrap_or_else(|| user_home.join(".agy-ui"));
         Self::open(root, user_home)
     }
 
     /// The port and local token of the core that is running on the default data folder.
     pub fn running() -> Result<(u16, String)> {
-        let root = std::env::var_os("VERRE_HOME")
+        let root = std::env::var_os("AGY_UI_HOME")
             .map(PathBuf::from)
-            .or_else(|| Some(std::env::home_dir()?.join(".verre")))
+            .or_else(|| Some(std::env::home_dir()?.join(".agy-ui")))
             .ok_or_else(|| internal("Home directory unavailable"))?;
         Self::running_at(&root)
     }
@@ -185,7 +185,7 @@ impl Home {
     pub(crate) fn running_at(root: &Path) -> Result<(u16, String)> {
         let stopped = || {
             not_found(format!(
-                "Verre is not running on {}. Start it first, for example with verre serve.",
+                "AgyUI is not running on {}. Start it first, for example with agy-ui serve.",
                 root.display()
             ))
         };
@@ -196,7 +196,7 @@ impl Home {
         }
         let state: State = fs::read(root.join("state.json"))
             .and_then(|state| serde_json::from_slice(&state).map_err(io::Error::from))
-            .map_err(|error| internal(format!("Could not read the Verre data folder: {error}")))?;
+            .map_err(|error| internal(format!("Could not read the AgyUI data folder: {error}")))?;
         Ok((state.port.ok_or_else(stopped)?, state.local_token))
     }
 
@@ -213,7 +213,7 @@ impl Home {
             let actual = fs::canonicalize(&path).map_err(internal)?;
             if actual != actual_root.join(name) {
                 return Err(internal(
-                    "Verre data subdirectory redirects outside its location",
+                    "AgyUI data subdirectory redirects outside its location",
                 ));
             }
         }
@@ -345,7 +345,7 @@ impl Home {
             .join("scratch");
         if actual != expected {
             return Err(internal(
-                "Verre scratch directory redirects outside its location",
+                "AgyUI scratch directory redirects outside its location",
             ));
         }
         Ok(crate::files::normalize(&actual))
@@ -363,7 +363,7 @@ impl Home {
                 .join("voice");
             if actual != expected {
                 return Err(internal(
-                    "Verre voice directory redirects outside its location",
+                    "AgyUI voice directory redirects outside its location",
                 ));
             }
             return Ok(crate::files::normalize(&actual));
@@ -737,12 +737,12 @@ fn directory_lock(root: &Path) -> Result<DirectoryLock> {
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(AgentError::new(
             ErrorCode::Busy,
             format!(
-                "Verre is already using {}. Close the other instance or set VERRE_HOME to a separate directory.",
+                "AgyUI is already using {}. Close the other instance or set AGY_UI_HOME to a separate directory.",
                 crate::files::normalize(root).display()
             ),
         )),
         Err(error) => Err(internal(format!(
-            "Could not lock the Verre data directory {}: {error}",
+            "Could not lock the AgyUI data directory {}: {error}",
             crate::files::normalize(root).display()
         ))),
     }
@@ -955,7 +955,7 @@ fn scratch_slug(title: &str) -> String {
 #[test]
 fn data_directory_has_one_owner_until_closed() {
     let parent = tempfile::tempdir().unwrap();
-    let root = parent.path().join(".verre");
+    let root = parent.path().join(".agy-ui");
     let user_home = parent.path().to_owned();
     let first = Home::open(root.clone(), user_home.clone()).unwrap();
     #[cfg(unix)]
@@ -994,7 +994,7 @@ fn scratch_dir_creates_isolated_folders_inside_verre_home() {
     assert_eq!(scratch_slug("我的云端硬盘空间不够"), "");
 
     let parent = tempfile::tempdir().unwrap();
-    let home = Home::open(parent.path().join(".verre"), parent.path().into()).unwrap();
+    let home = Home::open(parent.path().join(".agy-ui"), parent.path().into()).unwrap();
     let first = home.create_scratch_dir("Check disk usage").unwrap();
     let second = home.create_scratch_dir("中文快速对话").unwrap();
     let root = home.scratch_root().unwrap();
@@ -1017,7 +1017,7 @@ fn tightens_existing_directory_and_creates_private_files() {
     use std::os::unix::fs::PermissionsExt;
 
     let parent = tempfile::tempdir().unwrap();
-    let root = parent.path().join(".verre");
+    let root = parent.path().join(".agy-ui");
     fs::create_dir(&root).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(root.join("config.json"), "{}").unwrap();
@@ -1042,7 +1042,7 @@ fn tightens_existing_directory_and_creates_private_files() {
 #[test]
 fn log_appends_and_keeps_two_windows() {
     let parent = tempfile::tempdir().unwrap();
-    let home = Home::open(parent.path().join(".verre"), parent.path().into()).unwrap();
+    let home = Home::open(parent.path().join(".agy-ui"), parent.path().into()).unwrap();
     let logs = home.root().join("logs");
     let line = "x".repeat(1000);
     for _ in 0..300 {
@@ -1063,7 +1063,7 @@ fn log_appends_and_keeps_two_windows() {
 #[test]
 fn windows_uninstaller_recognises_everything_in_the_data_directory() {
     let parent = tempfile::tempdir().unwrap();
-    let root = parent.path().join(".verre");
+    let root = parent.path().join(".agy-ui");
     let home = Home::open(root.clone(), parent.path().into()).unwrap();
     home.change_state(|_| ()).unwrap();
     home.update_settings(serde_json::json!({}), |_, _| Ok(()))
@@ -1109,7 +1109,7 @@ fn windows_uninstaller_recognises_everything_in_the_data_directory() {
 #[test]
 fn the_window_placement_survives_a_restart() {
     let parent = tempfile::tempdir().unwrap();
-    let open = || Home::open(parent.path().join(".verre"), parent.path().into()).unwrap();
+    let open = || Home::open(parent.path().join(".agy-ui"), parent.path().into()).unwrap();
     let placement = WindowPlacement {
         x: -2400.0,
         y: 60.0,
@@ -1127,7 +1127,7 @@ fn the_window_placement_survives_a_restart() {
 #[test]
 fn desktop_recovery_handles_roundtrip_and_corrupt_file() {
     let parent = tempfile::tempdir().unwrap();
-    let root = parent.path().join(".verre");
+    let root = parent.path().join(".agy-ui");
     let home = Home::open(root.clone(), parent.path().into()).unwrap();
     assert_eq!(home.desktop_recovery(None).unwrap(), None);
     let payload = serde_json::json!({ "threadId": "codex:t1", "drafts": { "codex:t1": { "text": "hello", "mentioned": [] } } });
@@ -1145,7 +1145,7 @@ fn desktop_recovery_handles_roundtrip_and_corrupt_file() {
 #[test]
 fn wire_logs_keep_the_last_week_within_their_total_and_go_with_their_session() {
     let parent = tempfile::tempdir().unwrap();
-    let home = Home::open(parent.path().join(".verre"), parent.path().into()).unwrap();
+    let home = Home::open(parent.path().join(".agy-ui"), parent.path().into()).unwrap();
     let entry = |text: &str| RawEntry {
         ts: 0,
         direction: verre_proto::RawDirection::Sent,

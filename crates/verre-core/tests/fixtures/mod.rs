@@ -14,6 +14,7 @@ use verre_proto::{
 };
 
 pub(crate) struct Fake {
+    pub id: &'static str,
     pub starts: AtomicUsize,
     pub cwd: PathBuf,
     pub prompts: Arc<Mutex<Vec<Vec<ContentBlock>>>>,
@@ -33,7 +34,7 @@ pub(crate) struct Fake {
 #[async_trait]
 impl Agent for Fake {
     fn id(&self) -> &str {
-        "fake"
+        self.id
     }
 
     async fn info(&self) -> AgentInfo {
@@ -214,6 +215,7 @@ impl Agent for Fake {
             sessions,
             next_cursor,
             incomplete: false,
+            ..Default::default()
         })
     }
 

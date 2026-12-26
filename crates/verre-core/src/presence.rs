@@ -108,6 +108,10 @@ impl Presence {
         returned
     }
 
+    pub(crate) fn connected(&self, id: u64) -> bool {
+        self.inner.lock().unwrap().clients.contains_key(&id)
+    }
+
     /// Records that a client sent something, so its connection still works. Returns true when
     /// that brings back a visible client after none was on screen.
     pub(crate) fn heard(&self, id: u64) -> bool {
@@ -153,6 +157,17 @@ impl Presence {
         self.inner.lock().unwrap().clients.values().any(|client| {
             client.may_be_on_screen(now) && client.open.iter().any(|id| id.starts_with(&prefix))
         })
+    }
+
+    /// Whether a client on screen follows this thread.
+    pub(crate) fn thread_open(&self, id: &str) -> bool {
+        let now = Instant::now();
+        self.inner
+            .lock()
+            .unwrap()
+            .clients
+            .values()
+            .any(|client| client.may_be_on_screen(now) && client.open.contains(id))
     }
 
     pub(crate) fn device_visible(&self, device: &str) -> bool {

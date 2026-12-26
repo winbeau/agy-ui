@@ -86,12 +86,11 @@ impl Registry {
         }
         #[cfg(feature = "antigravity-store")]
         if let Some(home) = std::env::home_dir() {
-            registry.history_paths.insert(
-                "antigravity".into(),
-                antigravity::configured_roots(&home),
-            );
+            registry
+                .history_paths
+                .insert("antigravity".into(), antigravity::configured_roots(&home));
         }
-        #[cfg(feature = "acp")]
+        #[cfg(feature = "other-agents")]
         if let Some(path) = agent_path(settings, "deepseek", "DSH_HOME", ".dsh") {
             registry.history_paths.insert("deepseek".into(), vec![path]);
         }
@@ -332,6 +331,8 @@ pub(crate) struct AcpBuiltin {
     pub runtime_scope: verre_agent_acp::RuntimeScope,
     /// The agent's own read-only command for account quota, which ACP does not carry.
     pub quota: Option<verre_agent_acp::QuotaCommand>,
+    /// The agent's own command that lists models with their effort levels.
+    pub models: Option<verre_agent_acp::ModelsCommand>,
     /// The agent's own command that deletes sessions, when its ACP server offers none.
     pub delete: Option<verre_agent_acp::DeleteCommand>,
     /// The agent's own command that resumes a session in a terminal; `{id}` is the session ID.
@@ -339,18 +340,22 @@ pub(crate) struct AcpBuiltin {
 }
 
 #[cfg(feature = "acp")]
-pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
-    AcpBuiltin {
-        id: "antigravity",
-        name: "Antigravity",
-        commands: &["agy"],
-        default_args: &["acp"],
-        default_env: &[],
-        runtime_scope: verre_agent_acp::RuntimeScope::Shared,
-        quota: Some(verre_agent_acp::QuotaCommand::ANTIGRAVITY),
-        delete: Some(verre_agent_acp::DeleteCommand::ANTIGRAVITY),
-        resume: Some(&["agy", "--conversation", "{id}"]),
-    },
+static ANTIGRAVITY: AcpBuiltin = AcpBuiltin {
+    id: "antigravity",
+    name: "Antigravity",
+    commands: &["agy"],
+    default_args: &["acp"],
+    default_env: &[],
+    runtime_scope: verre_agent_acp::RuntimeScope::Shared,
+    quota: Some(verre_agent_acp::QuotaCommand::ANTIGRAVITY),
+    models: Some(verre_agent_acp::ModelsCommand::ANTIGRAVITY),
+    delete: Some(verre_agent_acp::DeleteCommand::ANTIGRAVITY),
+    resume: Some(&["agy", "--conversation", "{id}"]),
+};
+
+/// Presets for the agents Verre serves besides Antigravity. The default build leaves them out.
+#[cfg(feature = "other-agents")]
+static OTHER_AGENTS: &[AcpBuiltin] = &[
     AcpBuiltin {
         id: "devin",
         name: "Devin",
@@ -359,6 +364,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -370,6 +376,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: Some(&["kiro-cli", "chat", "--resume-id", "{id}"]),
     },
@@ -381,6 +388,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -392,6 +400,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -403,6 +412,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -414,6 +424,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -425,6 +436,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -436,6 +448,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -447,6 +460,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -458,6 +472,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -472,6 +487,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         ],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -483,6 +499,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -494,6 +511,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[("AUGMENT_DISABLE_AUTO_UPDATE", "1")],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -505,6 +523,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -516,6 +535,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -527,6 +547,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -538,6 +559,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -549,6 +571,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::PerWorkspace,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -560,6 +583,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -571,6 +595,7 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
@@ -582,10 +607,28 @@ pub(crate) const ACP_BUILTINS: &[AcpBuiltin] = &[
         default_env: &[],
         runtime_scope: verre_agent_acp::RuntimeScope::Shared,
         quota: None,
+        models: None,
         delete: None,
         resume: None,
     },
 ];
+#[cfg(all(feature = "acp", not(feature = "other-agents")))]
+static OTHER_AGENTS: &[AcpBuiltin] = &[];
+
+#[cfg(feature = "acp")]
+pub(crate) fn acp_builtins() -> impl Iterator<Item = &'static AcpBuiltin> {
+    std::iter::once(&ANTIGRAVITY).chain(OTHER_AGENTS)
+}
+
+/// ACP commands from the settings file. Only a build with other agents offers them.
+#[cfg(feature = "acp")]
+fn custom_agents(settings: &Settings) -> &[verre_proto::rpc::CustomAcpAgent] {
+    if cfg!(feature = "other-agents") {
+        &settings.custom_acp_agents
+    } else {
+        &[]
+    }
+}
 
 fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
     #[allow(unused_mut)]
@@ -618,11 +661,10 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
     #[cfg(feature = "acp")]
     {
         use verre_agent_acp::{AcpAgent, SpawnSpec};
-        for builtin in ACP_BUILTINS {
+        for builtin in acp_builtins() {
             let config = _settings.agents.get(builtin.id);
             let explicit_override = config.is_some_and(|c| c.binary_path.is_some());
-            let legacy_custom = _settings
-                .custom_acp_agents
+            let legacy_custom = custom_agents(_settings)
                 .iter()
                 .find(|custom| custom.id == builtin.id);
             let spec = if let (false, Some(custom)) = (explicit_override, legacy_custom) {
@@ -650,6 +692,9 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
             if let Some(command) = builtin.quota {
                 agent = agent.with_quota(command);
             }
+            if let Some(command) = builtin.models {
+                agent = agent.with_models(command);
+            }
             if let Some(command) = builtin.delete {
                 agent = agent.with_delete_command(command);
             }
@@ -666,7 +711,7 @@ fn built_ins(_settings: &Settings) -> Vec<Arc<dyn Agent>> {
             agents.push(Arc::new(agent));
         }
         let built_in_count = agents.len();
-        for custom in &_settings.custom_acp_agents {
+        for custom in custom_agents(_settings) {
             if agents[..built_in_count]
                 .iter()
                 .any(|agent| agent.id() == custom.id)
@@ -753,12 +798,37 @@ fn acp_defaults(builtin: &AcpBuiltin, spec: &mut verre_agent_api::process::Spawn
     }
 }
 
-#[cfg(all(test, feature = "acp"))]
-fn find_builtin(id: &str) -> &'static AcpBuiltin {
-    ACP_BUILTINS.iter().find(|entry| entry.id == id).unwrap()
+#[cfg(all(
+    test,
+    feature = "acp",
+    not(any(feature = "other-agents", feature = "claude", feature = "codex"))
+))]
+#[test]
+fn the_default_build_offers_antigravity_alone() {
+    let mut settings = Settings::default();
+    for id in ["mine", "antigravity"] {
+        settings
+            .custom_acp_agents
+            .push(verre_proto::rpc::CustomAcpAgent {
+                id: id.into(),
+                name: "Mine".into(),
+                command: "mine".into(),
+                args: Vec::new(),
+                env: BTreeMap::new(),
+            });
+    }
+    let registry = Registry::from_settings(&settings).unwrap();
+    assert_eq!(registry.ids().collect::<Vec<_>>(), ["antigravity"]);
+    let info = registry.get("antigravity").unwrap().snapshot().unwrap();
+    assert_eq!(info.name, "Antigravity");
 }
 
-#[cfg(all(test, feature = "acp"))]
+#[cfg(all(test, feature = "other-agents"))]
+fn find_builtin(id: &str) -> &'static AcpBuiltin {
+    acp_builtins().find(|entry| entry.id == id).unwrap()
+}
+
+#[cfg(all(test, feature = "other-agents"))]
 #[test]
 fn devin_respects_explicit_process_model() {
     use verre_agent_api::process::SpawnSpec;
@@ -779,14 +849,14 @@ fn devin_respects_explicit_process_model() {
     assert_eq!(spec.args, ["acp", "--process-model", "in-process"]);
 }
 
-#[cfg(all(test, feature = "acp"))]
+#[cfg(all(test, feature = "other-agents"))]
 #[test]
 fn builtin_acp_presets_construct_idempotent_args_and_unique_ids() {
     use std::collections::HashSet;
     use verre_agent_api::process::SpawnSpec;
 
     let mut ids = HashSet::new();
-    for builtin in ACP_BUILTINS {
+    for builtin in acp_builtins() {
         assert!(
             ids.insert(builtin.id),
             "duplicate builtin id {}",
@@ -888,7 +958,7 @@ fn builtin_acp_presets_construct_idempotent_args_and_unique_ids() {
     assert_eq!(trae_flag.args, ["--acp", "--profile", "work"]);
 }
 
-#[cfg(all(test, feature = "acp"))]
+#[cfg(all(test, feature = "other-agents"))]
 #[test]
 fn rovo_uses_native_acp_and_keeps_existing_custom_commands() {
     use verre_agent_api::process::SpawnSpec;
@@ -919,7 +989,7 @@ fn rovo_uses_native_acp_and_keeps_existing_custom_commands() {
     assert_eq!(info.path, Some(command));
 }
 
-#[cfg(all(test, feature = "acp"))]
+#[cfg(all(test, feature = "other-agents"))]
 #[tokio::test]
 async fn kiro_is_registered_once_and_uses_builtin_overrides() {
     use verre_agent_api::process::SpawnSpec;
@@ -1012,7 +1082,7 @@ fn claude_projects(settings: &Settings) -> PathBuf {
         .join("projects")
 }
 
-#[cfg(any(feature = "claude", feature = "codex", feature = "acp"))]
+#[cfg(any(feature = "claude", feature = "codex", feature = "other-agents"))]
 fn agent_path(settings: &Settings, id: &str, variable: &str, default: &str) -> Option<PathBuf> {
     settings
         .agents
@@ -1074,8 +1144,7 @@ pub(crate) fn disabled_info(id: &str) -> AgentInfo {
         "codex" => ("Codex", AgentKind::Codex),
         _ => {
             #[cfg(feature = "acp")]
-            let name = ACP_BUILTINS
-                .iter()
+            let name = acp_builtins()
                 .find(|entry| entry.id == id)
                 .map_or(id, |entry| entry.name);
             #[cfg(not(feature = "acp"))]

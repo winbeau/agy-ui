@@ -14,10 +14,10 @@ async fn serves_on_loopback_and_prints_local_url() {
         r#"{"agents":{"claude":{"enabled":false},"codex":{"enabled":false},"antigravity":{"enabled":false},"devin":{"enabled":false},"kiro":{"enabled":false}}}"#,
     )
     .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_verre"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agy-ui"))
         .args(["serve", "--port", "0"])
-        .env("VERRE_HOME", data.path())
-        .env_remove("VERRE_WEB_DIR")
+        .env("AGY_UI_HOME", data.path())
+        .env_remove("AGY_UI_WEB_DIR")
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()

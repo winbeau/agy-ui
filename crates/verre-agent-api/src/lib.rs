@@ -20,11 +20,13 @@ use verre_proto::{
 };
 
 pub use async_trait::async_trait;
+pub use own_sessions::{Opening, OwnSessions, SIDE_QUESTION_MARK};
 pub use wirelog::WireLog;
 
 pub mod detection;
 pub mod drift;
 pub mod jsonrpc;
+mod own_sessions;
 pub mod process;
 pub mod wirelog;
 
@@ -481,6 +483,8 @@ impl SessionRecord {
 #[derive(Debug, Clone, Default)]
 pub struct SessionPage {
     pub sessions: Vec<SessionRecord>,
+    /// Native ids of sessions Verre opened for its own use. They may exist but are never shown.
+    pub hidden: Vec<String>,
     pub next_cursor: Option<String>,
     pub incomplete: bool,
 }
@@ -523,6 +527,15 @@ pub trait Agent: Send + Sync + 'static {
     }
     /// Reads account rate limits in the background without blocking `info()`.
     async fn rate_limits(&self) -> Option<(Vec<verre_proto::RateLimit>, i64)> {
+        None
+    }
+    /// Whether the agent can tell the effort levels of models it is not running.
+    fn lists_model_efforts(&self) -> bool {
+        false
+    }
+    /// The effort levels each model offers, from low to max. Runs the agent and may take seconds;
+    /// `None` when that failed.
+    async fn model_efforts(&self) -> Option<BTreeMap<String, Vec<String>>> {
         None
     }
     async fn info(&self) -> AgentInfo;

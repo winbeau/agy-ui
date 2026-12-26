@@ -92,15 +92,75 @@ pub(super) fn spawn(
     })
 }
 
+/// Starts a watchdog for a session `leader` that is already running.
+pub(super) fn adopt(leader: u32) -> io::Result<Tree> {
+    let leader = libc::pid_t::try_from(leader).map_err(io::Error::other)?;
+    let (watchdog, lifetime) = io::pipe()?;
+    let max_fd = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
+    if max_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Only async-signal-safe calls after the fork: other threads may hold any lock.
+    let child = unsafe { libc::fork() };
+    match child {
+        -1 => Err(io::Error::last_os_error()),
+        0 => unsafe {
+            // The watchdog is a grandchild, so that nobody here has to reap it.
+            match libc::fork() {
+                -1 => libc::_exit(1),
+                0 => {
+                    libc::close(lifetime.as_raw_fd());
+                    libc::setsid();
+                    watch_session(watchdog.as_raw_fd(), max_fd as libc::c_int, leader)
+                }
+                _ => libc::_exit(0),
+            }
+        },
+        _ => {
+            let mut status = 0;
+            while unsafe { libc::waitpid(child, &mut status, 0) } == -1 {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+            if status != 0 {
+                return Err(io::Error::other("could not start the process watchdog"));
+            }
+            Ok(Tree(Mutex::new(Some(lifetime))))
+        }
+    }
+}
+
+pub(super) fn hang_up(leader: u32) {
+    if let Ok(leader) = libc::pid_t::try_from(leader) {
+        unsafe { libc::kill(-leader, libc::SIGHUP) };
+    }
+}
+
+unsafe fn watch_session(watchdog_fd: libc::c_int, max_fd: libc::c_int, leader: libc::pid_t) -> ! {
+    outlive(watchdog_fd, max_fd, leader);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    descendants::terminate_session(leader);
+    libc::kill(-leader, libc::SIGKILL);
+    libc::_exit(0);
+}
+
 /// How often the watchdog checks for descendants that left the original process group.
 /// Shutdown wakes `poll` immediately on pipe EOF regardless of this interval.
 const WATCHDOG_POLL_MS: libc::c_int = 1_000;
 
 /// The pre-exec watchdog stays in the child group. EOF also detects SIGKILL of Verre.
-unsafe fn watch_parent(watchdog_fd: libc::c_int, max_fd: libc::c_int, _leader: libc::pid_t) -> ! {
+unsafe fn watch_parent(watchdog_fd: libc::c_int, max_fd: libc::c_int, leader: libc::pid_t) -> ! {
+    outlive(watchdog_fd, max_fd, leader);
+    libc::kill(0, libc::SIGKILL);
+    libc::_exit(1);
+}
+
+/// Waits for the other end of the pipe to close, then kills `leader` and its descendants.
+unsafe fn outlive(watchdog_fd: libc::c_int, max_fd: libc::c_int, _leader: libc::pid_t) {
     if libc::dup2(watchdog_fd, libc::STDIN_FILENO) == -1 {
-        libc::kill(0, libc::SIGKILL);
-        libc::_exit(1);
+        return;
     }
     close_other_fds(max_fd);
     let mut signals = std::mem::zeroed();
@@ -125,8 +185,6 @@ unsafe fn watch_parent(watchdog_fd: libc::c_int, max_fd: libc::c_int, _leader: l
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     descendants.terminate();
-    libc::kill(0, libc::SIGKILL);
-    libc::_exit(1);
 }
 
 unsafe fn close_other_fds(max_fd: libc::c_int) {

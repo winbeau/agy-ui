@@ -4423,7 +4423,8 @@ mod tests {
 
     fn test_core() -> (tempfile::TempDir, Arc<Core>) {
         let root = tempfile::tempdir().unwrap();
-        let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         (root, Core::new(home, crate::registry::Registry::default()))
     }
 
@@ -4603,7 +4604,8 @@ mod tests {
     /// A running thread whose agent asked `ids` without waiting, each a request with two questions.
     fn asking(ids: &[&str]) -> (tempfile::TempDir, Arc<Core>, Arc<Thread>, Arc<Asker>) {
         let root = tempfile::tempdir().unwrap();
-        let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let registry = crate::registry::Registry::new([
             Arc::new(Asker::default()) as Arc<dyn verre_agent_api::Agent>
         ])
@@ -5159,6 +5161,7 @@ mod tests {
             options: options(ids, "pro"),
             commands: Vec::new(),
             needs_session: false,
+            ..Default::default()
         };
 
         let (thread, generation) = attached(&core);
@@ -5402,7 +5405,8 @@ mod tests {
         }
 
         let root = tempfile::tempdir().unwrap();
-        let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let registry = crate::registry::Registry::new([
             Arc::new(DummyAgent) as Arc<dyn verre_agent_api::Agent>
         ])

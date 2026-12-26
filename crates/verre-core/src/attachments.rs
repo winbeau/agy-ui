@@ -218,7 +218,7 @@ mod tests {
 
     fn home() -> (tempfile::TempDir, Home) {
         let parent = tempfile::tempdir().unwrap();
-        let home = Home::open(parent.path().join(".verre"), parent.path().into()).unwrap();
+        let home = Home::open(parent.path().join(".agy-ui"), parent.path().into()).unwrap();
         (parent, home)
     }
 

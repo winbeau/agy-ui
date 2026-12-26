@@ -12,15 +12,18 @@ use std::{
 };
 
 use rusqlite::{Connection, OptionalExtension};
-use verre_agent_api::{AgentError, Result, SessionRecord, Transcript};
+use verre_agent_api::{AgentError, Result, SessionRecord, Transcript, SIDE_QUESTION_MARK};
 use verre_proto::{rpc::ErrorCode, ThreadSource};
 
 use crate::wire::{timestamp_ms, Msg};
 
+mod activity;
 pub mod steps;
 #[cfg(test)]
 mod store_tests;
 pub mod swarm;
+pub mod tasks;
+mod transcript;
 mod util;
 pub mod wire;
 
@@ -251,6 +254,7 @@ struct FileFacts {
     updated_at: Option<i64>,
     workspace: Option<PathBuf>,
     first_input: Option<String>,
+    side_branch: bool,
 }
 
 /// Size and modification time; a file whose stamp is unchanged needs no second read.
@@ -287,6 +291,17 @@ pub struct ListCache {
     facts: HashMap<String, CachedFacts>,
     /// The summary rows, with the stamps of the database and its WAL they were read at.
     summaries: Option<(FileStamps, HashMap<String, Summary>)>,
+    side_branches: Vec<String>,
+    /// Named conversations looked at once: whether they are such a branch, which never changes.
+    named: HashMap<String, bool>,
+}
+
+impl ListCache {
+    /// Conversations the last listing left out because they are branches Verre made to answer a
+    /// side question.
+    pub fn side_branches(&self) -> &[String] {
+        &self.side_branches
+    }
 }
 
 fn read_file_facts(path: &Path, needs_activity: bool) -> rusqlite::Result<FileFacts> {
@@ -332,24 +347,43 @@ fn read_file_facts(path: &Path, needs_activity: bool) -> rusqlite::Result<FileFa
                 }
             }
         }
-        let payload: Option<Vec<u8>> = conn
-            .query_row(
-                "SELECT step_payload FROM steps WHERE step_type = ?1 ORDER BY idx LIMIT 1",
-                [steps::STEP_USER_INPUT],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten();
-        facts.first_input = payload.and_then(|p| {
-            let input = Msg(&p).msg(19)?;
-            input
-                .text(2)
-                .or_else(|| input.msgs(3).find_map(|i| i.text(1)))
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-        });
+        facts.first_input = user_input(&conn, "ASC")?;
+        facts.side_branch = asks_side_question(&conn)?;
     }
     Ok(facts)
+}
+
+/// The first (`ASC`) or last (`DESC`) message of the user.
+fn user_input(conn: &Connection, order: &str) -> rusqlite::Result<Option<String>> {
+    let payload: Option<Vec<u8>> = conn
+        .query_row(
+            &format!(
+                "SELECT step_payload FROM steps WHERE step_type = ?1 ORDER BY idx {order} LIMIT 1"
+            ),
+            [steps::STEP_USER_INPUT],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(payload.and_then(|p| {
+        let input = Msg(&p).msg(19)?;
+        input
+            .text(2)
+            .or_else(|| input.msgs(3).find_map(|i| i.text(1)))
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+    }))
+}
+
+/// Whether this is a branch made to answer a side question. Such a branch starts with the messages
+/// of the conversation it was made from, so only the last one tells.
+fn asks_side_question(conn: &Connection) -> rusqlite::Result<bool> {
+    Ok(user_input(conn, "DESC")?.is_some_and(|text| text.starts_with(SIDE_QUESTION_MARK)))
+}
+
+fn is_side_branch(path: &Path) -> rusqlite::Result<bool> {
+    let conn = sqlite::open_readonly(path)?;
+    Ok(has_table(&conn, "steps")? && asks_side_question(&conn)?)
 }
 
 /// Which CLI conversations were created by which kind of `agy` run, from the CLI's own logs.
@@ -531,6 +565,7 @@ impl Store {
             }
             Err(e) => return Err(internal(e)),
         };
+        cache.side_branches.clear();
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         let mut facts_seen = HashMap::new();
@@ -579,6 +614,21 @@ impl Store {
             } else {
                 FileFacts::default()
             };
+            // Side questions are asked over `agy acp`, so only its store holds their branches.
+            let side_branch = if needs_facts || needs_activity || self.kind != StoreKind::Cli {
+                facts.side_branch
+            } else if let Some(known) = cache.named.get(id) {
+                *known
+            } else if let Ok(found) = is_side_branch(&path) {
+                cache.named.insert(id.to_owned(), found);
+                found
+            } else {
+                false
+            };
+            if side_branch {
+                cache.side_branches.push(id.to_owned());
+                continue;
+            }
             let empty = Summary::default();
             let s = summary.unwrap_or(&empty);
             let wal_time = fs::metadata(&wal)
@@ -639,6 +689,7 @@ impl Store {
             out.push((record.classify("antigravity"), native_activity));
         }
         cache.facts = facts_seen;
+        cache.named.retain(|id, _| seen.contains(id));
         cache.summaries = Some((stamps, summaries));
         out.sort_by(|(left, _), (right, _)| {
             right

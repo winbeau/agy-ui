@@ -76,6 +76,26 @@ fn main() {
             emit(format!("{} {}", process.id(), line(&mut stdout).await));
             let _ = process.wait().await;
         }),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Some("fixture-guard-host") => {
+            use std::os::unix::process::CommandExt;
+            let mut session = Command::new(env::current_exe().unwrap());
+            session.arg("fixture-tree").stdout(Stdio::piped());
+            unsafe {
+                session.pre_exec(|| match libc::setsid() {
+                    -1 => Err(io::Error::last_os_error()),
+                    _ => Ok(()),
+                });
+            }
+            let mut session = session.spawn().unwrap();
+            let _guard = verre_agent_api::process::ProcessGuard::adopt(session.id()).unwrap();
+            let mut leaf = String::new();
+            io::BufReader::new(session.stdout.take().unwrap())
+                .read_line(&mut leaf)
+                .unwrap();
+            emit(format!("{} {}", session.id(), leaf.trim()));
+            session.wait().unwrap();
+        }
         _ => runtime().block_on(async {
             tokio::time::timeout(Duration::from_secs(25), async {
                 round_trip().await;
@@ -99,6 +119,8 @@ fn main() {
                     tree_shutdown(TreeShutdown::Drop, "fixture-threaded-detached-tree").await;
                     host_death("fixture-detached-tree", 3).await;
                     println!("setsid descendants after drop, stop and hard host exit ... ok");
+                    death_of("fixture-guard-host", "", 2).await;
+                    println!("adopted session after hard host exit ... ok");
                 }
                 #[cfg(target_os = "linux")]
                 {
@@ -448,8 +470,12 @@ async fn tree_shutdown(shutdown: TreeShutdown, mode: &str) {
 }
 
 async fn host_death(mode: &str, expected: usize) {
+    death_of("fixture-host", mode, expected).await;
+}
+
+async fn death_of(host: &str, mode: &str, expected: usize) {
     let mut host = tokio::process::Command::new(env::current_exe().unwrap())
-        .arg("fixture-host")
+        .arg(host)
         .arg(mode)
         .stdout(Stdio::piped())
         .kill_on_drop(true)

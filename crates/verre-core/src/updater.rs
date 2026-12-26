@@ -435,7 +435,7 @@ impl Core {
         }
         if remote_client {
             return Err(crate::bad_request(
-                "This copy of Verre cannot update itself. Install the new version on that computer.",
+                "This copy of AgyUI cannot update itself. Install the new version on that computer.",
             ));
         }
         let url = driver
@@ -709,7 +709,7 @@ mod tests {
 
     fn core() -> (tempfile::TempDir, Arc<Core>) {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         (root, Core::new(home, Registry::default()))
     }
 
@@ -816,7 +816,7 @@ mod tests {
         assert!(core.home.read_state(|state| state.restart.is_none()));
         drop(core);
 
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
         core.expect_restart(true);
         core.home

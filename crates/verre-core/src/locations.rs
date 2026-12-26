@@ -85,13 +85,13 @@ pub(crate) fn chosen(
         for dir in used {
             if path == dir {
                 return Err(bad_request(format!(
-                    "Verre already uses {}",
+                    "AgyUI already uses {}",
                     path.display()
                 )));
             }
             if path.starts_with(&dir) {
                 return Err(bad_request(format!(
-                    "{} is inside {}, which Verre already uses",
+                    "{} is inside {}, which AgyUI already uses",
                     path.display(),
                     dir.display()
                 )));
@@ -203,7 +203,7 @@ pub(crate) fn status(home: &Home) -> Result<StorageStatus> {
         data: StorageFolder {
             path: data.to_string_lossy().into_owned(),
             bytes,
-            custom: data != files::normalize(&home.user_home().join(".verre")),
+            custom: data != files::normalize(&home.user_home().join(".agy-ui")),
         },
         data_parts,
         quick_chats: folder(current, locations.quick_chats.is_some()),
@@ -547,7 +547,7 @@ mod tests {
     use super::*;
 
     fn open_home(parent: &Path) -> Home {
-        Home::open(parent.join(".verre"), parent.into()).unwrap()
+        Home::open(parent.join(".agy-ui"), parent.into()).unwrap()
     }
 
     fn text(path: &Path) -> String {

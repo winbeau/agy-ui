@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, RwLock,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
@@ -62,9 +62,23 @@ pub struct Core {
     agent_config_epochs: std::sync::Mutex<HashMap<String, u64>>,
     /// When cached options were last checked against their agent, by `option_key`.
     options_checked: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    model_efforts: std::sync::Mutex<HashMap<String, ModelEfforts>>,
     pub(crate) updates: crate::updater::Updates,
     pub(crate) swarm_watcher: crate::swarm::SwarmWatcher,
+    pub(crate) terminals: Arc<crate::terminal::Terminals>,
     pub home: Home,
+}
+
+const EFFORTS_MAX_AGE: Duration = Duration::from_secs(60 * 60);
+/// How soon a list that could not be read is asked for again.
+const EFFORTS_RETRY: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Default)]
+struct ModelEfforts {
+    version: Option<String>,
+    levels: BTreeMap<String, Vec<String>>,
+    fresh_until: Option<Instant>,
+    reading: bool,
 }
 
 #[derive(Default)]
@@ -94,11 +108,11 @@ impl Core {
                         state.threads.entry(id).or_default().created_here = true;
                     }
                 }) {
-                    home.log(&format!("Could not keep Verre session origins: {error}"));
+                    home.log(&format!("Could not keep AgyUI session origins: {error}"));
                 }
             }
             Ok(_) => {}
-            Err(error) => home.log(&format!("Could not read Verre session origins: {error}")),
+            Err(error) => home.log(&format!("Could not read AgyUI session origins: {error}")),
         }
         if let Err(error) = crate::locations::settle_voice_move(&home) {
             home.log(&format!(
@@ -141,8 +155,10 @@ impl Core {
             idle_options: Default::default(),
             agent_config_epochs: Default::default(),
             options_checked: Default::default(),
+            model_efforts: Default::default(),
             updates: Default::default(),
             swarm_watcher: Default::default(),
+            terminals: Default::default(),
         })
     }
 
@@ -262,11 +278,11 @@ impl Core {
         .map_err(internal)?
     }
 
-    pub(crate) async fn open_workspace_pdf(
+    pub(crate) async fn open_workspace_document(
         &self,
         params: WorkspaceFileParams,
         remote: bool,
-    ) -> Result<(std::fs::File, u64, String)> {
+    ) -> Result<workspace::Document> {
         let projects = remote.then(|| self.projects()).transpose()?;
         tokio::task::spawn_blocking(move || {
             let raw_cwd = params.cwd.trim();
@@ -277,7 +293,7 @@ impl Core {
             } else {
                 Some(files::directory(Path::new(raw_cwd))?)
             };
-            workspace::open_pdf(cwd.as_deref(), &params.path, remote)
+            workspace::open_document(cwd.as_deref(), &params.path, remote)
         })
         .await
         .map_err(internal)?
@@ -559,6 +575,8 @@ impl Core {
         for thread in self.sessions.snapshot() {
             tasks.spawn(async move { thread.shutdown().await });
         }
+        let terminals = self.terminals.clone();
+        tasks.spawn(async move { terminals.close_all().await });
         while tasks.join_next().await.is_some() {}
         self.voice.unload().await;
         self.registry().shutdown().await;
@@ -602,9 +620,14 @@ impl Core {
                 .collect(),
             manage_host: !remote_client,
             builtin_agent_ids: {
-                let ids = ["claude", "codex"].into_iter();
+                let ids = [
+                    ("claude", cfg!(feature = "claude")),
+                    ("codex", cfg!(feature = "codex")),
+                ]
+                .into_iter()
+                .filter_map(|(id, included)| included.then_some(id));
                 #[cfg(feature = "acp")]
-                let ids = ids.chain(crate::registry::ACP_BUILTINS.iter().map(|preset| preset.id));
+                let ids = ids.chain(crate::registry::acp_builtins().map(|preset| preset.id));
                 ids.map(str::to_owned).collect()
             },
             remote_client,
@@ -637,6 +660,34 @@ impl Core {
         }
         let guard = self.detection_refresh.lock().await;
         self.agents_with_lock(refresh, guard).await
+    }
+
+    /// The agents, within moments. What an agent says about itself can take seconds to read, so
+    /// until then this is what is known without asking it, and `agents.updated` brings the rest.
+    pub(crate) async fn agents_so_far(self: &Arc<Self>) -> Vec<AgentInfo> {
+        const PATIENCE: Duration = Duration::from_millis(100);
+        let core = Arc::clone(self);
+        let mut detection = tokio::spawn(async move { core.agents(false).await });
+        if let Ok(agents) = tokio::time::timeout(PATIENCE, &mut detection).await {
+            return agents.unwrap_or_default();
+        }
+        let snapshots: Option<Vec<_>> = self
+            .registry()
+            .all()
+            .map(|agent| agent.snapshot())
+            .collect();
+        let detected = self.detection.read().unwrap().agents.is_some();
+        match snapshots {
+            Some(mut agents) if !detected => {
+                for info in &mut agents {
+                    if self.check_agent_enabled(&info.id).is_ok() {
+                        self.merge_agent_rate_limits(info);
+                    }
+                }
+                self.current_auth(agents)
+            }
+            _ => detection.await.unwrap_or_default(),
+        }
     }
 
     async fn agents_with_lock(
@@ -789,7 +840,11 @@ impl Core {
             for (id, agent, epoch) in targets {
                 tasks.spawn(async move { (id, epoch, agent.rate_limits().await) });
             }
-            while let Some(Ok((id, epoch, Some((limits, _))))) = tasks.join_next().await {
+            while let Some(finished) = tasks.join_next().await {
+                // An agent without a quota must not end the wait for the others.
+                let Ok((id, epoch, Some((limits, _)))) = finished else {
+                    continue;
+                };
                 if !core.is_shutting_down() && core.agent_config_epoch(&id) == epoch {
                     core.record_agent_rate_limits(&id, limits);
                 }
@@ -1125,6 +1180,77 @@ impl Core {
         self: &Arc<Self>,
         params: AgentOptionsParams,
     ) -> Result<AgentOptionsResult> {
+        let agent_id = params.agent_id.clone();
+        let mut result = self.read_agent_options(params).await?;
+        if let Ok(agent) = self.registry().get(&agent_id) {
+            result.model_efforts = self.model_efforts(agent).await;
+        }
+        Ok(result)
+    }
+
+    /// The effort levels an agent listed last. Missing or old ones are read in the background, and
+    /// `agents.optionsChanged` tells clients when others arrived.
+    async fn model_efforts(
+        self: &Arc<Self>,
+        agent: Arc<dyn verre_agent_api::Agent>,
+    ) -> BTreeMap<String, Vec<String>> {
+        if !agent.lists_model_efforts() {
+            return BTreeMap::new();
+        }
+        let id = agent.id().to_owned();
+        let version = agent.version().await;
+        let known = {
+            let mut efforts = self.model_efforts.lock().unwrap();
+            let known = efforts.entry(id.clone()).or_default();
+            if known.version != version {
+                *known = ModelEfforts {
+                    version: version.clone(),
+                    ..Default::default()
+                };
+            }
+            if known.reading || known.fresh_until.is_some_and(|at| at > Instant::now()) {
+                return known.levels.clone();
+            }
+            known.reading = true;
+            known.levels.clone()
+        };
+        let core = Arc::clone(self);
+        tokio::spawn(async move {
+            let read = agent.model_efforts().await;
+            if read.is_none() {
+                core.home.log(&format!(
+                    "Could not list the models of {id} and their effort levels"
+                ));
+            }
+            let changed = {
+                let mut efforts = core.model_efforts.lock().unwrap();
+                let known = efforts.entry(id.clone()).or_default();
+                if known.version != version {
+                    return;
+                }
+                known.reading = false;
+                let keep = if read.is_some() {
+                    EFFORTS_MAX_AGE
+                } else {
+                    EFFORTS_RETRY
+                };
+                known.fresh_until = Some(Instant::now() + keep);
+                let levels = read.unwrap_or_default();
+                let changed = known.levels != levels;
+                known.levels = levels;
+                changed
+            };
+            if changed && !core.is_shutting_down() {
+                core.publish(ServerEvent::AgentOptionsChanged { agent_id: id });
+            }
+        });
+        known
+    }
+
+    async fn read_agent_options(
+        self: &Arc<Self>,
+        params: AgentOptionsParams,
+    ) -> Result<AgentOptionsResult> {
         self.check_agent_enabled(&params.agent_id)?;
         let epoch = self.agent_config_epoch(&params.agent_id);
         let registry = self.registry();
@@ -1213,6 +1339,7 @@ impl Core {
                             options: value.options.clone(),
                             commands: Vec::new(),
                             needs_session: false,
+                            ..Default::default()
                         },
                     )
                 })
@@ -1229,6 +1356,7 @@ impl Core {
                 options: independent.options,
                 commands: independent.commands,
                 needs_session: true,
+                ..Default::default()
             });
         }
         let options = self
@@ -1244,6 +1372,7 @@ impl Core {
             options: options.options,
             commands: options.commands,
             needs_session: false,
+            ..Default::default()
         };
         normalize_agent_options(agent.id(), &mut result.options);
         // A model the agent no longer has leaves the session as it started, which is what a
@@ -1351,6 +1480,7 @@ impl Core {
                 options: fresh.options,
                 commands: fresh.commands,
                 needs_session: false,
+                ..Default::default()
             };
             normalize_agent_options(agent.id(), &mut result.options);
             if result.options == shown.options && result.commands == shown.commands {
@@ -1447,6 +1577,7 @@ impl Core {
                     options,
                     commands,
                     needs_session: false,
+                    ..Default::default()
                 };
                 return (result, CachedOptions::Own);
             }
@@ -1492,6 +1623,7 @@ impl Core {
                 options,
                 commands,
                 needs_session: false,
+                ..Default::default()
             };
             let from = if fits {
                 CachedOptions::ForModel
@@ -1535,6 +1667,7 @@ impl Core {
             options: options.options,
             commands: options.commands,
             needs_session: false,
+            ..Default::default()
         };
         let unselected = BTreeMap::new();
         if crate::sessions::models(&result.options).next().is_none() {
@@ -1682,7 +1815,7 @@ impl Core {
             state.threads.entry(id.to_owned()).or_default().created_here = true;
         }) {
             self.home.log(&format!(
-                "Could not remember {id} as created in Verre: {error}"
+                "Could not remember {id} as created in AgyUI: {error}"
             ));
         }
     }
@@ -2685,7 +2818,7 @@ mod tests {
     fn data_dir_matches_quick_chat_folders_when_reached_through_a_link() {
         let root = tempfile::tempdir().unwrap();
         let real = root.path().join("moved");
-        let link = root.path().join(".verre");
+        let link = root.path().join(".agy-ui");
         std::fs::create_dir(&real).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real, &link).unwrap();
@@ -2751,6 +2884,7 @@ mod tests {
             .unwrap(),
             commands: Vec::new(),
             needs_session: false,
+            ..Default::default()
         };
         let key = |agent: &str, cwd: &str, model: Option<&str>| {
             let selected = model
@@ -2801,6 +2935,7 @@ mod tests {
             options: Vec::new(),
             commands: Vec::new(),
             needs_session: false,
+            ..Default::default()
         };
         let key = |agent: &str, version: Option<&str>, cwd: &str, model: Option<&str>| {
             let selected = model
@@ -2857,7 +2992,7 @@ mod tests {
     #[tokio::test]
     async fn chosen_storage_folders_hold_new_quick_chats_and_the_voice_models() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
         let set = |kind, path: Option<&Path>| {
             core.set_storage(StorageSetParams {
@@ -2922,7 +3057,7 @@ mod tests {
         for path in [&project, &other] {
             std::fs::create_dir(path).unwrap();
         }
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
         for (native_id, cwd, live, pinned) in [
             ("first", &project, false, false),
@@ -2995,7 +3130,7 @@ mod tests {
     #[test]
     fn theme_watch_tracks_only_local_preferences() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         home.change_state(|state| {
             state
                 .prefs
@@ -3035,7 +3170,7 @@ mod tests {
     #[test]
     fn thread_pin_persists_in_local_state_and_publishes() {
         let root = tempfile::tempdir().unwrap();
-        let app_dir = root.path().join(".verre");
+        let app_dir = root.path().join(".agy-ui");
         let home = Home::open(app_dir.clone(), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
         let thread = summary(
@@ -3082,7 +3217,7 @@ mod tests {
         assert!(!update(&core, Some(false)).pinned);
     }
 
-    #[cfg(feature = "acp")]
+    #[cfg(feature = "other-agents")]
     #[tokio::test]
     async fn agents_missing_at_startup_are_found_again_without_a_restart() {
         // An entry that knows the full path sees the file itself; one that only knows a command
@@ -3092,10 +3227,10 @@ mod tests {
             let binary = root
                 .path()
                 .join(if cfg!(windows) { "late.exe" } else { "late" });
-            let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+            let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
             let mut agents: serde_json::Map<_, _> = ["claude", "codex"]
                 .into_iter()
-                .chain(crate::registry::ACP_BUILTINS.iter().map(|preset| preset.id))
+                .chain(crate::registry::acp_builtins().map(|preset| preset.id))
                 .map(|id| (id.to_owned(), json!({"enabled": false})))
                 .collect();
             agents.insert("late".into(), json!({"enabled": true}));
@@ -3144,7 +3279,7 @@ mod tests {
     #[tokio::test]
     async fn desktop_notification_respects_settings_and_emits_navigation() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
         let mut notifications = core.notify_subscribe();
         let mut badge = core.badge_watch();
@@ -3243,7 +3378,7 @@ mod tests {
     #[test]
     fn thread_visibility_and_project_root_activity() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
         let records = [
             ("root", ThreadSource::Cli, None, "Root", None, None, false),
@@ -3374,11 +3509,11 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "acp")]
+    #[cfg(feature = "other-agents")]
     #[tokio::test]
     async fn settings_add_and_remove_custom_agents_without_restart() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
         let mut events = core.events.subscribe();
         let command = root.path().join("missing-custom-agent");
@@ -3455,7 +3590,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let project = files::normalize(root.path());
         let cwd = project.to_string_lossy().into_owned();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
         let make = |updated_at: i64| {
             summary(
@@ -3559,7 +3694,7 @@ mod tests {
         let shelf = folder("shelf");
         let automated = folder("automated");
         let faint = folder("faint");
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, Registry::default());
         let add = |native: &str, cwd: &std::path::PathBuf, internal: bool, text: &str| {
             let thread = summary(
@@ -3773,7 +3908,7 @@ mod tests {
         let cwd = root.path().join("project");
         std::fs::create_dir_all(&cwd).unwrap();
         let cwd_str = cwd.to_string_lossy().into_owned();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let agent = Arc::new(ToggleAcpAgent {
             version: std::sync::Mutex::new("1.6.3".into()),
             prepared: std::sync::Mutex::new(mode_only()),
@@ -3823,6 +3958,7 @@ mod tests {
                         options: full(),
                         commands: Vec::new(),
                         needs_session: false,
+                        ..Default::default()
                     },
                 );
             })
@@ -3919,6 +4055,7 @@ mod tests {
                         options: mode_only(),
                         commands: Vec::new(),
                         needs_session: false,
+                        ..Default::default()
                     },
                 );
             })
@@ -3948,19 +4085,22 @@ mod tests {
         };
 
         struct SlowAgent {
+            id: &'static str,
+            has_quota: bool,
             info_gate: Arc<Notify>,
             quota_gate: Arc<Notify>,
+            models_gate: Arc<Notify>,
         }
 
         #[async_trait]
         impl Agent for SlowAgent {
             fn id(&self) -> &str {
-                "antigravity"
+                self.id
             }
             fn snapshot(&self) -> Option<AgentInfo> {
                 Some(AgentInfo {
-                    id: "antigravity".into(),
-                    name: "Antigravity".into(),
+                    id: self.id.into(),
+                    name: self.id.into(),
                     kind: AgentKind::Acp,
                     installed: true,
                     path: Some("agy".into()),
@@ -3984,6 +4124,9 @@ mod tests {
                 Some("1.6.3".into())
             }
             async fn rate_limits(&self) -> Option<(Vec<RateLimit>, i64)> {
+                if !self.has_quota {
+                    return None;
+                }
                 self.quota_gate.notified().await;
                 Some((
                     vec![RateLimit {
@@ -3995,8 +4138,20 @@ mod tests {
                     now(),
                 ))
             }
+            fn lists_model_efforts(&self) -> bool {
+                self.has_quota
+            }
+            async fn model_efforts(&self) -> Option<BTreeMap<String, Vec<String>>> {
+                self.models_gate.notified().await;
+                Some(BTreeMap::from([(
+                    "gemini-4-neon".into(),
+                    vec!["low".into(), "high".into()],
+                )]))
+            }
             async fn info(&self) -> AgentInfo {
-                self.info_gate.notified().await;
+                if self.has_quota {
+                    self.info_gate.notified().await;
+                }
                 let mut info = self.snapshot().unwrap();
                 info.version = Some("1.6.3".into());
                 info.auth.state = verre_proto::AuthState::Ok;
@@ -4038,14 +4193,22 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let cwd = root.path().join("project");
         std::fs::create_dir_all(&cwd).unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let info_gate = Arc::new(Notify::new());
         let quota_gate = Arc::new(Notify::new());
-        let agent = Arc::new(SlowAgent {
-            info_gate: info_gate.clone(),
-            quota_gate: quota_gate.clone(),
-        });
-        let core = Core::new(home, Registry::new([agent as Arc<dyn Agent>]).unwrap());
+        let models_gate = Arc::new(Notify::new());
+        let agent = |id, has_quota| {
+            Arc::new(SlowAgent {
+                id,
+                has_quota,
+                info_gate: info_gate.clone(),
+                quota_gate: quota_gate.clone(),
+                models_gate: models_gate.clone(),
+            }) as Arc<dyn Agent>
+        };
+        // An agent that reports no quota finishes first and must not cancel the other read.
+        let registry = Registry::new([agent("opencode", false), agent("antigravity", true)]);
+        let core = Core::new(home, registry.unwrap());
         let key = option_key(
             "antigravity",
             options_version(Some("1.6.3")).as_deref(),
@@ -4076,6 +4239,7 @@ mod tests {
                         options: vec![model.clone()],
                         commands: Vec::new(),
                         needs_session: false,
+                        ..Default::default()
                     },
                 );
             })
@@ -4083,23 +4247,54 @@ mod tests {
 
         // Reading cached options uses agent.version() and returns immediately even while info()
         // and rate_limits() are blocked.
-        let fast = tokio::time::timeout(
-            Duration::from_secs(2),
-            core.agent_options(AgentOptionsParams {
-                agent_id: "antigravity".into(),
-                cwd: Some(cwd.to_string_lossy().into_owned()),
-                selected: None,
-                prepare: None,
-            }),
-        )
-        .await
-        .expect("cached agent_options must not wait for info()")
-        .unwrap();
+        let options = || async {
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                core.agent_options(AgentOptionsParams {
+                    agent_id: "antigravity".into(),
+                    cwd: Some(cwd.to_string_lossy().into_owned()),
+                    selected: None,
+                    prepare: None,
+                }),
+            )
+            .await
+            .expect("cached agent_options must not wait for info()")
+            .unwrap()
+        };
+        let fast = options().await;
         assert!(!fast.needs_session);
         assert_eq!(fast.options, vec![model]);
 
-        // Startup detection returns as soon as info() finishes, without waiting for rate_limits().
+        // The effort levels of the models follow once, and are then kept.
+        assert!(fast.model_efforts.is_empty());
+        assert!(options().await.model_efforts.is_empty());
         let mut events = core.events.subscribe();
+        tokio::task::yield_now().await;
+        models_gate.notify_one();
+        let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("agents.optionsChanged must follow")
+            .unwrap();
+        assert!(
+            matches!(&*event, ServerEvent::AgentOptionsChanged { agent_id } if agent_id == "antigravity")
+        );
+        for _ in 0..2 {
+            let known = options().await;
+            assert_eq!(known.model_efforts["gemini-4-neon"], ["low", "high"]);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(events.try_recv().is_err());
+
+        // A client that asks meanwhile learns what is known without the agent.
+        let known = tokio::time::timeout(Duration::from_secs(2), core.agents_so_far())
+            .await
+            .expect("agents.list must not wait for info()");
+        assert_eq!(known.len(), 2);
+        assert!(known
+            .iter()
+            .all(|agent| agent.installed && agent.version.is_none()));
+
+        // Startup detection returns as soon as info() finishes, without waiting for rate_limits().
         let detect = tokio::spawn({
             let core = Arc::clone(&core);
             async move { core.agents(false).await }
@@ -4110,8 +4305,11 @@ mod tests {
             .await
             .expect("agents(false) must not wait for rate_limits()")
             .unwrap();
-        assert_eq!(agents.len(), 1);
-        assert!(agents[0].rate_limits.is_empty());
+        assert_eq!(agents.len(), 2);
+        assert!(agents.iter().all(|agent| agent.rate_limits.is_empty()));
+
+        // Let the agent without a quota answer while the other command is still running.
+        tokio::time::sleep(Duration::from_millis(50)).await;
 
         // Once the background quota command finishes, it updates the agent and notifies clients.
         quota_gate.notify_waiters();

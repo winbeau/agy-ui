@@ -15,7 +15,7 @@ use verre_store_antigravity::{ListCache, Store};
 use crate::{bad_request, internal};
 
 pub(crate) fn include_desktop_store() -> bool {
-    std::env::var("VERRE_INCLUDE_ANTIGRAVITY_DESKTOP")
+    std::env::var("AGY_UI_INCLUDE_ANTIGRAVITY_DESKTOP")
         .ok()
         .is_some_and(|v| {
             matches!(
@@ -79,7 +79,11 @@ impl Antigravity {
         let disk = tokio::task::spawn_blocking(move || {
             (0..roots.len())
                 .map(|index| {
-                    Store::open(&roots[index]).list_cached(&mut caches[index].lock().unwrap())
+                    let mut cache = caches[index].lock().unwrap();
+                    let has_store = roots[index].join("conversations").is_dir();
+                    Store::open(&roots[index])
+                        .list_cached(&mut cache)
+                        .map(|records| (records, cache.side_branches().to_vec(), has_store))
                 })
                 .collect::<Vec<_>>()
         });
@@ -99,12 +103,19 @@ impl Antigravity {
             .cloned()
             .map(|record| (record.native_id.clone(), record))
             .collect();
+        let fresh = matches!(&acp, Ok(Some(_)));
         let mut disk_error = None;
+        let mut hidden = Vec::new();
+        let mut on_disk = HashSet::new();
+        let mut has_store = false;
         let cli_resumable = self.disk_resumable();
         for result in disk.await.map_err(internal)? {
             match result {
-                Ok(records) => {
+                Ok((records, side_branches, found)) => {
+                    has_store |= found;
+                    hidden.extend(side_branches);
                     for (mut record, native_activity) in records {
+                        on_disk.insert(record.native_id.clone());
                         if let Some(acp) = sessions.get(&record.native_id) {
                             merge_acp_record(&mut record, native_activity, acp);
                         } else if record.source != ThreadSource::Desktop {
@@ -116,7 +127,15 @@ impl Antigravity {
                 Err(error) => disk_error = Some(error),
             }
         }
-        let incomplete = disk_error.is_some() || (use_acp && !matches!(&acp, Ok(Some(_))));
+        if !fresh && has_store && disk_error.is_none() {
+            // What the agent listed earlier and has no file any more was deleted since.
+            sessions.retain(|id, _| on_disk.contains(id));
+            self.acp_records
+                .lock()
+                .unwrap()
+                .retain(|record| on_disk.contains(&record.native_id));
+        }
+        let incomplete = disk_error.is_some() || (use_acp && !fresh);
         if let Err(error) = acp {
             if sessions.is_empty() {
                 return Err(disk_error.unwrap_or(error));
@@ -132,11 +151,14 @@ impl Antigravity {
                 .cmp(&left.updated_at)
                 .then_with(|| left.native_id.cmp(&right.native_id))
         });
-        Ok(SessionPage {
+        let mut page = SessionPage {
             sessions,
+            hidden,
             next_cursor: None,
             incomplete,
-        })
+        };
+        self.acp.own_sessions().hide(&mut page).await?;
+        Ok(page)
     }
 
     fn forget_cached(&self, native_id: &str) {
@@ -191,6 +213,14 @@ impl Agent for Antigravity {
 
     async fn rate_limits(&self) -> Option<(Vec<verre_proto::RateLimit>, i64)> {
         self.acp.rate_limits().await
+    }
+
+    fn lists_model_efforts(&self) -> bool {
+        self.acp.lists_model_efforts()
+    }
+
+    async fn model_efforts(&self) -> Option<BTreeMap<String, Vec<String>>> {
+        self.acp.model_efforts().await
     }
 
     async fn info(&self) -> AgentInfo {
@@ -407,5 +437,37 @@ mod tests {
             .unwrap()
             .sessions
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_session_deleted_in_the_agent_leaves_with_its_file() {
+        let home = tempfile::tempdir().unwrap();
+        let adapter = Antigravity::new(
+            AcpAgent::new(
+                "antigravity",
+                "Antigravity",
+                SpawnSpec::new(home.path().join("missing-agy")),
+            ),
+            home.path().into(),
+        );
+        let conversations = home.path().join(".gemini/antigravity-cli/conversations");
+        std::fs::create_dir_all(&conversations).unwrap();
+        let file = conversations.join("0a0a-1.db");
+        std::fs::write(&file, "").unwrap();
+        let listed = || async {
+            let page = adapter.list_without_runtime().await.unwrap().unwrap();
+            assert!(!page.incomplete);
+            page.sessions
+                .into_iter()
+                .map(|record| record.native_id)
+                .collect::<Vec<_>>()
+        };
+        // The agent listed it while it existed.
+        let page = adapter.list_without_runtime().await.unwrap().unwrap();
+        *adapter.acp_records.lock().unwrap() = page.sessions;
+        assert_eq!(listed().await, ["0a0a-1"]);
+        std::fs::remove_file(&file).unwrap();
+        assert!(listed().await.is_empty());
+        assert!(adapter.acp_records.lock().unwrap().is_empty());
     }
 }

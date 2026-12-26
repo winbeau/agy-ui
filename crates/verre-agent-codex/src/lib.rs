@@ -312,6 +312,7 @@ impl Agent for CodexAgent {
                 .filter_map(mapping::record)
                 .collect(),
             next_cursor: mapping::string(&result, "nextCursor"),
+            ..Default::default()
         })
     }
 

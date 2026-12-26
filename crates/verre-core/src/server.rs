@@ -32,7 +32,7 @@ use tokio::{
     sync::{broadcast, mpsc, watch, Semaphore},
 };
 use verre_agent_api::Result;
-use verre_proto::rpc::{ErrorCode, HelloParams, RpcRequest, RpcResponse};
+use verre_proto::rpc::{ErrorCode, HelloParams, RpcRequest, RpcResponse, ServerEvent};
 
 use crate::{attachments, internal, Core};
 
@@ -45,7 +45,7 @@ mod tailscale;
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 const PLACEHOLDER: &str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
-    <title>Verre</title><h1>Verre</h1><p>The web UI has not been built yet.</p></html>";
+    <title>AgyUI</title><h1>AgyUI</h1><p>The web UI has not been built yet.</p></html>";
 const DEFAULT_PORT: u16 = 47600;
 const HEARTBEAT_TIMEOUT_CLOSE_CODE: u16 = 4000;
 const WS_COMPRESS_MIN_BYTES: usize = 4 * 1024;
@@ -57,8 +57,8 @@ const WS_PRIORITY_QUEUE: usize = 64;
 const WS_NORMAL_QUEUE: usize = 256;
 const WS_NORMAL_EVENT_RESERVE: usize = 64;
 const WS_RESYNC_FRAME: &str = r#"{"event":"app.resync","data":{}}"#;
-const MAX_CONCURRENT_PDF_STREAMS: usize = 4;
-const PDF_STREAM_CHUNK: usize = 64 * 1024;
+const MAX_CONCURRENT_DOCUMENTS: usize = 4;
+const DOCUMENT_CHUNK: usize = 64 * 1024;
 const MAX_WS_MESSAGE: usize = 32 * 1024 * 1024;
 const MAX_CONCURRENT_UPLOADS: usize = 4;
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -78,7 +78,7 @@ struct HttpState {
     stopping: watch::Receiver<bool>,
     starts: rpc::StartReceipts,
     sending: Arc<rpc::Sending>,
-    pdf_streams: Arc<Semaphore>,
+    documents: Arc<Semaphore>,
     uploads: Semaphore,
     /// The app as served on the LAN listener while serving. It holds this state, so it is
     /// taken out at shutdown to break the cycle.
@@ -113,11 +113,11 @@ impl Server {
             auth: auth::Auth::new(),
             hosts: hosts::Hosts::new()?,
             address,
-            web_dir: std::env::var_os("VERRE_WEB_DIR").map(PathBuf::from),
+            web_dir: std::env::var_os("AGY_UI_WEB_DIR").map(PathBuf::from),
             stopping,
             starts: rpc::StartReceipts::default(),
             sending: Arc::default(),
-            pdf_streams: Arc::new(Semaphore::new(MAX_CONCURRENT_PDF_STREAMS)),
+            documents: Arc::new(Semaphore::new(MAX_CONCURRENT_DOCUMENTS)),
             uploads: Semaphore::new(MAX_CONCURRENT_UPLOADS),
             lan_router: Mutex::new(None),
         });
@@ -243,7 +243,7 @@ async fn bind_loopback(port: Option<u16>) -> io::Result<TcpListener> {
     }
     Err(io::Error::new(
         io::ErrorKind::AddrInUse,
-        "No free Verre port",
+        "No free AgyUI port",
     ))
 }
 
@@ -408,6 +408,9 @@ fn is_priority_method(method: &str) -> bool {
             | "swarm.list"
             | "swarm.get"
             | "swarm.watch"
+            | "terminal.open"
+            | "terminal.write"
+            | "terminal.resize"
     )
 }
 
@@ -451,6 +454,27 @@ struct WriterContext {
     gzip: bool,
     transport: &'static str,
     core: Arc<Core>,
+    /// Only a client on this computer has one.
+    terminals: Option<broadcast::Receiver<Arc<ServerEvent>>>,
+}
+
+/// The next terminal event as JSON. It is taken only when the socket can send it, so a slow window
+/// slows its terminals down.
+async fn next_terminal_event(
+    terminals: &mut Option<broadcast::Receiver<Arc<ServerEvent>>>,
+) -> String {
+    while let Some(events) = terminals {
+        match events.recv().await {
+            Ok(event) => {
+                if let Ok(json) = serde_json::to_string(&*event) {
+                    return json;
+                }
+            }
+            Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => *terminals = None,
+        }
+    }
+    std::future::pending().await
 }
 
 async fn ws_writer(
@@ -458,7 +482,7 @@ async fn ws_writer(
     mut priority_rx: mpsc::Receiver<Outgoing>,
     mut normal_rx: mpsc::Receiver<Outgoing>,
     mut cancel: watch::Receiver<bool>,
-    ctx: WriterContext,
+    mut ctx: WriterContext,
 ) {
     let mut priority_open = true;
     let mut normal_open = true;
@@ -480,6 +504,7 @@ async fn ws_writer(
                     continue;
                 }
             },
+            json = next_terminal_event(&mut ctx.terminals) => Outgoing::Frame(json),
         };
         let frame = match item {
             Outgoing::CloseAfter(json) => {
@@ -571,6 +596,7 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
             gzip: connection.gzip,
             transport,
             core: state.core.clone(),
+            terminals: (!client.remote()).then(|| state.core.terminals.subscribe()),
         },
     ));
     let mut graceful_close = false;
@@ -628,7 +654,7 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                         }
                         subscriptions_changed = request.method == "threads.close";
                         priority = is_priority_method(&request.method);
-                        if self_revoke || matches!(request.method.as_str(), "threads.close" | "prefs.set" | "app.presence") {
+                        if self_revoke || matches!(request.method.as_str(), "threads.close" | "prefs.set" | "app.presence" | "terminal.write" | "terminal.resize") {
                             if request.method == "threads.close" {
                                 if let Some(id) = thread_id {
                                     pending_opens.remove(&id);
@@ -653,9 +679,11 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                             };
                             let state = state.clone();
                             let client = client.clone();
+                            let client_id = presence.id();
                             requests.spawn(async move {
                                 let mut request_connection = rpc::Connection::default();
                                 request_connection.hello = true;
+                                request_connection.presence = Some(client_id);
                                 let response = rpc::dispatch(&state, &client, &mut request_connection, request).await;
                                 (response, request_connection, opened, priority)
                             });
@@ -691,14 +719,14 @@ async fn websocket(mut socket: WebSocket, state: Arc<HttpState>, host: RequestHo
                 }
                 match event {
                     Ok(event) if !connection.accepts(&event) => continue,
-                    Ok(event) if matches!(&*event, verre_proto::rpc::ServerEvent::AppResync {}) => {
+                    Ok(event) if matches!(&*event, ServerEvent::AppResync {}) => {
                         if !resync_queued.load(Ordering::Acquire) {
                             resync_pending = true;
                         }
                         continue;
                     }
-                    Ok(event) if matches!(&*event, verre_proto::rpc::ServerEvent::RemoteUpdated { .. }) => {
-                        serde_json::to_string(&verre_proto::rpc::ServerEvent::RemoteUpdated {
+                    Ok(event) if matches!(&*event, ServerEvent::RemoteUpdated { .. }) => {
+                        serde_json::to_string(&ServerEvent::RemoteUpdated {
                             status: auth::status(&state, Some(&client)),
                         })
                     }
@@ -932,10 +960,10 @@ async fn workspace_file(
     let Some(client) = auth::bearer_client(&state, &host, &headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let Ok(permit) = Arc::clone(&state.pdf_streams).try_acquire_owned() else {
+    let Ok(permit) = Arc::clone(&state.documents).try_acquire_owned() else {
         return (
             StatusCode::TOO_MANY_REQUESTS,
-            "Too many concurrent PDF previews",
+            "Too many concurrent document previews",
         )
             .into_response();
     };
@@ -944,21 +972,25 @@ async fn workspace_file(
         path: query.path,
         workspace_only: None,
     };
-    match state.core.open_workspace_pdf(params, client.remote()).await {
-        Ok((file, size, name)) => {
-            let safe_name: String = name
+    match state
+        .core
+        .open_workspace_document(params, client.remote())
+        .await
+    {
+        Ok(document) => {
+            let safe_name: String = document
+                .name
                 .chars()
                 .filter(|ch| ch.is_ascii_graphic() && !matches!(ch, '"' | '\\' | ';'))
                 .collect();
             let filename = if safe_name.is_empty() {
-                "document.pdf"
+                "document"
             } else {
                 &safe_name
             };
-            let max_bytes = size.min(crate::workspace::PDF_LIMIT as u64);
-            let reader = tokio::fs::File::from_std(file).take(max_bytes);
+            let reader = tokio::fs::File::from_std(document.file).take(document.size);
             let body_stream = stream::unfold((reader, permit), |(mut reader, permit)| async move {
-                let mut buf = vec![0u8; PDF_STREAM_CHUNK];
+                let mut buf = vec![0u8; DOCUMENT_CHUNK];
                 match reader.read(&mut buf).await {
                     Ok(0) => None,
                     Ok(n) => {
@@ -971,7 +1003,7 @@ async fn workspace_file(
             let mut response = Response::new(Body::from_stream(body_stream));
             response.headers_mut().insert(
                 header::CONTENT_TYPE,
-                HeaderValue::from_static("application/pdf"),
+                HeaderValue::from_static(document.mime),
             );
             response.headers_mut().insert(
                 header::X_CONTENT_TYPE_OPTIONS,
@@ -981,7 +1013,7 @@ async fn workspace_file(
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("private, no-store"),
             );
-            if let Ok(len) = HeaderValue::from_str(&max_bytes.to_string()) {
+            if let Ok(len) = HeaderValue::from_str(&document.size.to_string()) {
                 response.headers_mut().insert(header::CONTENT_LENGTH, len);
             }
             if let Ok(disposition) =
@@ -1046,7 +1078,7 @@ async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Res
     let (name, mut body) = asset.unwrap_or_else(|| ("index.html", Body::from(PLACEHOLDER)));
     if let Some(label) = named_host(&request) {
         if matches!(name, "index.html" | "manifest.webmanifest") {
-            body = with_app_name(name, body, &format!("Verre · {label}")).await;
+            body = with_app_name(name, body, &format!("AgyUI · {label}")).await;
         }
     }
     let mime = mime_guess::from_path(name).first_or_octet_stream();
@@ -1104,15 +1136,15 @@ async fn with_app_name(file: &str, body: Body, app_name: &str) -> Body {
     };
     let text = if file == "index.html" {
         text.replace(
-            "<title>Verre</title>",
+            "<title>AgyUI</title>",
             &format!("<title>{app_name}</title>"),
         )
         .replace(
-            r#"name="apple-mobile-web-app-title" content="Verre""#,
+            r#"name="apple-mobile-web-app-title" content="AgyUI""#,
             &format!(r#"name="apple-mobile-web-app-title" content="{app_name}""#),
         )
     } else {
-        text.replace(r#"name": "Verre""#, &format!(r#"name": "{app_name}""#))
+        text.replace(r#"name": "AgyUI""#, &format!(r#"name": "{app_name}""#))
     };
     Body::from(text)
 }
@@ -1139,10 +1171,10 @@ mod port_tests {
     async fn lagging_websocket_requests_resynchronization_without_closing() {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::{connect_async, tungstenite};
-        use verre_proto::rpc::ServerEvent;
 
         let root = tempfile::tempdir().unwrap();
-        let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let session = home.new_local_session().unwrap();
         let core = Core::new(home, crate::registry::Registry::default());
         let server = Server::bind(core.clone(), Some(0)).await.unwrap();
@@ -1239,7 +1271,8 @@ mod port_tests {
         };
 
         let root = tempfile::tempdir().unwrap();
-        let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let local_session = home.new_local_session().unwrap();
         let device_id = "0123456789abcdef0123456789abcdef".to_owned();
         let remote_secret = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
@@ -1432,10 +1465,10 @@ mod port_tests {
     async fn burst_events_coalesce_resync_without_flooding() {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::{connect_async, tungstenite};
-        use verre_proto::rpc::ServerEvent;
 
         let root = tempfile::tempdir().unwrap();
-        let home = crate::home::Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let session = home.new_local_session().unwrap();
         let core = Core::new(home, crate::registry::Registry::default());
         let server = Server::bind(core.clone(), Some(0)).await.unwrap();
@@ -1497,6 +1530,163 @@ mod port_tests {
             "expected coalesced app.resync frames, got {resyncs}"
         );
 
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    }
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn terminals_stay_on_this_computer() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::{
+            connect_async,
+            tungstenite::{self, client::IntoClientRequest},
+        };
+
+        type Socket = tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >;
+        async fn next(socket: &mut Socket) -> serde_json::Value {
+            let frame = tokio::time::timeout(Duration::from_secs(20), socket.next())
+                .await
+                .expect("no frame")
+                .unwrap()
+                .unwrap();
+            serde_json::from_str(frame.to_text().unwrap()).unwrap()
+        }
+        /// The answer to a call, and the terminal events that came before it.
+        async fn call(
+            socket: &mut Socket,
+            method: &str,
+            params: serde_json::Value,
+        ) -> (serde_json::Value, Vec<serde_json::Value>) {
+            let request = json!({"id": 7, "method": method, "params": params}).to_string();
+            socket
+                .send(tungstenite::Message::Text(request.into()))
+                .await
+                .unwrap();
+            let mut events = Vec::new();
+            loop {
+                let message = next(socket).await;
+                if message["id"] == 7 {
+                    return (message, events);
+                }
+                if message["event"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("terminal."))
+                {
+                    events.push(message);
+                }
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
+        let local_session = home.new_local_session().unwrap();
+        let device = |id: &str, manage_host| {
+            let token = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+            home.change_state(|state| {
+                state.devices.insert(
+                    id.into(),
+                    crate::home::Device {
+                        token_hash: crate::home::device_token_hash(token),
+                        lan: false,
+                        details: verre_proto::rpc::RemoteDevice {
+                            id: id.into(),
+                            name: id.into(),
+                            created_at: 0,
+                            last_seen_at: None,
+                            current: false,
+                            manage_host,
+                        },
+                        push: None,
+                    },
+                );
+            })
+            .unwrap();
+            format!("{id}.{token}")
+        };
+        let sessions = [device("phone", false), device("manager", true)];
+        let core = Core::new(home, crate::registry::Registry::default());
+        let mut server = Server::bind(core.clone(), Some(0)).await.unwrap();
+        server
+            .enable_remote_proxy("https://verre.example.test:8443")
+            .unwrap();
+        let url = format!("ws://{}/api/ws", server.address());
+        let (stop, stopping) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(server.serve(async {
+            let _ = stopping.await;
+        }));
+        let hello =
+            |session: &str| json!({"protocolVersion": 1, "clientName": "test", "session": session});
+        let (mut local, _) = connect_async(&url).await.unwrap();
+        call(&mut local, "app.hello", hello(&local_session)).await;
+        let mut remotes = Vec::new();
+        for session in &sessions {
+            let mut request = url.clone().into_client_request().unwrap();
+            for (name, value) in [
+                ("Host", "verre.example.test:8443"),
+                ("Origin", "https://verre.example.test:8443"),
+            ] {
+                request
+                    .headers_mut()
+                    .insert(name, HeaderValue::from_static(value));
+            }
+            let (mut remote, _) = connect_async(request).await.unwrap();
+            let (answer, _) = call(&mut remote, "app.hello", hello(session)).await;
+            assert_eq!(answer["result"]["remoteClient"], true);
+            remotes.push(remote);
+        }
+
+        let open = json!({"cwd": root.path(), "cols": 80, "rows": 24});
+        let (opened, _) = call(&mut local, "terminal.open", open.clone()).await;
+        let id = opened["result"]["id"].as_str().expect("an open terminal");
+        for remote in &mut remotes {
+            for (method, params) in [
+                ("terminal.open", open.clone()),
+                ("terminal.write", json!({"id": id, "data": "echo leaked\n"})),
+                ("terminal.resize", json!({"id": id, "cols": 10, "rows": 10})),
+                ("terminal.close", json!({"id": id})),
+            ] {
+                let (answer, _) = call(remote, method, params).await;
+                assert_eq!(answer["error"]["code"], "unauthorized", "{method}");
+            }
+        }
+
+        let typed = json!({"id": id, "data": "echo $((6 * 7))-done; exit 4\n"});
+        let (written, mut events) = call(&mut local, "terminal.write", typed).await;
+        assert!(written["error"].is_null(), "{written}");
+        while events
+            .last()
+            .is_none_or(|event| event["event"] != "terminal.exit")
+        {
+            events.push(next(&mut local).await);
+        }
+        assert_eq!(events.last().unwrap()["data"], json!({"id": id, "code": 4}));
+        use base64::Engine;
+        let printed: Vec<u8> = events
+            .iter()
+            .filter(|event| event["event"] == "terminal.output")
+            .flat_map(|event| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(event["data"]["data"].as_str().unwrap())
+                    .unwrap()
+            })
+            .collect();
+        let printed = String::from_utf8_lossy(&printed);
+        assert!(printed.contains("42-done"), "{printed}");
+        assert!(!printed.contains("leaked"), "{printed}");
+
+        // Neither the terminal's own channel nor the core's shared one reaches a remote device.
+        core.publish(ServerEvent::TerminalExit {
+            id: "stray".into(),
+            code: None,
+        });
+        for remote in &mut remotes {
+            let (_, events) = call(remote, "app.ping", json!({})).await;
+            assert!(events.is_empty(), "{events:?}");
+        }
+        drop((local, remotes));
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
     }

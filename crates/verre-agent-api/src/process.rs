@@ -260,6 +260,35 @@ impl Drop for Process {
     }
 }
 
+/// Holds a process that another library started to the rule of [`Process`]: it and everything it
+/// started die when this is dropped, and when Verre itself dies. On Unix the process has to lead its
+/// own session, as a shell on a pseudo terminal does.
+pub struct ProcessGuard {
+    pid: u32,
+    tree: platform::Tree,
+}
+
+impl ProcessGuard {
+    pub fn adopt(pid: u32) -> io::Result<Self> {
+        Ok(Self {
+            pid,
+            tree: platform::adopt(pid)?,
+        })
+    }
+
+    /// Tells the process that its terminal is gone, so that a shell can save its history and pass
+    /// the news on to its jobs.
+    pub fn hang_up(&self) {
+        platform::hang_up(self.pid);
+    }
+}
+
+impl Drop for ProcessGuard {
+    fn drop(&mut self) {
+        let _ = self.tree.terminate();
+    }
+}
+
 fn stdin_closed() -> io::Error {
     io::Error::new(io::ErrorKind::BrokenPipe, "agent stdin is closed")
 }

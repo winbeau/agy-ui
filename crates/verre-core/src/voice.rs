@@ -1911,7 +1911,7 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
 fn check_subdir(root: &Path, relative: &Path) -> Result<()> {
     match root.join(relative).canonicalize() {
         Ok(actual) if actual != root.canonicalize().map_err(internal)?.join(relative) => Err(
-            internal("Verre voice subdirectory redirects outside its location"),
+            internal("AgyUI voice subdirectory redirects outside its location"),
         ),
         Ok(_) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -3540,9 +3540,9 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "uses locally installed sherpa-onnx runtime and voice models under ~/.verre/voice"]
+    #[ignore = "uses locally installed sherpa-onnx runtime and voice models under ~/.agy-ui/voice"]
     async fn warm_native_voice_engine_benchmarks_qwen3_and_funasr() {
-        let voice_root = std::env::home_dir().unwrap().join(".verre/voice");
+        let voice_root = std::env::home_dir().unwrap().join(".agy-ui/voice");
         let manager = VoiceManager::default();
         for model_id in ["qwen3-asr", "funasr-nano"] {
             let wav_path = files_in(&voice_root.join("models").join(model_id))

@@ -40,6 +40,13 @@ pub(crate) struct Call {
     launch: bool,
 }
 
+impl Call {
+    /// A command without a recognised agent that ran long enough to have started one.
+    pub fn launch(&self) -> bool {
+        self.launch
+    }
+}
+
 impl Projection {
     pub fn from_items<'a>(
         summary: &ThreadSummary,

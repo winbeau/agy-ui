@@ -36,7 +36,7 @@ impl QuotaCommand {
     };
 }
 
-const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+pub(crate) const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
@@ -85,7 +85,7 @@ impl QuotaReader {
                 .iter()
                 .map(|&(key, value)| (key.into(), value.into())),
         );
-        let reading = run(spec).await.and_then(|output| {
+        let reading = run(spec, TIMEOUT).await.and_then(|output| {
             let limits = (self.command.parse)(&serde_json::from_str(output.trim()).ok()?);
             let observed = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -97,9 +97,11 @@ impl QuotaReader {
     }
 }
 
-async fn run(spec: SpawnSpec) -> Option<String> {
+/// What a native command prints when it succeeds in time. It gets no input.
+pub(crate) async fn run(spec: SpawnSpec, limit: Duration) -> Option<String> {
     let (process, mut stdout) = Process::spawn(spec, Arc::new(WireLog::new(0))).ok()?;
-    let output = tokio::time::timeout(TIMEOUT, async {
+    process.close_stdin();
+    let output = tokio::time::timeout(limit, async {
         let mut output = String::new();
         while let Some(line) = stdout.recv().await {
             output.push_str(&line.ok()?);

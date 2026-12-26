@@ -26,7 +26,8 @@ use system_open::open_in_system;
 
 const TEXT_LIMIT: usize = 256 * 1024;
 const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
-pub(crate) const PDF_LIMIT: usize = 16 * 1024 * 1024;
+pub(crate) const DOCUMENT_LIMIT: u64 = 32 * 1024 * 1024;
+const DOCUMENT_TOO_LARGE: &str = "File exceeds 32 MB preview limit";
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) struct Repository {
@@ -357,11 +358,25 @@ fn parse_worktrees(data: &[u8], root: &Path) -> WorktreesResult {
     result
 }
 
-pub(crate) fn read_file(
-    cwd: Option<&Path>,
-    raw: &str,
-    workspace_only: bool,
-) -> Result<WorkspaceFileResult> {
+enum PreviewTarget {
+    Folder {
+        path: PathBuf,
+        relative: Option<PathBuf>,
+    },
+    File(PreviewFile),
+}
+
+struct PreviewFile {
+    file: fs::File,
+    size: u64,
+    resolved: PathBuf,
+    relative: Option<PathBuf>,
+    extension: String,
+}
+
+/// Opens what `raw` names after checking that it may be shown. With `workspace_only` it has to be a
+/// path inside `cwd` that no link leads out of.
+fn open_preview(cwd: Option<&Path>, raw: &str, workspace_only: bool) -> Result<PreviewTarget> {
     let relative = if workspace_only {
         Some(relative_path(raw)?)
     } else {
@@ -391,18 +406,9 @@ pub(crate) fn read_file(
         .map_err(|_| bad_request("File does not exist or cannot be opened"))?;
     check_preview_target(&canonical, cwd)?;
     if canonical.is_dir() {
-        let (path, resolved_path) = match (cwd, relative) {
-            (Some(cwd), Some(relative)) => (
-                preview_relative(&relative),
-                preview_relative(canonical.strip_prefix(cwd).map_err(internal)?),
-            ),
-            _ => (raw.into(), canonical.to_string_lossy().into_owned()),
-        };
-        return Ok(WorkspaceFileResult {
-            path,
-            resolved_path,
-            size_bytes: 0,
-            content: FilePreviewContent::Directory {},
+        return Ok(PreviewTarget::Folder {
+            path: canonical,
+            relative,
         });
     }
     if !canonical.is_file() {
@@ -423,23 +429,86 @@ pub(crate) fn read_file(
     }
     let resolved = files::display_path(opened_file_path(&file).map_err(internal)?);
     check_preview_target(&resolved, cwd)?;
-
     let extension = target
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let image = match extension.as_str() {
+    Ok(PreviewTarget::File(PreviewFile {
+        file,
+        size: metadata.len(),
+        resolved,
+        relative,
+        extension,
+    }))
+}
+
+pub(crate) fn read_file(
+    cwd: Option<&Path>,
+    raw: &str,
+    workspace_only: bool,
+) -> Result<WorkspaceFileResult> {
+    let paths = |relative: Option<PathBuf>, resolved: &Path| {
+        Ok(match (cwd, relative) {
+            (Some(cwd), Some(relative)) => (
+                preview_relative(&relative),
+                preview_relative(resolved.strip_prefix(cwd).map_err(internal)?),
+            ),
+            _ => (raw.into(), resolved.to_string_lossy().into_owned()),
+        })
+    };
+    let mut preview = match open_preview(cwd, raw, workspace_only)? {
+        PreviewTarget::File(preview) => preview,
+        PreviewTarget::Folder {
+            path: folder,
+            relative,
+        } => {
+            let (path, resolved_path) = paths(relative, &folder)?;
+            return Ok(WorkspaceFileResult {
+                path,
+                resolved_path,
+                size_bytes: 0,
+                content: FilePreviewContent::Directory {},
+            });
+        }
+    };
+    let (size_bytes, content) = match DocumentType::of(&preview.extension) {
+        Some(document) if !matches!(document.signature, Signature::Text) => (
+            preview.size,
+            if preview.size > DOCUMENT_LIMIT {
+                unsupported(DOCUMENT_TOO_LARGE)
+            } else if !document.matches(&mut preview.file).map_err(internal)? {
+                unsupported("Binary file cannot be previewed")
+            } else if document.format == "pdf" {
+                FilePreviewContent::Pdf {}
+            } else {
+                FilePreviewContent::Document {
+                    format: document.format.into(),
+                    mime: document.mime.into(),
+                }
+            },
+        ),
+        _ => inline_content(preview.file, preview.size, &preview.extension)?,
+    };
+    let (path, resolved_path) = paths(preview.relative, &preview.resolved)?;
+    Ok(WorkspaceFileResult {
+        path,
+        resolved_path,
+        size_bytes,
+        content,
+    })
+}
+
+/// Text and images small enough to travel in the answer itself, with the size of the file.
+fn inline_content(file: fs::File, size: u64, extension: &str) -> Result<(u64, FilePreviewContent)> {
+    let image = match extension {
         "png" => Some(("image/png", b"\x89PNG\r\n\x1a\n".as_slice())),
         "jpg" | "jpeg" => Some(("image/jpeg", b"\xff\xd8\xff".as_slice())),
         "webp" => Some(("image/webp", b"RIFF".as_slice())),
         "gif" => Some(("image/gif", b"GIF".as_slice())),
         _ => None,
     };
-    let is_pdf = extension == "pdf";
-    let limit = if is_pdf {
-        5
-    } else if image.is_some() {
+    let limit = if image.is_some() {
         IMAGE_LIMIT
     } else {
         TEXT_LIMIT
@@ -448,20 +517,12 @@ pub(crate) fn read_file(
     file.take(limit as u64 + 1)
         .read_to_end(&mut data)
         .map_err(internal)?;
-    let size_bytes = metadata.len().max(data.len() as u64);
-    let content = if is_pdf {
-        if size_bytes > PDF_LIMIT as u64 {
-            unsupported("PDF exceeds 16 MB preview limit")
-        } else if data.starts_with(b"%PDF-") {
-            FilePreviewContent::Pdf {}
-        } else {
-            unsupported("Binary file cannot be previewed")
-        }
-    } else if let Some((mime_type, magic)) = image {
+    let size_bytes = size.max(data.len() as u64);
+    let content = if let Some((mime_type, magic)) = image {
         if size_bytes > IMAGE_LIMIT as u64 {
             unsupported("Image exceeds 4 MB preview limit")
         } else if data.starts_with(magic)
-            && match extension.as_str() {
+            && match extension {
                 "webp" => data.get(8..12) == Some(b"WEBP"),
                 "gif" => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
                 _ => true,
@@ -475,104 +536,163 @@ pub(crate) fn read_file(
             unsupported("Binary file cannot be previewed")
         }
     } else {
-        text_preview(&data, &extension)
+        text_preview(&data, extension)
     };
-    let (path, resolved_path) = match (cwd, relative) {
-        (Some(cwd), Some(relative)) => (
-            preview_relative(&relative),
-            preview_relative(resolved.strip_prefix(cwd).map_err(internal)?),
-        ),
-        _ => (raw.into(), resolved.to_string_lossy().into_owned()),
-    };
-    Ok(WorkspaceFileResult {
-        path,
-        resolved_path,
-        size_bytes,
-        content,
-    })
+    Ok((size_bytes, content))
 }
 
-pub(crate) fn open_pdf(
-    cwd: Option<&Path>,
-    raw: &str,
-    remote: bool,
-) -> Result<(fs::File, u64, String)> {
-    let relative = if remote {
-        Some(relative_path(raw)?)
-    } else {
-        None
-    };
-    let path = match &relative {
-        Some(path) => path.clone(),
-        None => expand_tilde(raw)?,
-    };
-    if !valid_preview_path(&path) {
-        return Err(bad_request("Invalid file preview path"));
+/// A file clients fetch as bytes and render themselves. HTML and SVG are never among them.
+#[derive(Clone, Copy)]
+struct DocumentType {
+    format: &'static str,
+    mime: &'static str,
+    signature: Signature,
+}
+
+#[derive(Clone, Copy)]
+enum Signature {
+    /// Bytes at an offset, any one of them.
+    Bytes(usize, &'static [&'static [u8]]),
+    /// A ZIP package whose `[Content_Types].xml` names this main part.
+    OfficePart(&'static str),
+    Epub,
+    Mp3,
+    WebM,
+    Text,
+}
+
+impl DocumentType {
+    fn of(extension: &str) -> Option<Self> {
+        use Signature::*;
+        const MP4: Signature = Bytes(4, &[b"ftyp"]);
+        let (format, mime, signature) = match extension {
+            "pdf" => ("pdf", "application/pdf", Bytes(0, &[b"%PDF-"])),
+            "docx" => (
+                "docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                OfficePart("wordprocessingml.document.main+xml"),
+            ),
+            "xlsx" => (
+                "xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                OfficePart("spreadsheetml.sheet.main+xml"),
+            ),
+            "pptx" => (
+                "pptx",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                OfficePart("presentationml.presentation.main+xml"),
+            ),
+            "xls" => (
+                "xls",
+                "application/vnd.ms-excel",
+                Bytes(0, &[b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"]),
+            ),
+            "epub" => ("epub", "application/epub+zip", Epub),
+            "csv" => ("text", "text/csv; charset=utf-8", Text),
+            "tsv" => ("text", "text/tab-separated-values; charset=utf-8", Text),
+            "json" => ("text", "application/json", Text),
+            "ipynb" => ("text", "application/x-ipynb+json", Text),
+            "mp3" => ("audio", "audio/mpeg", Mp3),
+            "wav" => ("audio", "audio/wav", Bytes(8, &[b"WAVE"])),
+            "m4a" => ("audio", "audio/mp4", MP4),
+            "mp4" => ("video", "video/mp4", MP4),
+            "mov" => (
+                "video",
+                "video/quicktime",
+                Bytes(4, &[b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"]),
+            ),
+            "webm" => ("video", "video/webm", WebM),
+            _ => return None,
+        };
+        Some(Self {
+            format,
+            mime,
+            signature,
+        })
     }
-    let target = match cwd {
-        Some(cwd) => {
-            let joined = cwd.join(path);
-            if remote {
-                files::reject_links_under(cwd, &joined)?
-            } else {
-                joined
+
+    /// Whether the content is what the name says. Leaves the file at its start.
+    fn matches(&self, file: &mut fs::File) -> io::Result<bool> {
+        const HEAD: u64 = 4096;
+        let mut head = Vec::new();
+        file.by_ref().take(HEAD).read_to_end(&mut head)?;
+        let at = |offset: usize, magic: &[u8]| {
+            head.get(offset..)
+                .is_some_and(|rest| rest.starts_with(magic))
+        };
+        let matches = match self.signature {
+            Signature::Bytes(offset, magics) => magics.iter().any(|magic| at(offset, magic)),
+            Signature::OfficePart(part) => {
+                at(0, b"PK")
+                    && zip_entry(file, "[Content_Types].xml").is_some_and(|types| {
+                        memchr::memmem::find(&types, part.as_bytes()).is_some()
+                    })
             }
-        }
-        None if !remote && path.is_absolute() => path,
-        None => return Err(bad_request("File preview requires a workspace directory")),
+            Signature::Epub => {
+                at(0, b"PK")
+                    && zip_entry(file, "mimetype")
+                        .is_some_and(|mime| mime.trim_ascii() == b"application/epub+zip")
+            }
+            // Either tags or the sync and layer III bits of the first frame.
+            Signature::Mp3 => {
+                at(0, b"ID3") || matches!(head[..], [0xff, second, ..] if second & 0xe6 == 0xe2)
+            }
+            Signature::WebM => {
+                at(0, b"\x1a\x45\xdf\xa3")
+                    && memchr::memmem::find(&head[..head.len().min(64)], b"webm").is_some()
+            }
+            Signature::Text => !head.contains(&0),
+        };
+        file.seek(SeekFrom::Start(0))?;
+        Ok(matches)
+    }
+}
+
+fn zip_entry(file: &mut fs::File, name: &str) -> Option<Vec<u8>> {
+    const LIMIT: u64 = 1024 * 1024;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    let mut data = Vec::new();
+    archive
+        .by_name(name)
+        .ok()?
+        .take(LIMIT)
+        .read_to_end(&mut data)
+        .ok()?;
+    Some(data)
+}
+
+pub(crate) struct Document {
+    pub(crate) file: fs::File,
+    pub(crate) size: u64,
+    pub(crate) name: String,
+    pub(crate) mime: &'static str,
+}
+
+/// Opens a document for streaming, after the same checks as a preview.
+pub(crate) fn open_document(cwd: Option<&Path>, raw: &str, remote: bool) -> Result<Document> {
+    let PreviewTarget::File(mut preview) = open_preview(cwd, raw, remote)? else {
+        return Err(bad_request("Expected a regular file"));
     };
-    let extension = target
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if extension != "pdf" {
-        return Err(bad_request("Only PDF files can be streamed here"));
+    let Some(document) = DocumentType::of(&preview.extension) else {
+        return Err(bad_request("This kind of file is not served"));
+    };
+    if preview.size > DOCUMENT_LIMIT {
+        return Err(bad_request(DOCUMENT_TOO_LARGE));
     }
-    let canonical = fs::canonicalize(&target)
-        .map(files::display_path)
-        .map_err(|_| bad_request("File does not exist or cannot be opened"))?;
-    check_preview_target(&canonical, cwd)?;
-    if !canonical.is_file() {
-        return Err(bad_request("Expected a regular file"));
+    if !document.matches(&mut preview.file).map_err(internal)? {
+        return Err(bad_request("The file is not what its name says"));
     }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
-    }
-    let mut file = options.open(&canonical).map_err(internal)?;
-    let metadata = file.metadata().map_err(internal)?;
-    if !metadata.is_file() {
-        return Err(bad_request("Expected a regular file"));
-    }
-    let resolved = files::display_path(opened_file_path(&file).map_err(internal)?);
-    check_preview_target(&resolved, cwd)?;
-    let size = metadata.len();
-    if size > PDF_LIMIT as u64 {
-        return Err(bad_request("PDF exceeds 16 MB preview limit"));
-    }
-    let mut header = [0u8; 5];
-    let mut read = 0;
-    while read < header.len() {
-        let n = file.read(&mut header[read..]).map_err(internal)?;
-        if n == 0 {
-            break;
-        }
-        read += n;
-    }
-    if read < 5 || &header != b"%PDF-" {
-        return Err(bad_request("File is not a valid PDF"));
-    }
-    file.seek(SeekFrom::Start(0)).map_err(internal)?;
-    let name = resolved
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("document.pdf")
-        .to_owned();
-    Ok((file, size, name))
+    Ok(Document {
+        name: preview
+            .resolved
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("document")
+            .to_owned(),
+        file: preview.file,
+        size: preview.size,
+        mime: document.mime,
+    })
 }
 
 fn preview_relative(path: &Path) -> String {
@@ -1332,7 +1452,13 @@ mod tests {
             read_file(Some(&cwd), "doc.pdf", true).unwrap().content,
             FilePreviewContent::Pdf {}
         );
-        let (mut file, size, name) = open_pdf(Some(&cwd), "doc.pdf", true).unwrap();
+        let Document {
+            mut file,
+            size,
+            name,
+            mime,
+        } = open_document(Some(&cwd), "doc.pdf", true).unwrap();
+        assert_eq!(mime, "application/pdf");
         let mut streamed = Vec::new();
         file.read_to_end(&mut streamed).unwrap();
         assert_eq!(streamed, pdf_bytes);
@@ -1344,19 +1470,151 @@ mod tests {
             read_file(Some(&cwd), "fake.pdf", true).unwrap().content,
             unsupported("Binary file cannot be previewed")
         );
-        assert!(open_pdf(Some(&cwd), "fake.pdf", true).is_err());
+        assert!(open_document(Some(&cwd), "fake.pdf", true).is_err());
 
         let big_pdf = fs::OpenOptions::new()
             .write(true)
             .open(cwd.join("doc.pdf"))
             .unwrap();
-        big_pdf.set_len(PDF_LIMIT as u64 + 1).unwrap();
+        big_pdf.set_len(DOCUMENT_LIMIT + 1).unwrap();
         drop(big_pdf);
         assert_eq!(
             read_file(Some(&cwd), "doc.pdf", true).unwrap().content,
-            unsupported("PDF exceeds 16 MB preview limit")
+            unsupported(DOCUMENT_TOO_LARGE)
         );
-        assert!(open_pdf(Some(&cwd), "doc.pdf", true).is_err());
+        assert!(open_document(Some(&cwd), "doc.pdf", true).is_err());
+    }
+
+    #[test]
+    fn documents_are_recognised_by_their_content() {
+        fn package(parts: &[(&str, &str)]) -> Vec<u8> {
+            use std::io::Write;
+            let mut zip = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+            for (name, text) in parts {
+                zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(text.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap().into_inner()
+        }
+        let office = |part: &str| {
+            let types = format!(
+                r#"<Types><Override PartName="/main.xml" ContentType="application/vnd.openxmlformats-officedocument.{part}.main+xml"/></Types>"#
+            );
+            package(&[("[Content_Types].xml", &types), ("main.xml", "<x/>")])
+        };
+        let word = office("wordprocessingml.document");
+        let sheet = office("spreadsheetml.sheet");
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = crate::files::normalize(temp.path());
+        let read = |name: &str| read_file(Some(&cwd), name, true).unwrap().content;
+        for (name, bytes, format, mime) in [
+            (
+                "a.docx",
+                word.clone(),
+                "docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ),
+            (
+                "a.XLSX",
+                sheet,
+                "xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
+            (
+                "a.pptx",
+                office("presentationml.presentation"),
+                "pptx",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ),
+            (
+                "a.epub",
+                package(&[("mimetype", "application/epub+zip")]),
+                "epub",
+                "application/epub+zip",
+            ),
+            (
+                "a.xls",
+                b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest".to_vec(),
+                "xls",
+                "application/vnd.ms-excel",
+            ),
+            ("a.mp3", b"ID3\x04".to_vec(), "audio", "audio/mpeg"),
+            ("b.mp3", b"\xff\xfb\x90\x00".to_vec(), "audio", "audio/mpeg"),
+            (
+                "a.wav",
+                b"RIFF\0\0\0\0WAVEfmt ".to_vec(),
+                "audio",
+                "audio/wav",
+            ),
+            (
+                "a.m4a",
+                b"\0\0\0\x20ftypM4A ".to_vec(),
+                "audio",
+                "audio/mp4",
+            ),
+            (
+                "a.mp4",
+                b"\0\0\0\x20ftypisom".to_vec(),
+                "video",
+                "video/mp4",
+            ),
+            (
+                "a.mov",
+                b"\0\0\0\x08wide".to_vec(),
+                "video",
+                "video/quicktime",
+            ),
+            (
+                "a.webm",
+                b"\x1a\x45\xdf\xa3\x9fB\x82\x84webm".to_vec(),
+                "video",
+                "video/webm",
+            ),
+        ] {
+            fs::write(cwd.join(name), &bytes).unwrap();
+            assert_eq!(
+                read(name),
+                FilePreviewContent::Document {
+                    format: format.into(),
+                    mime: mime.into()
+                },
+                "{name}"
+            );
+            let mut document = open_document(Some(&cwd), name, true).unwrap();
+            assert_eq!((document.mime, document.size), (mime, bytes.len() as u64));
+            let mut streamed = Vec::new();
+            document.file.read_to_end(&mut streamed).unwrap();
+            assert_eq!(streamed, bytes, "{name} starts at its first byte");
+        }
+
+        // Named like one thing, containing another.
+        for (name, bytes) in [
+            ("fake.xlsx", word),
+            ("fake.docx", package(&[("readme.txt", "hi")])),
+            ("fake.epub", b"PK\x03\x04".to_vec()),
+            ("fake.mp4", b"<html><script></script></html>".to_vec()),
+            ("fake.mp3", b"\xff\xfe\0\0".to_vec()),
+        ] {
+            fs::write(cwd.join(name), bytes).unwrap();
+            assert_eq!(read(name), unsupported("Binary file cannot be previewed"));
+            assert!(open_document(Some(&cwd), name, true).is_err(), "{name}");
+        }
+
+        for (name, mime) in [
+            ("a.csv", "text/csv; charset=utf-8"),
+            ("a.tsv", "text/tab-separated-values; charset=utf-8"),
+            ("a.json", "application/json"),
+            ("a.ipynb", "application/x-ipynb+json"),
+        ] {
+            fs::write(cwd.join(name), "[1, 2]\n").unwrap();
+            assert!(matches!(read(name), FilePreviewContent::Text { .. }));
+            assert_eq!(open_document(Some(&cwd), name, true).unwrap().mime, mime);
+        }
+        for name in ["page.html", "image.svg", "code.rs"] {
+            fs::write(cwd.join(name), "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+            assert!(open_document(Some(&cwd), name, true).is_err(), "{name}");
+        }
     }
 
     #[test]

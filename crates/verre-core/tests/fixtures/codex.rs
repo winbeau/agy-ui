@@ -26,7 +26,7 @@ pub async fn exercise() {
         Registry::new([Arc::new(CodexAgent::from_spec(Some(spec.clone()))) as Arc<dyn Agent>])
             .unwrap()
     };
-    let home = Home::open(temp.path().join(".verre"), temp.path().to_owned()).unwrap();
+    let home = Home::open(temp.path().join(".agy-ui"), temp.path().to_owned()).unwrap();
     let token = home.local_token();
     let server = Server::bind(Core::new(home, registry()), Some(0))
         .await
@@ -173,7 +173,7 @@ pub async fn exercise() {
     )
     .unwrap();
     let with_store = || registry().watch_history("codex", vec![native_home.clone()]);
-    let clean_home = Home::open(temp.path().join(".verre-clean"), temp.path().to_owned()).unwrap();
+    let clean_home = Home::open(temp.path().join(".agy-ui-clean"), temp.path().to_owned()).unwrap();
     assert_eq!(
         Core::new(clean_home, with_store())
             .open_thread(THREAD_ID, None)
@@ -183,7 +183,7 @@ pub async fn exercise() {
             .len(),
         1
     );
-    let reopened = Home::open(temp.path().join(".verre"), temp.path().to_owned()).unwrap();
+    let reopened = Home::open(temp.path().join(".agy-ui"), temp.path().to_owned()).unwrap();
     assert!(Core::new(reopened, with_store())
         .open_thread(THREAD_ID, None)
         .await

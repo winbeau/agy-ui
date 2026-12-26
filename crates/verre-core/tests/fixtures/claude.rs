@@ -43,7 +43,7 @@ pub async fn exercise() {
         ),
     )
     .unwrap();
-    let home = temp.path().join(".verre");
+    let home = temp.path().join(".agy-ui");
     let (mut client, stop, serving) = start_core(&home, temp.path(), &projects).await;
     let thread = json!({"threadId": THREAD_ID});
     let opened = client.call("threads.open", thread.clone()).await;
@@ -175,7 +175,7 @@ pub async fn exercise() {
         .await;
 
     let state: Value =
-        serde_json::from_slice(&fs::read(temp.path().join(".verre/state.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(temp.path().join(".agy-ui/state.json")).unwrap()).unwrap();
     assert_eq!(
         state["threads"][THREAD_ID]["options"],
         json!({"effort":"low","model":"sonnet","mode":"bypassPermissions"})
@@ -217,7 +217,7 @@ pub async fn exercise() {
         ),
     )
     .unwrap();
-    let reindexed_home = temp.path().join(".verre-reindexed");
+    let reindexed_home = temp.path().join(".agy-ui-reindexed");
     fs::create_dir(&reindexed_home).unwrap();
     fs::copy(home.join("state.json"), reindexed_home.join("state.json")).unwrap();
     let (mut client, stop, serving) = start_core(&reindexed_home, temp.path(), &projects).await;

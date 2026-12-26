@@ -10,4 +10,10 @@ export type AgentOptionsResult = { options: Array<ConfigOption>, commands: Array
  * Nothing is cached yet and this agent only reports options from a session. The UI offers an explicit
  * "load options" action (`prepare`) and otherwise starts the thread with the agent's defaults.
  */
-needsSession: boolean, };
+needsSession: boolean, 
+/**
+ * Effort levels per value of the `model` option, from low to max. Models without levels are
+ * absent, and the map is empty until the agent has listed them: `agents.optionsChanged`
+ * follows when it has.
+ */
+modelEfforts: { [key in string]: Array<string> }, };

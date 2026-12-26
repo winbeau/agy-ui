@@ -29,7 +29,7 @@ use crate::{
 };
 
 const MANIFEST: &str = "https://github.com/EveningStudy/verre/releases/latest/download/latest.json";
-const STAGED: &str = ".verre-update-";
+const STAGED: &str = ".agy-ui-update-";
 const MAX_BINARY: usize = 256 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -395,7 +395,7 @@ mod tests {
             let exe = dir.path().join("bin/verre");
             std::fs::create_dir(exe.parent().unwrap()).unwrap();
             std::fs::write(&exe, program("1.0.0")).unwrap();
-            let home = Home::open(dir.path().join(".verre"), dir.path().into()).unwrap();
+            let home = Home::open(dir.path().join(".agy-ui"), dir.path().into()).unwrap();
             let core = Core::new(home, Registry::default());
             let updater = SelfUpdater {
                 source: Source {

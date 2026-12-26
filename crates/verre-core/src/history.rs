@@ -22,6 +22,7 @@ use crate::{
     internal, links::Projection, now, registry::Registry, service::summary, storage::Changes, Core,
 };
 
+mod growth;
 mod native;
 
 #[cfg(all(
@@ -46,6 +47,8 @@ struct Entry {
 /// Leaving a protocol-only agent alone while nobody looks at Verre is the point: a listing can
 /// launch the agent, and agents write their own logs and caches when they start.
 const FALLBACK_SCAN: Duration = Duration::from_secs(60);
+/// Agents at work write all the time; the list follows them, but not more often than this.
+const CHANGE_SCAN_GAP: Duration = Duration::from_secs(1);
 const UNTITLED: &str = "Untitled conversation";
 const PROTOCOL_REVISIT: Duration = Duration::from_secs(10 * 60);
 const PROTOCOL_ON_RETURN: Duration = Duration::from_secs(2 * 60);
@@ -53,28 +56,49 @@ const PROTOCOL_GAP: Duration = Duration::from_secs(60);
 const RETRY_FIRST: Duration = Duration::from_secs(60);
 const RETRY_MAX: Duration = Duration::from_secs(30 * 60);
 
+/// A transcript to read, and the content mark it has.
+struct Pending {
+    thread: ThreadSummary,
+    mark: String,
+    /// Only an open view needs it now; its index can wait.
+    view_only: bool,
+}
+
 #[derive(Default)]
 struct Synced {
     total: usize,
     scanned: usize,
     indexed: usize,
     failed: usize,
-    queue: Vec<(ThreadSummary, String)>,
+    queue: Vec<Pending>,
+    /// Transcripts that are still growing, to be indexed when `Growth` says so.
+    deferred: Vec<Pending>,
+    /// What was indexed, with the content mark.
+    done: Vec<(String, String)>,
     protocol: bool,
     protocol_error: Option<verre_agent_api::AgentError>,
     failures: Vec<(String, String)>,
+    /// Transcripts with nothing to read at this content mark, at least without asking the agent.
+    empty: Vec<(String, String)>,
     offline: Option<bool>,
+    /// Clients know already that everything is indexed.
+    settled: bool,
 }
 
 #[derive(Default)]
 struct WatchState {
     epoch: u64,
-    queue: Vec<(ThreadSummary, String)>,
+    queue: Vec<Pending>,
+    deferred: Vec<Pending>,
+    growth: growth::Growth,
     queue_protocol: bool,
     scanned: usize,
     total: usize,
+    settled: bool,
     /// Transcripts that failed to index at this content mark; retried after it changes.
     failed: HashMap<String, String>,
+    /// Those without anything to read on disk, for scans that do not ask the agent.
+    empty: HashMap<String, String>,
     last_scan: Option<Instant>,
     last_protocol: Option<Instant>,
     session_change: Option<Instant>,
@@ -107,6 +131,25 @@ enum Step {
 }
 
 impl WatchState {
+    /// Queues deferred transcripts whose time has come.
+    fn promote(&mut self, now: Instant) {
+        let growth = &self.growth;
+        let (due, waiting) = std::mem::take(&mut self.deferred)
+            .into_iter()
+            .partition(|pending| growth.ready(&pending.thread.id, now));
+        self.deferred = waiting;
+        self.queue.extend(due);
+    }
+
+    fn settle(&mut self, synced: &mut Synced) {
+        let now = Instant::now();
+        for (id, mark) in synced.done.drain(..) {
+            self.growth.indexed(id, mark, now);
+        }
+        self.failed.extend(synced.failures.drain(..));
+        self.empty.extend(synced.empty.drain(..));
+    }
+
     fn step(&self, input: &WatchInput, now: Instant) -> Step {
         if !input.installed && !input.disk_store {
             return Step::Idle;
@@ -366,6 +409,7 @@ impl Core {
             if explicit {
                 state.epoch = epoch;
                 state.failed.clear();
+                state.empty.clear();
                 installed = agent.snapshot().is_none_or(|info| info.installed);
             }
             if enabled {
@@ -381,6 +425,7 @@ impl Core {
                     returned_at: presence.returned_at,
                     has_open: presence.has_open,
                 };
+                state.promote(Instant::now());
                 match state.step(&input, Instant::now()) {
                     Step::Idle => {}
                     Step::Drain { protocol } => {
@@ -403,7 +448,9 @@ impl Core {
                 _ = time::sleep(interval) => {},
                 _ = self.history_requested.notified() => {},
                 Some(()) = changed.recv() => {
-                    time::sleep(Duration::from_millis(350)).await;
+                    let settled = Instant::now() + Duration::from_millis(350);
+                    let rested = state.last_scan.map(|at| at + CHANGE_SCAN_GAP);
+                    time::sleep_until(settled.max(rested.unwrap_or(settled))).await;
                     while changed.try_recv().is_ok() {}
                     requested = true;
                     if !disk_store {
@@ -427,17 +474,28 @@ impl Core {
         if protocol {
             state.last_protocol = Some(started);
         }
-        let result = match self.scan(registry, agent, protocol, &state.failed).await {
+        let (failed, empty) = (&state.failed, &state.empty);
+        let tried = |id: &str, mark: &str| {
+            let at = |marks: &HashMap<String, String>| marks.get(id).is_some_and(|at| at == mark);
+            at(failed) || (!protocol && at(empty))
+        };
+        let scanned = self
+            .scan(registry, agent, protocol, &tried, Some(&mut state.growth))
+            .await;
+        let result = match scanned {
             Ok(mut synced) => {
+                synced.settled = state.settled && synced.total == state.total;
                 let result = self
                     .drain(registry, agent, &mut synced, Some(Duration::from_secs(3)))
                     .await;
+                state.settled = synced.queue.is_empty();
                 state.queue = std::mem::take(&mut synced.queue);
+                state.deferred = std::mem::take(&mut synced.deferred);
                 state.queue_protocol = protocol;
                 state.scanned = synced.scanned;
                 state.total = synced.total;
                 state.offline = synced.offline.or(state.offline);
-                state.failed.extend(synced.failures.drain(..));
+                state.settle(&mut synced);
                 if (synced.indexed > 0 && state.queue.is_empty()) || synced.failed > 0 {
                     self.home.log(&format!(
                         "History {id}: {} sessions, {} transcripts indexed, {} failed ({:.2?})",
@@ -482,7 +540,7 @@ impl Core {
             .await;
         state.queue = std::mem::take(&mut synced.queue);
         state.scanned = synced.scanned;
-        state.failed.extend(synced.failures.drain(..));
+        state.settle(&mut synced);
         if state.queue.is_empty() && (synced.indexed > 0 || synced.failed > 0) {
             self.home.log(&format!(
                 "History {}: {} sessions, {} transcripts indexed, {} failed ({:.2?})",
@@ -519,7 +577,7 @@ impl Core {
             return;
         }
         let started = Instant::now();
-        let result = match self.scan(registry, agent, true, &HashMap::new()).await {
+        let result = match self.scan(registry, agent, true, &|_, _| false, None).await {
             Ok(mut synced) => self
                 .drain(registry, agent, &mut synced, None)
                 .await
@@ -552,7 +610,8 @@ impl Core {
         registry: &Registry,
         agent: &Arc<dyn Agent>,
         protocol: bool,
-        failed_before: &HashMap<String, String>,
+        tried_before: &(dyn Fn(&str, &str) -> bool + Sync),
+        mut growth: Option<&mut growth::Growth>,
     ) -> Result<Synced> {
         let id = agent.id();
         let change_gen = self.session_change_gen.load(Ordering::Acquire);
@@ -566,13 +625,14 @@ impl Core {
         let paths = registry.history_paths.get(id).cloned().unwrap_or_default();
         let roots = paths.clone();
         let agent_id = id.to_owned();
-        let inventory = blocking(move || native::inventory(&agent_id, &roots)).await?;
+        let mut inventory = blocking(move || native::inventory(&agent_id, &roots)).await?;
         for error in &inventory.errors {
             self.home.log(&format!("History {id}: {error}"));
         }
         let disk_complete = inventory.errors.is_empty();
         let mut protocol_error = None;
         let mut offline = (inventory.authoritative || !inventory.files.is_empty()).then_some(true);
+        let mut hidden = Vec::new();
         let (list, authoritative) = if inventory.authoritative {
             (Vec::new(), disk_complete)
         } else if !protocol {
@@ -586,6 +646,7 @@ impl Core {
                         && disk_complete
                         && !page.incomplete
                         && page.next_cursor.is_none();
+                    hidden = page.hidden;
                     (page.sessions, complete)
                 },
             )
@@ -595,17 +656,20 @@ impl Core {
                 time::timeout(Duration::from_secs(30), list(agent)).await
             };
             match result {
-                Ok(Ok((list, complete))) => (
-                    list,
-                    complete
-                        && disk_complete
-                        && if id == "antigravity" {
-                            inventory.antigravity_disk_scanned
-                        } else {
-                            inventory.files.is_empty()
-                                && !matches!(id, "claude" | "codex" | "deepseek")
-                        },
-                ),
+                Ok(Ok((list, own, complete))) => {
+                    hidden = own;
+                    (
+                        list,
+                        complete
+                            && disk_complete
+                            && if id == "antigravity" {
+                                inventory.antigravity_disk_scanned
+                            } else {
+                                inventory.files.is_empty()
+                                    && !matches!(id, "claude" | "codex" | "deepseek")
+                            },
+                    )
+                }
                 Ok(Err(error)) => {
                     if error.code == ErrorCode::AuthRequired {
                         self.set_agent_auth(id, verre_proto::AuthState::Required)
@@ -626,6 +690,9 @@ impl Core {
                 }
             }
         };
+        for native_id in &hidden {
+            inventory.files.remove(native_id);
+        }
         let mut entries = HashMap::new();
         for record in list {
             if id == "deepseek"
@@ -712,10 +779,11 @@ impl Core {
                         retag.push((thread_id, content));
                         synced.scanned += 1;
                     }
-                    _ if failed_before.get(&thread_id) == Some(&content) => synced.scanned += 1,
-                    _ => {
+                    _ if tried_before(&thread_id, &content) => synced.scanned += 1,
+                    indexed => {
                         if let Some(thread) = self.store.get(&thread_id)? {
-                            synced.queue.push((thread, content));
+                            let growth = growth.as_deref_mut().filter(|_| indexed.is_some());
+                            self.queue_transcript(&mut synced, growth, thread, content);
                         }
                     }
                 }
@@ -811,15 +879,25 @@ impl Core {
                     retag.push((entry.thread.id.clone(), content));
                     synced.scanned += 1;
                 }
-                _ if failed_before.get(&entry.thread.id) == Some(&content) => synced.scanned += 1,
-                _ => synced.queue.push((entry.thread, content)),
+                _ if tried_before(&entry.thread.id, &content) => synced.scanned += 1,
+                indexed => {
+                    let growth = growth.as_deref_mut().filter(|_| indexed.is_some());
+                    self.queue_transcript(&mut synced, growth, entry.thread, content);
+                }
             }
         }
         if !retag.is_empty() {
             let store = self.store.clone();
             blocking(move || store.retag_indexed(&retag)).await?;
         }
-        if authoritative && !known.is_empty() {
+        if !authoritative {
+            let hidden: HashSet<_> = hidden
+                .iter()
+                .map(|native_id| format!("{id}:{native_id}"))
+                .collect();
+            known.retain(|thread_id, _| hidden.contains(thread_id));
+        }
+        if !known.is_empty() {
             let store = self.store.clone();
             let removed: Vec<_> = known
                 .into_keys()
@@ -863,13 +941,48 @@ impl Core {
             changes.upserted.extend(archive_changes);
         }
         self.publish_history(changes);
-        synced.queue.sort_unstable_by_key(|(thread, _)| {
+        synced.queue.sort_unstable_by_key(|pending| {
             (
-                self.sessions.get(&thread.id).is_none(),
-                std::cmp::Reverse(thread.updated_at),
+                self.sessions.get(&pending.thread.id).is_none(),
+                std::cmp::Reverse(pending.thread.updated_at),
             )
         });
         Ok(synced)
+    }
+
+    /// Queues a changed transcript, or puts it off while it keeps growing. `growth` is for threads
+    /// that are indexed already.
+    fn queue_transcript(
+        &self,
+        synced: &mut Synced,
+        growth: Option<&mut growth::Growth>,
+        thread: ThreadSummary,
+        mark: String,
+    ) {
+        let pending = |thread, mark, view_only| Pending {
+            thread,
+            mark,
+            view_only,
+        };
+        let Some(growth) = growth else {
+            synced.queue.push(pending(thread, mark, false));
+            return;
+        };
+        if growth.due(&thread, &mark, Instant::now()) {
+            synced.queue.push(pending(thread, mark, false));
+            return;
+        }
+        if self.sessions.get(&thread.id).is_some()
+            && self.presence.thread_open(&thread.id)
+            && growth.show(&thread.id, &mark)
+        {
+            synced
+                .queue
+                .push(pending(thread.clone(), mark.clone(), true));
+        } else {
+            synced.scanned += 1;
+        }
+        synced.deferred.push(pending(thread, mark, false));
     }
 
     /// Indexes queued transcripts until `budget` runs out; the rest stays in `synced.queue`.
@@ -882,7 +995,9 @@ impl Core {
     ) -> Result<()> {
         let id = agent.id();
         if synced.queue.is_empty() {
-            self.progress(id, synced.total, synced.total, true);
+            if !synced.settled {
+                self.progress(id, synced.total, synced.total, true);
+            }
             return Ok(());
         }
         self.progress(id, synced.scanned, synced.total, false);
@@ -890,14 +1005,19 @@ impl Core {
         let queue = std::mem::take(&mut synced.queue);
         let mut queue = queue.into_iter();
         let mut first = true;
-        while let Some((thread, mark)) = queue.next() {
+        while let Some(pending) = queue.next() {
             if !first && budget.is_some_and(|budget| started.elapsed() >= budget) {
-                synced.queue.push((thread, mark));
+                synced.queue.push(pending);
                 synced.queue.extend(queue);
                 self.progress(id, synced.scanned, synced.total, false);
                 return Ok(());
             }
             first = false;
+            let Pending {
+                thread,
+                mark,
+                view_only,
+            } = pending;
             let change_gen = self.session_change_gen.load(Ordering::Acquire);
             let _history_guard = if agent.history_edit_capabilities().rollback_conversation {
                 Some(self.history_edits.read().await)
@@ -925,6 +1045,14 @@ impl Core {
                 .await
             };
             match read {
+                Ok(Ok(Some(transcript))) if view_only => {
+                    if let Some(actor) = self.sessions.get(&thread.id) {
+                        actor.refresh_history(
+                            self.store.get(&thread.id)?.unwrap_or(thread),
+                            transcript,
+                        );
+                    }
+                }
                 Ok(Ok(Some(transcript))) => {
                     let _index_guard = if _history_guard.is_none() {
                         Some(self.history_edits.read().await)
@@ -942,12 +1070,13 @@ impl Core {
                     };
                     let title = self.overlay(saved.clone()).title;
                     let store = self.store.clone();
-                    let (changes, transcript) = blocking(move || {
+                    let (changes, transcript, mark) = blocking(move || {
                         let projection = Projection::from_history(&saved, &transcript.items);
                         let changes = store.index(&saved, Some(&mark), &projection, &title)?;
-                        Ok((changes, transcript))
+                        Ok((changes, transcript, mark))
                     })
                     .await?;
+                    synced.done.push((thread.id.clone(), mark));
                     drop(_index_guard);
                     self.publish_history(changes);
                     if let Some(actor) = self.sessions.get(&thread.id) {
@@ -958,7 +1087,7 @@ impl Core {
                     }
                     synced.indexed += 1;
                 }
-                Ok(Ok(None)) => {}
+                Ok(Ok(None)) => synced.empty.push((thread.id.clone(), mark)),
                 Ok(Err(error)) if id == "devin" && error.code == ErrorCode::AuthRequired => {
                     self.set_agent_auth(id, verre_proto::AuthState::Required)
                         .await;
@@ -1252,7 +1381,9 @@ impl Core {
     }
 }
 
-async fn list(agent: &Arc<dyn Agent>) -> Result<(Vec<SessionRecord>, bool)> {
+/// Every session the agent lists, those Verre opened for itself, and whether that is all.
+async fn list(agent: &Arc<dyn Agent>) -> Result<(Vec<SessionRecord>, Vec<String>, bool)> {
+    let mut hidden = Vec::new();
     let mut records = Vec::new();
     let mut seen = HashSet::new();
     let mut cursor = None;
@@ -1260,13 +1391,14 @@ async fn list(agent: &Arc<dyn Agent>) -> Result<(Vec<SessionRecord>, bool)> {
     loop {
         let page = agent.list(cursor).await?;
         complete &= !page.incomplete;
+        hidden.extend(page.hidden);
         records.extend(
             page.sessions
                 .into_iter()
                 .filter(|record| !record.native_id.is_empty()),
         );
         let Some(next) = page.next_cursor else {
-            return Ok((records, complete));
+            return Ok((records, hidden, complete));
         };
         if !seen.insert(next.clone()) {
             return Err(internal("Agent returned a repeated history cursor"));
@@ -1703,7 +1835,7 @@ mod tests {
         let registry = Registry::new([agent as Arc<dyn Agent>])
             .unwrap()
             .watch_history("deepseek", vec![dsh.clone()]);
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, registry);
         core.refresh_history().await;
         let first = format!("deepseek:{FIRST}");
@@ -1848,7 +1980,7 @@ mod tests {
         let registry = Registry::new([agent as Arc<dyn Agent>])
             .unwrap()
             .watch_history("claude", vec![projects]);
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, registry);
         let (live, actor) = core
             .start(
@@ -1921,7 +2053,7 @@ mod tests {
     #[tokio::test]
     async fn live_status_survives_stale_index_rows_and_history_publication() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let agent = Arc::new(InventoryAgent {
             id: "kiro",
             auth: Mutex::new(None),
@@ -1993,7 +2125,7 @@ mod tests {
                 "CREATE TABLE threads(id, source); INSERT INTO threads VALUES ('local','cli');",
             )
             .unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let agent = Arc::new(InventoryAgent {
             id: "codex",
             auth: Mutex::new(None),
@@ -2038,7 +2170,7 @@ mod tests {
     async fn prunes_only_after_complete_inventory_and_keeps_sessions_in_memory() {
         for id in ["kiro", "antigravity"] {
             let root = tempfile::tempdir().unwrap();
-            let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+            let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
             let agent = Arc::new(InventoryAgent {
                 id,
                 auth: Mutex::new(None),
@@ -2127,6 +2259,127 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_growing_transcript_is_listed_at_once_and_indexed_after_a_pause() {
+        let root = tempfile::tempdir().unwrap();
+        let store = root.path().join("antigravity");
+        let file = store.join("conversations/active.db");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let active = |title: &str| {
+            let mut record = record("active");
+            record.title = title.into();
+            record.updated_at = now();
+            record
+        };
+        let agent = CountingAgent::new("antigravity", vec![active("First")]);
+        let registry = Registry::new([agent.clone() as Arc<dyn Agent>])
+            .unwrap()
+            .watch_history("antigravity", vec![store]);
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
+        let core = Core::new(home, registry);
+        let registry = core.registry();
+        let dynamic: Arc<dyn Agent> = agent.clone();
+        let mut state = WatchState::default();
+        let reads = || agent.unasked.load(Ordering::SeqCst);
+        let title = || core.store.get("antigravity:active").unwrap().unwrap().title;
+        let indexed = || {
+            core.store.marks("antigravity").unwrap()[0]
+                .2
+                .clone()
+                .unwrap()
+        };
+
+        std::fs::write(&file, "1").unwrap();
+        core.scan_watched(&registry, &dynamic, &mut state, false)
+            .await;
+        assert_eq!(
+            (title(), reads()),
+            ("First".into(), 1),
+            "a new one is indexed at once"
+        );
+        let first = indexed();
+
+        for step in 2..5 {
+            std::fs::write(&file, "x".repeat(step)).unwrap();
+            *agent.listing.lock().unwrap() = vec![active(&format!("Step {step}"))];
+            core.scan_watched(&registry, &dynamic, &mut state, false)
+                .await;
+            assert_eq!(title(), format!("Step {step}"));
+        }
+        assert_eq!((reads(), indexed()), (1, first.clone()));
+        state.promote(Instant::now() + growth::SETTLED / 2);
+        assert!(state.queue.is_empty());
+
+        // The pause needs no further change to be noticed.
+        state.promote(Instant::now() + growth::SETTLED);
+        assert_eq!((state.queue.len(), state.deferred.len()), (1, 0));
+        core.drain_watched(&registry, &dynamic, &mut state, false)
+            .await;
+        assert_eq!(reads(), 2);
+        assert_ne!(indexed(), first);
+        core.scan_watched(&registry, &dynamic, &mut state, false)
+            .await;
+        assert_eq!(reads(), 2, "nothing is left to do");
+
+        // Someone looking at it sees every step, while its index waits.
+        core.open("antigravity:active", None, false).await.unwrap();
+        let window = core.presence_join("local");
+        core.presence
+            .set_open(window.id(), [&"antigravity:active".to_owned()]);
+        let (before, mark) = (reads(), indexed());
+        std::fs::write(&file, "grown again").unwrap();
+        *agent.listing.lock().unwrap() = vec![active("Seen")];
+        core.scan_watched(&registry, &dynamic, &mut state, false)
+            .await;
+        core.scan_watched(&registry, &dynamic, &mut state, false)
+            .await;
+        assert_eq!((reads(), indexed()), (before + 1, mark));
+    }
+
+    #[tokio::test]
+    async fn sessions_of_our_own_leave_the_index_even_while_the_listing_is_incomplete() {
+        let root = tempfile::tempdir().unwrap();
+        let store = root.path().join("antigravity");
+        std::fs::create_dir_all(store.join("conversations")).unwrap();
+        for id in ["parent", "branch"] {
+            std::fs::write(store.join(format!("conversations/{id}.db")), "x").unwrap();
+        }
+        let agent = Arc::new(InventoryAgent {
+            id: "antigravity",
+            auth: Mutex::new(None),
+            initial_usage: None,
+            listing: Mutex::new(Ok(SessionPage {
+                sessions: ["parent", "branch", "other"].map(record).to_vec(),
+                ..Default::default()
+            })),
+        });
+        let registry = Registry::new([agent.clone() as Arc<dyn Agent>])
+            .unwrap()
+            .watch_history("antigravity", vec![store]);
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
+        let core = Core::new(home, registry);
+        core.refresh_history().await;
+        let known = |id: &str| {
+            core.store
+                .get(&format!("antigravity:{id}"))
+                .unwrap()
+                .is_some()
+        };
+        assert!(known("parent") && known("branch") && known("other"));
+
+        *agent.listing.lock().unwrap() = Ok(SessionPage {
+            sessions: vec![record("parent")],
+            hidden: vec!["branch".into()],
+            incomplete: true,
+            ..Default::default()
+        });
+        core.refresh_history().await;
+        assert!(known("parent") && known("other"));
+        assert!(!known("branch"));
+        core.refresh_history().await;
+        assert!(!known("branch"), "its file does not bring it back");
+    }
+
+    #[tokio::test]
     async fn requested_release_keeps_other_sessions_and_active_calls() {
         let agent = Arc::new(InventoryAgent {
             id: "devin",
@@ -2168,7 +2421,7 @@ mod tests {
     #[tokio::test]
     async fn idle_release_preserves_vendor_sign_in_until_auth_error() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let agent = Arc::new(InventoryAgent {
             id: "devin",
             auth: Mutex::new(Some(AuthState::Ok)),
@@ -2193,7 +2446,7 @@ mod tests {
         use verre_proto::rpc::ServerEvent;
 
         let root = tempfile::tempdir().unwrap();
-        let app_dir = root.path().join(".verre");
+        let app_dir = root.path().join(".agy-ui");
         let home = Home::open(app_dir.clone(), root.path().into()).unwrap();
         let limits = vec![RateLimit {
             label: "five_hour".into(),
@@ -2264,7 +2517,7 @@ mod tests {
     #[tokio::test]
     async fn external_rate_limits_feed_overrides_reloads_and_falls_back() {
         let root = tempfile::tempdir().unwrap();
-        let app_dir = root.path().join(".verre");
+        let app_dir = root.path().join(".agy-ui");
         let home = Home::open(app_dir.clone(), root.path().into()).unwrap();
         let codex = Arc::new(InventoryAgent {
             id: "codex",
@@ -2353,7 +2606,7 @@ mod tests {
     #[tokio::test]
     async fn empty_rate_limit_probe_keeps_the_persisted_snapshot() {
         let root = tempfile::tempdir().unwrap();
-        let app_dir = root.path().join(".verre");
+        let app_dir = root.path().join(".agy-ui");
         let home = Home::open(app_dir.clone(), root.path().into()).unwrap();
         let agent = Arc::new(InventoryAgent {
             id: "codex",
@@ -2396,7 +2649,7 @@ mod tests {
 
     async fn check_background_refresh(commands_only: bool) {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let agent = Arc::new(InventoryAgent {
             id: "qwen",
             auth: Mutex::new(None),
@@ -2467,7 +2720,7 @@ mod tests {
     #[tokio::test]
     async fn old_state_options_are_normalized_in_agent_options_and_thread_open() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let agent = Arc::new(InventoryAgent {
             id: "kiro",
             auth: Mutex::new(None),
@@ -2510,7 +2763,7 @@ mod tests {
     #[tokio::test]
     async fn idle_threads_show_their_own_or_closest_cached_options() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let agent = Arc::new(InventoryAgent {
             id: "kiro",
             auth: Mutex::new(None),
@@ -2625,7 +2878,7 @@ mod tests {
 
         // Remembered options outlive a restart, and go away with the thread.
         drop(core);
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let index = crate::storage::Index::open(home.root()).unwrap();
         assert_eq!(index.thread_options("kiro:idle").unwrap(), Some(Vec::new()));
         index.remove(vec!["kiro:idle".into()]).unwrap();
@@ -2635,7 +2888,7 @@ mod tests {
     #[tokio::test]
     async fn idle_threads_with_nothing_cached_read_their_agent_options() {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let mut idle = record("idle");
         idle.model = Some("max".into());
         let agent = Arc::new(InventoryAgent {
@@ -2903,9 +3156,11 @@ mod tests {
             state.step(&unwatched, at(5)),
             Step::Scan { protocol: false }
         );
-        state
-            .queue
-            .push((summary("kiro", record("queued")), "mark".into()));
+        state.queue.push(Pending {
+            thread: summary("kiro", record("queued")),
+            mark: "mark".into(),
+            view_only: false,
+        });
         assert_eq!(
             state.step(&protocol_only, at(1)),
             Step::Drain { protocol: false }
@@ -2995,6 +3250,8 @@ mod tests {
         listing: Mutex<Vec<SessionRecord>>,
         listed: std::sync::atomic::AtomicUsize,
         reads: std::sync::atomic::AtomicUsize,
+        /// Reads from the agent's store, without asking the agent.
+        unasked: std::sync::atomic::AtomicUsize,
     }
 
     impl CountingAgent {
@@ -3004,6 +3261,7 @@ mod tests {
                 listing: Mutex::new(records),
                 listed: Default::default(),
                 reads: Default::default(),
+                unasked: Default::default(),
             })
         }
 
@@ -3055,6 +3313,11 @@ mod tests {
             }))
         }
 
+        async fn read_without_runtime(&self, _: &str) -> Result<Option<Transcript>> {
+            self.unasked.fetch_add(1, Ordering::SeqCst);
+            Ok((self.id == "antigravity").then(Transcript::default))
+        }
+
         async fn read(&self, id: &str, _: Option<&Path>) -> Result<Transcript> {
             self.reads.fetch_add(1, Ordering::SeqCst);
             if id.starts_with("no-replay") {
@@ -3089,7 +3352,7 @@ mod tests {
         untitled.title = String::new();
         let agent = CountingAgent::new("kiro", vec![untitled]);
         let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, registry);
         core.refresh_history().await;
         let saved = core.store.get("kiro:no-replay-1").unwrap().unwrap();
@@ -3120,7 +3383,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let agent = CountingAgent::new("kiro", vec![record("missing-1")]);
         let registry = Registry::new([agent.clone() as Arc<dyn Agent>]).unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, registry);
         core.refresh_history().await;
 
@@ -3154,7 +3417,7 @@ mod tests {
         let registry = Registry::new([agent.clone() as Arc<dyn Agent>])
             .unwrap()
             .watch_history("antigravity", vec![store.clone()]);
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, registry);
         core.refresh_history().await;
         assert_eq!(agent.reads(), 1);
@@ -3229,7 +3492,7 @@ mod tests {
         ])
         .unwrap()
         .watch_history("antigravity", vec![store]);
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let core = Core::new(home, registry);
         tokio::spawn(core.clone().history_worker());
 

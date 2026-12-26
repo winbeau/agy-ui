@@ -27,6 +27,24 @@ pub(super) unsafe fn snapshot(leader: pid_t) -> Vec<(u32, u64)> {
         .collect()
 }
 
+/// Kills what is left of the session `leader` started, such as a job that lost its parent between
+/// two looks at the process tree.
+pub(super) unsafe fn terminate_session(leader: pid_t) {
+    const PASSES: usize = 5;
+    let own = libc::getpid();
+    for _ in 0..PASSES {
+        let mut found = false;
+        visit_processes(|pid| {
+            if pid != own && libc::getsid(pid) == leader && libc::kill(pid, libc::SIGKILL) == 0 {
+                found = true;
+            }
+        });
+        if !found {
+            break;
+        }
+    }
+}
+
 impl Tracker {
     pub(super) unsafe fn new(leader: pid_t) -> Self {
         let mut tracker = Self {

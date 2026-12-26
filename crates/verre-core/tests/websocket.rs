@@ -63,8 +63,8 @@ fn main() {
     let path = resolved.as_path();
     std::env::set_var("HOME", path);
     std::env::set_var("USERPROFILE", path);
-    std::env::remove_var("VERRE_HOME");
-    std::env::remove_var("VERRE_WEB_DIR");
+    std::env::remove_var("AGY_UI_HOME");
+    std::env::remove_var("AGY_UI_WEB_DIR");
     std::env::set_var(
         "VERRE_TEST_LAN_ADDRESS",
         "Wi-Fi=127.0.0.1,Tailscale=100.122.170.93",
@@ -163,14 +163,16 @@ fn main() {
                 .unwrap();
         });
     assert_eq!(before, tree(path));
-    assert!(path.join(".verre/config.json").exists());
-    assert!(path.join(".verre/state.json").exists());
-    assert!(path.join(".verre/raw").is_dir());
-    assert!(path.join(".verre/index.db").is_file());
+    assert!(path.join(".agy-ui/config.json").exists());
+    assert!(path.join(".agy-ui/state.json").exists());
+    assert!(path.join(".agy-ui/raw").is_dir());
+    assert!(path.join(".agy-ui/index.db").is_file());
 }
 
 async fn browser_fixture(path: &Path, cwd: &Path) {
     let fake = Arc::new(Fake {
+        // The interface shows conversations of this agent only.
+        id: "antigravity",
         starts: Default::default(),
         cwd: cwd.to_owned(),
         prompts: Default::default(),
@@ -187,7 +189,7 @@ async fn browser_fixture(path: &Path, cwd: &Path) {
         rolled_back: Default::default(),
     });
     let authenticated = fake.authenticated.clone();
-    let home = Home::open(path.join(".verre"), path.to_owned()).unwrap();
+    let home = Home::open(path.join(".agy-ui"), path.to_owned()).unwrap();
     let registry = Registry::new([fake as Arc<dyn Agent>]).unwrap();
     let server = Server::bind(Core::new(home, registry), Some(0))
         .await
@@ -240,7 +242,7 @@ fn fake_tailscale(port: &str) {
         }
         ["serve", "--https=8443", target] => {
             let stop = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap())
-                .join(".verre/stop-serve-fixture");
+                .join(".agy-ui/stop-serve-fixture");
             let signal = std::net::TcpListener::bind(marker).unwrap();
             for mut connection in signal.incoming().flatten() {
                 if fs::remove_file(&stop).is_ok() {
@@ -254,15 +256,16 @@ fn fake_tailscale(port: &str) {
 }
 
 async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
-    fs::create_dir(path.join(".verre")).unwrap();
+    fs::create_dir(path.join(".agy-ui")).unwrap();
     fs::write(
-        path.join(".verre/config.json"),
+        path.join(".agy-ui/config.json"),
         json!({
             "agents": {"fake": {"enabled": true, "extraArgs": ["--fixture"], "env": {"CUSTOM": "local-value"}}},
             "customAcpAgents": [{"id": "example", "name": "Example", "command": "example", "env": {"CUSTOM": "custom-value"}}]
         }).to_string(),
     ).unwrap();
     let fake = Arc::new(Fake {
+        id: "fake",
         starts: Default::default(),
         cwd: cwd.to_owned(),
         prompts: Default::default(),
@@ -279,7 +282,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         rolled_back: Default::default(),
     });
     let home = Home::discover().unwrap();
-    assert_eq!(home.root(), path.join(".verre"));
+    assert_eq!(home.root(), path.join(".agy-ui"));
     let local_token = home.local_token();
     let registry = || {
         Registry::new([fake.clone() as Arc<dyn Agent>])
@@ -291,7 +294,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         verre_agent_api::drift::report("fake", "record", Some("unmapped_fixture"));
         core.refresh_history().await;
     }
-    let log = fs::read_to_string(path.join(".verre/logs/core.log")).unwrap();
+    let log = fs::read_to_string(path.join(".agy-ui/logs/core.log")).unwrap();
     assert_eq!(
         log.matches("Native format drift: fake record (unmapped_fixture)")
             .count(),
@@ -302,7 +305,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     core.refresh_history().await;
     assert_eq!(fake.reads.load(Ordering::Relaxed), 2);
     drop(core);
-    let index = path.join(".verre/index.db");
+    let index = path.join(".agy-ui/index.db");
     fs::remove_file(&index).unwrap();
     let core = Core::new(Home::discover().unwrap(), registry());
     core.refresh_history().await;
@@ -524,7 +527,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     assert_eq!(paired.status, 200);
     let paired_session = paired.body["session"].as_str().unwrap();
     let token = paired_session.split_once('.').unwrap().1;
-    let persisted = fs::read_to_string(path.join(".verre/state.json")).unwrap();
+    let persisted = fs::read_to_string(path.join(".agy-ui/state.json")).unwrap();
     assert!(!persisted.contains(token));
     assert!(persisted.contains("sha256:"));
     assert_eq!(
@@ -793,7 +796,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     let mut replacement_client = Client::connect(addr, replacement_session, REMOTE_ORIGIN).await;
     replacement_client.call("app.hello", hello()).await;
     let interrupted_code = first.call("remote.createPairing", json!({})).await;
-    let stop_serve = path.join(".verre/stop-serve-fixture");
+    let stop_serve = path.join(".agy-ui/stop-serve-fixture");
     fs::write(&stop_serve, []).unwrap();
     drop(
         TcpStream::connect(("127.0.0.1", marker_port))
@@ -2139,7 +2142,7 @@ fn ws_request(
 
 async fn exercise_lan(addr: SocketAddr, desktop: &mut Client, home: &Path, marker_port: u16) {
     let saved = || -> Value {
-        serde_json::from_slice(&fs::read(home.join(".verre/state.json")).unwrap()).unwrap()
+        serde_json::from_slice(&fs::read(home.join(".agy-ui/state.json")).unwrap()).unwrap()
     };
     let remembered = || saved()["remote"].clone();
     assert_eq!(
@@ -2392,7 +2395,7 @@ fn tree(path: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
             let entry = entry.unwrap();
             let path = entry.path();
             let relative = path.strip_prefix(root).unwrap();
-            if relative.starts_with(".verre") {
+            if relative.starts_with(".agy-ui") {
                 continue;
             }
             let directory = path.is_dir();

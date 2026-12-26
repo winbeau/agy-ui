@@ -559,7 +559,7 @@ mod tests {
         refuse: bool,
     ) -> (tempfile::TempDir, Arc<Core>, Arc<ManagedAgent>) {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::open(root.path().join(".verre"), root.path().into()).unwrap();
+        let home = Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
         let agent = Arc::new(ManagedAgent {
             management,
             calls: Mutex::default(),

@@ -1,4 +1,5 @@
-//! Antigravity CLI Swarm board RPCs and live file watcher.
+//! Antigravity CLI Swarm board RPCs and live file watcher, and the background tasks of its
+//! conversations.
 
 use std::{
     path::PathBuf,
@@ -10,8 +11,8 @@ use base64::Engine;
 use tokio::task::JoinHandle;
 use verre_agent_api::Result;
 use verre_proto::rpc::{
-    ServerEvent, SwarmArtifactParams, SwarmArtifactResult, SwarmGetParams, SwarmListResult,
-    SwarmSnapshot, SwarmWatchParams,
+    BackgroundTasksResult, ServerEvent, SwarmArtifactParams, SwarmArtifactResult, SwarmGetParams,
+    SwarmListResult, SwarmSnapshot, SwarmWatchParams, ThreadIdParams,
 };
 
 use crate::{internal, service::Core};
@@ -36,7 +37,10 @@ impl Drop for SwarmWatcher {
 }
 
 fn cli_root(core: &Core) -> PathBuf {
-    core.home.user_home().join(".gemini").join("antigravity-cli")
+    core.home
+        .user_home()
+        .join(".gemini")
+        .join("antigravity-cli")
 }
 
 impl Core {
@@ -138,6 +142,27 @@ impl Core {
         }
     }
 
+    /// Commands and timers an Antigravity conversation left in the background. Other agents have no
+    /// such list.
+    pub(crate) async fn background_tasks(
+        &self,
+        params: ThreadIdParams,
+    ) -> Result<BackgroundTasksResult> {
+        #[cfg(feature = "antigravity-store")]
+        if let Some(id) = params.thread_id.strip_prefix("antigravity:") {
+            let roots = crate::registry::antigravity::configured_roots(self.home.user_home());
+            let id = id.to_owned();
+            let tasks = tokio::task::spawn_blocking(move || {
+                verre_store_antigravity::tasks::background_tasks(&roots, &id)
+            })
+            .await
+            .map_err(internal)?;
+            return Ok(BackgroundTasksResult { tasks });
+        }
+        let _ = params;
+        Ok(BackgroundTasksResult::default())
+    }
+
     pub(crate) fn swarm_watch(self: &Arc<Self>, params: SwarmWatchParams) -> Result<()> {
         let Some(raw_id) = params.session_id.filter(|s| !s.trim().is_empty()) else {
             self.swarm_watcher.stop();
@@ -163,8 +188,7 @@ impl Core {
             let core = Arc::downgrade(self);
             let watched_id = session_id.clone();
             let handle = tokio::spawn(async move {
-                let mut last_state =
-                    verre_store_antigravity::swarm::swarm_head(&root, &watched_id);
+                let mut last_state = verre_store_antigravity::swarm::swarm_head(&root, &watched_id);
                 let mut tick = tokio::time::interval(Duration::from_millis(800));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
@@ -184,14 +208,14 @@ impl Core {
                     .ok()
                     .flatten();
                     if next_state.is_some() && next_state != last_state {
-                        last_state = next_state;
-                        if let Some((last_seq, updated_at)) = next_state {
+                        if let Some(head) = &next_state {
                             core.publish(ServerEvent::SwarmUpdated {
                                 session_id: watched_id.clone(),
-                                last_seq,
-                                updated_at,
+                                last_seq: head.last_seq,
+                                updated_at: head.updated_at,
                             });
                         }
+                        last_state = next_state;
                     }
                 }
             });

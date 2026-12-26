@@ -14,8 +14,8 @@ use verre_agent_api::{
     async_trait,
     jsonrpc::{Error, Id, RemoteError},
     process::SpawnSpec,
-    AgentError, AgentOptions, EventSink, ItemDraft, Result, Session, SessionEvent, Transcript,
-    WireLog,
+    AgentError, AgentOptions, EventSink, ItemDraft, OwnSessions, Result, Session, SessionEvent,
+    Transcript, WireLog, SIDE_QUESTION_MARK,
 };
 use verre_proto::{
     rpc::ErrorCode, ConfigCategory, ConfigOption, ContentBlock, InteractionRequest, ItemKind,
@@ -66,6 +66,7 @@ pub(crate) struct AcpSession {
     quota: Option<(Arc<crate::quota::QuotaReader>, SpawnSpec)>,
     delete_cleanup: Option<(crate::DeleteCommand, SpawnSpec)>,
     unused: Option<Arc<Mutex<Vec<String>>>>,
+    own: Arc<OwnSessions>,
     outbound: AsyncMutex<()>,
     responses: AsyncMutex<()>,
     state: Mutex<State>,
@@ -186,6 +187,7 @@ impl AcpSession {
             quota: capabilities.quota.clone(),
             delete_cleanup: capabilities.delete_cleanup.clone(),
             unused: capabilities.unused.clone(),
+            own: Arc::clone(&capabilities.own),
             outbound: AsyncMutex::new(()),
             responses: AsyncMutex::new(()),
             initial_options: OnceLock::new(),
@@ -1148,6 +1150,7 @@ impl Session for AcpSession {
         let (fork_id, fork_session, mut rx) = {
             let _lifecycle = self.connection.lifecycle.lock().await;
             let _capture = self.connection.capture_new();
+            let opening = self.own.open();
             let result = self
                 .connection
                 .call_with_timeout("session/fork", fork_params, Duration::from_secs(60))
@@ -1156,6 +1159,7 @@ impl Session for AcpSession {
             let fork_id = string(&result, "sessionId").ok_or_else(|| {
                 AgentError::new(ErrorCode::Internal, "ACP session/fork omitted sessionId")
             })?;
+            opening.done(&fork_id);
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
             let caps = crate::Capabilities {
                 image: self.image,
@@ -1172,6 +1176,7 @@ impl Session for AcpSession {
                 quota: None,
                 delete_cleanup: None,
                 unused: None,
+                own: Arc::clone(&self.own),
             };
             let fork_session = AcpSession::new(
                 Arc::clone(&self.connection),
@@ -1205,7 +1210,9 @@ impl Session for AcpSession {
                             let s = Arc::clone(&collector_session);
                             let req_id = req.request_id.clone();
                             tokio::spawn(async move {
-                                let _ = s.respond_pending(&req_id, RequestResolution::Cancelled).await;
+                                let _ = s
+                                    .respond_pending(&req_id, RequestResolution::Cancelled)
+                                    .await;
                             });
                         }
                         _ => {}
@@ -1252,13 +1259,15 @@ impl Session for AcpSession {
             let conn = Arc::clone(&self.connection);
             let id = fork_id.clone();
             tokio::spawn(async move {
-                let _ = conn.call("session/delete", json!({ "sessionId": id })).await;
+                let _ = conn
+                    .call("session/delete", json!({ "sessionId": id }))
+                    .await;
             });
         } else if let Some((cmd, spec)) = self.delete_cleanup.clone() {
             let unused = self.unused.clone();
             let id = fork_id.clone();
             tokio::spawn(async move {
-                if cmd.run(&spec, &[id.clone()]).await.is_err() {
+                if cmd.run(&spec, std::slice::from_ref(&id)).await.is_err() {
                     if let Some(unused) = unused {
                         unused.lock().unwrap().push(id);
                     }
@@ -1313,8 +1322,8 @@ impl Session for AcpSession {
 }
 
 fn format_side_question_prompt(question: &str, earlier: &[verre_proto::SideAnswer]) -> String {
-    let mut prompt = String::from(
-        "[Side Question (/btw)]\n\
+    let mut prompt = format!(
+        "{SIDE_QUESTION_MARK}\n\
          Answer the user's side question directly and concisely based on the conversation so far \
          (and read-only workspace inspection if needed). \
          Do NOT edit files, modify external state, spawn subagents, or start background tasks. \

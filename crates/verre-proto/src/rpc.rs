@@ -157,6 +157,12 @@ pub enum ServerEvent {
         #[ts(type = "number")]
         updated_at: i64,
     },
+    /// Bytes a terminal printed, base64. Only local clients receive terminal events.
+    #[serde(rename = "terminal.output")]
+    TerminalOutput { id: String, data: String },
+    /// A terminal's shell ended.
+    #[serde(rename = "terminal.exit")]
+    TerminalExit { id: String, code: Option<i32> },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -302,7 +308,7 @@ pub struct AuthenticateResult {
 }
 
 /// What a new thread of this agent would start with. Comes from the agent, possibly cached.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct AgentOptionsResult {
@@ -312,6 +318,11 @@ pub struct AgentOptionsResult {
     /// "load options" action (`prepare`) and otherwise starts the thread with the agent's defaults.
     #[serde(default)]
     pub needs_session: bool,
+    /// Effort levels per value of the `model` option, from low to max. Models without levels are
+    /// absent, and the map is empty until the agent has listed them: `agents.optionsChanged`
+    /// follows when it has.
+    #[serde(default)]
+    pub model_efforts: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -867,6 +878,12 @@ pub enum FilePreviewContent {
     },
     /// A valid PDF within the preview size cap; clients fetch the bytes over `/api/workspace/file`.
     Pdf {},
+    /// Another file whose bytes clients fetch over `/api/workspace/file` and render themselves.
+    Document {
+        /// `docx`, `xlsx`, `xls`, `pptx`, `epub`, `audio` or `video`.
+        format: String,
+        mime: String,
+    },
     Unsupported {
         reason: String,
     },
@@ -1738,6 +1755,22 @@ pub struct SwarmGetParams {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
+pub struct SwarmActivity {
+    /// The member's turn is still going; false once it is parked or done.
+    pub running: bool,
+    /// One line on the current step, or on the last one.
+    pub text: Option<String>,
+    /// `error`, `quota` or `stuck`.
+    pub issue: Option<String>,
+    pub issue_text: Option<String>,
+    pub steps: u32,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct SwarmMember {
     pub name: String,
     pub conversation_id: Option<String>,
@@ -1754,6 +1787,12 @@ pub struct SwarmMember {
     #[ts(type = "number | null")]
     pub last_read_seq: Option<u64>,
     pub killed: bool,
+    /// What the member's own transcript says it is doing. Missing without a readable transcript.
+    pub activity: Option<SwarmActivity>,
+    /// First line of the coordinator's brief to this member.
+    pub brief: Option<String>,
+    /// The member's newest board post, its text cut to a few lines.
+    pub last_post: Option<SwarmMessage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1786,6 +1825,8 @@ pub struct SwarmMessage {
 pub struct SwarmArtifact {
     pub name: String,
     pub rel_path: String,
+    /// Absolute path of the file on the machine the core runs on.
+    pub path: String,
     pub kind: String,
     #[ts(type = "number")]
     pub size_bytes: u64,
@@ -1843,4 +1884,80 @@ pub struct SwarmWatchParams {
     /// Session to watch for live `swarm.updated` events (`null` stops watching).
     #[serde(default)]
     pub session_id: Option<String>,
+}
+
+// --- Background tasks --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BackgroundTask {
+    pub id: String,
+    /// The agent's own summary of the task, else its command.
+    pub title: String,
+    /// `command` or `timer`.
+    pub kind: String,
+    /// `running`, `done`, `failed` or `cancelled`.
+    pub status: String,
+    pub command: Option<String>,
+    #[ts(type = "number | null")]
+    pub started_at: Option<i64>,
+    #[ts(type = "number | null")]
+    pub ended_at: Option<i64>,
+    /// End of what the task printed, when the agent kept it.
+    pub output: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BackgroundTasksResult {
+    /// Newest first.
+    pub tasks: Vec<BackgroundTask>,
+}
+
+// --- Terminal ----------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalOpenParams {
+    /// Absolute folder the shell starts in.
+    pub cwd: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalInfo {
+    pub id: String,
+    /// Name of the shell, such as `zsh`.
+    pub shell: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalWriteParams {
+    pub id: String,
+    /// Input as text, exactly as typed or pasted.
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalResizeParams {
+    pub id: String,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TerminalIdParams {
+    pub id: String,
 }

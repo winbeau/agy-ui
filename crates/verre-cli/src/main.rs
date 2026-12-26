@@ -29,7 +29,7 @@ enum Command {
         #[arg(long, value_name = "HTTPS_ORIGIN", requires = "port")]
         remote_url: Option<String>,
     },
-    /// Print a code that pairs another device with the Verre running on this machine.
+    /// Print a code that pairs another device with the AgyUI running on this machine.
     Pair {
         /// Let the device browse this machine's folders, start chats and change settings.
         #[arg(long)]
@@ -65,7 +65,7 @@ async fn main() -> ExitCode {
     match run(Cli::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("verre: {error}");
+            eprintln!("agy-ui: {error}");
             ExitCode::FAILURE
         }
     }
