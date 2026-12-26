@@ -48,11 +48,14 @@ pub async fn start() -> anyhow::Result<CoreHandle> {
             shutdown: None,
         });
     }
+    verre_core::read_shell_environment();
     let home = Home::discover().map_err(|error| anyhow!("{error:?}"))?;
     let settings = home.settings();
     let registry = Registry::from_settings(&settings).map_err(|error| anyhow!("{error:?}"))?;
     let core = Core::new(home, registry);
     let embedded_core = Arc::downgrade(&core);
+    let checked = core.clone();
+    tauri::async_runtime::spawn(async move { checked.check_shell_environment().await });
     let theme_rx = core.theme_watch();
     let badge_rx = core.badge_watch();
     let language_rx = core.language_watch();

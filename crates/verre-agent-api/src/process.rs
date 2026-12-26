@@ -36,7 +36,8 @@ pub struct SpawnSpec {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub cwd: Option<PathBuf>,
-    /// The agent inherits the environment with these overrides. Values are masked in the log.
+    /// The agent inherits the environment, and what the user's shell sets up, with these
+    /// overrides. Values are masked in the log.
     pub env: BTreeMap<OsString, OsString>,
     /// Inherited environment variables removed before `env` overrides are applied.
     pub env_remove: BTreeSet<OsString>,

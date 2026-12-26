@@ -99,6 +99,8 @@ impl QuotaReader {
 
 /// What a native command prints when it succeeds in time. It gets no input.
 pub(crate) async fn run(spec: SpawnSpec, limit: Duration) -> Option<String> {
+    #[cfg(unix)]
+    let _ = verre_agent_api::shell_environment::settled().await;
     let (process, mut stdout) = Process::spawn(spec, Arc::new(WireLog::new(0))).ok()?;
     process.close_stdin();
     let output = tokio::time::timeout(limit, async {

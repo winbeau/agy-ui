@@ -298,6 +298,8 @@ impl AcpAgent {
                 }
             }
         }
+        #[cfg(unix)]
+        let _ = verre_agent_api::shell_environment::settled().await;
         let connection = Connection::spawn(spec, self.previous_method.clone(), self.id.clone())?;
         let initial = connection
             .call(

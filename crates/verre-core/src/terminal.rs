@@ -78,6 +78,25 @@ impl Terminal {
     }
 }
 
+/// For an app that no shell started: agents get what they have in a terminal. Call it before
+/// `Core::new`, and it does not hold anything else up.
+pub fn read_shell_environment() {
+    #[cfg(unix)]
+    verre_agent_api::shell_environment::read(&Shell::of_user().program);
+}
+
+impl Core {
+    /// Notes in the log when `read_shell_environment` came to nothing.
+    pub async fn check_shell_environment(&self) {
+        #[cfg(unix)]
+        if let Err(error) = verre_agent_api::shell_environment::settled().await {
+            self.home.log(&format!(
+                "Agents start without the shell's environment: {error}"
+            ));
+        }
+    }
+}
+
 struct Shell {
     program: PathBuf,
     args: Vec<&'static str>,
@@ -373,10 +392,11 @@ impl Terminals {
             )
             .await;
             terminals.open.lock().unwrap().remove(&own);
+            // Before the news, or a window that opens the next one at once may find no place.
+            drop(slot);
             let _ = terminals
                 .events
                 .send(Arc::new(ServerEvent::TerminalExit { id: own, code }));
-            drop(slot);
             end.send_replace(true);
         });
         Ok(id)

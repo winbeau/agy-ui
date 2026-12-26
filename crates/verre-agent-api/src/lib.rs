@@ -29,6 +29,8 @@ pub mod drift;
 pub mod jsonrpc;
 mod own_sessions;
 pub mod process;
+#[cfg(unix)]
+pub mod shell_environment;
 mod side_chat;
 pub mod wirelog;
 

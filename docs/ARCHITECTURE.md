@@ -64,6 +64,8 @@ Adapters implement `verre_agent_api::Agent` and emit `SessionEvent`s. The core a
 
 Detection: a binary is looked up in `Settings.agents[id].binaryPath`, then `PATH`, then well-known install locations (npm global shims are resolved to the real executable; the Claude desktop app's bundled `claude` and Devin Desktop's bundled `devin` are fallbacks). Launchers other apps put on `PATH` to start or install an agent, such as VS Code's `bin/copilot-shim/copilot`, are skipped. An enabled agent that was not found, for example because it was being updated while AgyUI started, is looked for again every minute while a client is on screen. Detection never installs or downloads anything.
 
+An app opened from the Dock, a launcher or at login lacks what the user's shell sets up, and an agent would then differ from the same agent in a terminal: another account, no `node` on `PATH`. The desktop shell therefore asks the user's login shell for its environment once at start (`shell_environment.rs`), in the background and for at most 15 seconds. Only the start of agents waits for it. The variables are kept in memory, handed to child processes as they are, and never logged; a failure is noted in `core.log`. A process that a shell started skips this, since it has inherited everything.
+
 The Linux AppImage uses bundled paths for its WebView. Agent processes and the workspace's Git, system file opener, editor, and terminal commands inherit the host environment with AppImage mount paths removed. Paths outside the bundle and configured agent environment overrides remain available.
 
 ### Codex: `codex app-server`

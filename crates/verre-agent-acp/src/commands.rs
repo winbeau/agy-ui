@@ -43,6 +43,8 @@ impl DeleteCommand {
                 .iter()
                 .map(|&(key, value)| (key.into(), value.into())),
         );
+        #[cfg(unix)]
+        let _ = verre_agent_api::shell_environment::settled().await;
         let (process, mut stdout) = Process::spawn(spec, Arc::new(WireLog::new(0)))
             .map_err(|error| unavailable(format!("Could not start the agent: {error}")))?;
         let finished = tokio::time::timeout(Duration::from_secs(60), async {

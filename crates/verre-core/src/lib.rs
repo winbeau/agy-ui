@@ -31,6 +31,7 @@ pub mod workspace;
 
 pub use hostname::hostname;
 pub use service::{Core, WindowTheme};
+pub use terminal::read_shell_environment;
 
 fn internal(error: impl std::fmt::Display) -> AgentError {
     AgentError::new(ErrorCode::Internal, error.to_string())

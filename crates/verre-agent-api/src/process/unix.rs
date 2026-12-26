@@ -56,6 +56,9 @@ pub(super) fn spawn(
     }
     let mut command = Command::new(spec.program);
     command.args(spec.args);
+    if let Some(variables) = crate::shell_environment::known() {
+        command.envs(variables.iter().map(|(key, value)| (key, value)));
+    }
     for key in spec.env_remove {
         command.env_remove(key);
     }
