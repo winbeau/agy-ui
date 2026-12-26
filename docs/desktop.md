@@ -198,7 +198,7 @@ openssl pkcs12 -export -inkey key.pem -in cert.pem -out verre.p12 \
 
 Two SVG sources preserve platform-native proportions:
 
-- `apps/desktop/icon.svg` keeps the 80 px macOS Dock padding (`icon.png` + `src-tauri/icons/icon.icns`).
+- `apps/desktop/icon.svg` keeps the 100 px margin of the macOS icon grid (`icon.png` + `src-tauri/icons/icon.icns`).
 - `apps/desktop/icon-square.svg` is full-bleed square for Windows and Linux (`src-tauri/icons/icon.ico`, `icon.png`, `32x32.png`, `64x64.png`, `128x128.png`, `128x128@2x.png`, and Windows `Square*Logo.png` / `StoreLogo.png`).
 
 Regenerate macOS `icon.icns` from `icon.svg` and Windows/Linux PNGs + `icon.ico` from `icon-square.svg` so neither overwrites the other:
