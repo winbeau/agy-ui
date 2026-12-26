@@ -28,6 +28,7 @@ import { Bee } from "./swarm/parts";
 import { useTerminal } from "./terminal/sessions";
 import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
 import { TitleNav } from "../TitleBar";
+import { UpdateButton } from "../UpdateButton";
 import { usePrefs } from "~/state/prefs";
 
 export type PanelIcon = ComponentType<{ className?: string }>;
@@ -136,6 +137,7 @@ export function PanelTabStrip({ threadId }: { threadId: string }) {
         </Button>
       </Tip>
       <div className="ms-auto flex shrink-0 items-center gap-0.5 ps-1">
+        <UpdateButton className="me-1" />
         <Tip label={maximized ? t("panel.restore") : t("panel.maximize")} side="bottom">
           <Button size="icon-sm" variant="ghost-muted" className="max-md:hidden" aria-label={maximized ? t("panel.restore") : t("panel.maximize")} onClick={actions.togglePanelMaximized}>
             {maximized ? <MinimizeIcon /> : <MaximizeIcon />}

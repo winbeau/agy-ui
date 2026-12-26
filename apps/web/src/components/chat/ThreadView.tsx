@@ -36,6 +36,7 @@ import { DeleteThreadDialog } from "../DeleteThreadDialog";
 import { OverviewCard } from "../OverviewCard";
 import { RightDrawer } from "../RightDrawer";
 import { TitleBar } from "../TitleBar";
+import { UpdateButton } from "../UpdateButton";
 import { isQuickChatFolder } from "~/lib/quickChats";
 import { ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
@@ -433,6 +434,7 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
         {attaching && !editing ? <Spinner className="size-3 shrink-0 text-muted-foreground" aria-label={t("thread.attaching")} /> : null}
         {summary.pinned && !editing ? <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-label={t("thread.pinned")} /> : null}
       </div>
+      {docked ? null : <UpdateButton />}
       <div className="flex shrink-0 items-center gap-0.5">
         {!summary.resumable ? (
           <Tip label={t("thread.readOnlyHint", { agent: agent?.name ?? summary.agentId })}>

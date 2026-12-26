@@ -162,6 +162,11 @@ function collapse(item: Item): Item {
   return { ...item, input: null, output: null, content: [{ type: "omitted", files, exitCode: exitCodeOf(item), subagent: !!subagentItems(item) }] };
 }
 
+/** `?update` offers this version; its interface comes with a reload, the rest waits. */
+const NEXT_VERSION = "9.9.9";
+const UPDATE_KEY = "agy-ui:mock-update";
+const updateOffered = new URLSearchParams(location.search).has("update");
+
 export class MockTransport implements Transport {
   private eventListeners = new Set<(event: ServerEvent) => void>();
   private statusListeners = new Set<StatusListener>();
@@ -257,6 +262,14 @@ export class MockTransport implements Transport {
     const handler = this.handlers[method] as unknown as ((params: Params<M>) => Result<M> | Promise<Result<M>>) | undefined;
     if (!handler) throw new RpcFailure("bad_request", `Unknown method ${method}`);
     return structuredClone(await handler(structuredClone(params)));
+  }
+
+  private updateProgress(stage: string, done = 1) {
+    const size = 9_000_000;
+    this.emit({
+      event: "update.progress",
+      data: { stage, interface: stage === "waiting" ? NEXT_VERSION : null, downloadedBytes: size * done, totalBytes: size, done: stage === "restarting", error: null },
+    });
   }
 
   private emit(event: ServerEvent) {
@@ -1235,16 +1248,32 @@ export class MockTransport implements Transport {
     "push.status": () => ({ available: false, publicKey: null, subscribed: false }),
     "push.subscribe": () => ({ available: false, publicKey: null, subscribed: false }),
     "push.unsubscribe": () => ({ available: false, publicKey: null, subscribed: false }),
-    "app.checkUpdate": () => ({
-      currentVersion: version,
-      latestVersion: null,
-      available: false,
-      canAutoInstall: false,
-      releaseUrl: null,
-      notes: null,
-      publishedAt: null,
-    }),
-    "app.installUpdate": () => ({ restarting: false, openedExternal: true }),
+    "app.checkUpdate": () => {
+      const available = updateOffered;
+      return {
+        currentVersion: version,
+        latestVersion: available ? NEXT_VERSION : null,
+        available,
+        canAutoInstall: available,
+        releaseUrl: null,
+        notes: null,
+        publishedAt: null,
+        waiting: available && sessionStorage.getItem(UPDATE_KEY) !== null,
+      };
+    },
+    "app.installUpdate": ({ force }) => {
+      if (sessionStorage.getItem(UPDATE_KEY)) {
+        if (!force) throw new RpcFailure("background_work", "Active sessions or background processes are still running");
+        this.updateProgress("restarting");
+        return { restarting: true, openedExternal: false };
+      }
+      for (let step = 1; step <= 5; step++) setTimeout(() => this.updateProgress("downloading", step / 5), step * 120);
+      setTimeout(() => {
+        sessionStorage.setItem(UPDATE_KEY, "waiting");
+        this.updateProgress("waiting");
+      }, 900);
+      return { restarting: true, openedExternal: false };
+    },
     "settings.get": () => this.settings,
     "settings.update": (params) => {
       if (this.hostId === null && remoteParam !== "manage") this.desktopOnly();

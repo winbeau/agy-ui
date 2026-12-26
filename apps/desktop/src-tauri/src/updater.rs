@@ -9,8 +9,8 @@ use tokio::sync::Mutex;
 use verre_agent_api::{AgentError, Result};
 use verre_core::{
     updater::{
-        check_github_latest, release_highlights, release_notes, release_page, Installing, Proceed,
-        Progress, Publish, UpdateDriver, UpdateFuture,
+        check_github_latest, release_highlights, release_notes, release_page, Feed, Installing,
+        Proceed, Progress, Publish, Takeover, UpdateDriver, UpdateFuture,
     },
     Core,
 };
@@ -18,8 +18,11 @@ use verre_proto::rpc::{ErrorCode, UpdateCheckResult};
 
 use crate::CoreShutdown;
 
-const UPDATER_ENDPOINT: &str =
-    "https://github.com/winbeau/agy-ui/releases/latest/download/latest.json";
+/// Builds that try out an update before it is published read it from elsewhere.
+const UPDATER_ENDPOINT: &str = match option_env!("AGY_UI_UPDATE_FEED") {
+    Some(feed) => feed,
+    None => "https://github.com/winbeau/agy-ui/releases/latest/download/latest.json",
+};
 const UPDATER_PUBKEY: Option<&str> = option_env!("VERRE_UPDATER_PUBKEY");
 
 pub struct DesktopUpdater {
@@ -72,6 +75,13 @@ impl UpdateDriver for DesktopUpdater {
             && (!cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some())
     }
 
+    fn feed(&self) -> Option<Feed> {
+        self.can_install().then(|| Feed {
+            manifest: UPDATER_ENDPOINT.into(),
+            key: Self::configured_pubkey().unwrap_or_default().into(),
+        })
+    }
+
     fn check(&self) -> UpdateFuture<'_, UpdateCheckResult> {
         Box::pin(async move {
             *self.pending.lock().await = None;
@@ -87,10 +97,7 @@ impl UpdateDriver for DesktopUpdater {
                     latest_version: Some(current_version.clone()),
                     release_url: Some(release_page(&current_version)),
                     current_version,
-                    available: false,
-                    can_auto_install: false,
-                    notes: None,
-                    published_at: None,
+                    ..UpdateCheckResult::default()
                 });
             };
             let version = update.version.clone();
@@ -108,6 +115,7 @@ impl UpdateDriver for DesktopUpdater {
                 can_auto_install: true,
                 notes,
                 published_at,
+                waiting: false,
             })
         })
     }
@@ -128,10 +136,11 @@ impl UpdateDriver for DesktopUpdater {
             tauri::async_runtime::spawn(async move {
                 let progress = Progress::start(publish);
                 match install(&app, &core, update, &progress, proceed).await {
-                    Ok(()) => {
+                    Ok(Takeover::Restart) => {
                         std::mem::forget(installing);
                         app.restart();
                     }
+                    Ok(_) => {}
                     Err(message) => progress.failed(message),
                 }
             });
@@ -146,13 +155,14 @@ async fn install(
     update: Update,
     progress: &Progress,
     proceed: Proceed,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<Takeover, String> {
     let received = progress.clone();
     let bytes = update
         .download(move |chunk, total| received.received(chunk, total), || {})
         .await
         .map_err(|error| format!("Update download failed: {error}"))?;
-    if !proceed() {
+    let takeover = proceed().await;
+    if matches!(takeover, Takeover::Stop) {
         return Err(
             "Work started while the update was downloading. Install it again when it is done."
                 .into(),
@@ -162,7 +172,9 @@ async fn install(
     let core = core.upgrade();
     if let Some(core) = &core {
         // On Windows the installer ends this process, so everything is settled before it starts.
-        core.expect_restart(window_hidden(app));
+        if matches!(takeover, Takeover::Restart) {
+            core.expect_restart(window_hidden(app));
+        }
         let _ = tokio::time::timeout(Duration::from_secs(5), core.prepare_for_update()).await;
     }
     let installed = tokio::task::spawn_blocking(move || update.install(&bytes)).await;
@@ -176,6 +188,9 @@ async fn install(
         return Err(format!("Update installation failed: {error}"));
     }
     drop(core);
+    if !matches!(takeover, Takeover::Restart) {
+        return Ok(takeover);
+    }
     progress.restarting();
     tokio::time::sleep(Duration::from_millis(200)).await;
     if let Some(state) = app.try_state::<CoreShutdown>() {
@@ -184,7 +199,7 @@ async fn install(
             let _ = tokio::time::timeout(Duration::from_secs(3), shutdown.stop()).await;
         }
     }
-    Ok(())
+    Ok(takeover)
 }
 
 /// Whether AgyUI is only in the tray: no window of it, including those of other hosts, is shown.

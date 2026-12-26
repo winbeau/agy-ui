@@ -194,6 +194,24 @@ check("a side chat can be opened again and deleted", SWARM, async ({ type, press
   await textOnScreen("Which member owns the translations?");
 });
 
+check("an update moves the page on and keeps it open where it was", `${SWARM}?panel=swarm&update=1`, async ({ click, evaluate, textOnScreen, type }) => {
+  await click('[role="tab"]', "Board");
+  await type("Not sent yet");
+  await evaluate("void (window.before = true)");
+  const button = await waitFor(() => evaluate(`(() => { const r = document.querySelector('button[aria-label="Update: 9.9.9"]')?.getBoundingClientRect(); return r ? { left: r.left, top: r.top, count: document.querySelectorAll('button[aria-label^="Update: "]').length } : null; })()`), "the offered update");
+  assert(button.top < 40 && button.left > desktop.width * 0.8 && button.count === 1, JSON.stringify(button));
+  await click('button[aria-label="Update: 9.9.9"]');
+  await waitFor(() => evaluate("window.before === undefined && Boolean(document.querySelector('textarea[data-composer]'))"), "the new page");
+  assert.equal(await evaluate(`document.querySelector("textarea[data-composer]").value`), "Not sent yet");
+  await waitFor(() => evaluate(`Boolean(document.querySelector('[data-right-drawer="swarm"]'))`), "the side panel");
+  await click('button[aria-label="Restart"]');
+  await textOnScreen("Stop running work and restart?");
+  await click('[role="dialog"] button', "Later");
+  await click('button[aria-label="Restart"]');
+  await click('[role="dialog"] button', "Stop and restart");
+  await textOnScreen("Restarting");
+});
+
 check("a terminal tab is named once", `${SWARM}?panel=home`, async ({ click, evaluate }) => {
   await click("[data-right-drawer] button", "Terminal");
   await waitFor(() => evaluate(`Boolean(document.querySelector("[data-right-drawer] .xterm"))`), "the terminal");

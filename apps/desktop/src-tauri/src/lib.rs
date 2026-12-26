@@ -186,16 +186,31 @@ pub fn run() -> Result<()> {
                 if let Some(shutdown) = state.0.lock().unwrap().take() {
                     api.prevent_exit();
                     let exit_app = app.clone();
+                    let core = embedded_core(app);
                     tauri::async_runtime::spawn(async move {
+                        if let Some(core) = core {
+                            core.finish_update_before_quitting().await;
+                        }
                         let _ = tokio::time::timeout(Duration::from_secs(3), shutdown.stop()).await;
                         exit_app.exit(code.unwrap_or(0));
                     });
                 }
             }
         }
+        // Quitting from the menu bar or the Dock comes here without a request to exit first.
+        RunEvent::Exit => {
+            if let Some(core) = embedded_core(app) {
+                tauri::async_runtime::block_on(core.finish_update_before_quitting());
+            }
+        }
         _ => {}
     });
     Ok(())
+}
+
+fn embedded_core(app: &tauri::AppHandle) -> Option<std::sync::Arc<verre_core::Core>> {
+    app.try_state::<std::sync::Weak<verre_core::Core>>()?
+        .upgrade()
 }
 
 fn side_by_side_tag() -> Option<String> {

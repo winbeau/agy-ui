@@ -14,6 +14,7 @@ import { VerreMark } from "../VerreMark";
 import { SignInMethods } from "../SignIn";
 import { FolderBrowser } from "../FolderBrowser";
 import { TitleBar } from "../TitleBar";
+import { UpdateButton } from "../UpdateButton";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { Menu, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
@@ -387,7 +388,9 @@ export function NewThread({ projectPath }: { projectPath: string | null }) {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <TitleBar />
+      <TitleBar>
+        <UpdateButton className="ms-auto me-1" />
+      </TitleBar>
       <div className="sheet flex min-h-0 flex-1 flex-col px-(--workspace-gutter) pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
         {outgoing ? (
           <div className="mx-auto min-h-0 w-full max-w-(--chat-content-max-width) flex-1 overflow-y-auto pt-6 pb-8">

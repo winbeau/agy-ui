@@ -77,6 +77,7 @@ TerminalPanel({ id, cwd })                // a shell on this computer; local cli
 - **Quotes.** Selected text in an answer, a document or a terminal offers `Quote` (⌘L) and `Side question` (⌘E). A quote stands in the draft as a pill (`lib/quote.ts`: a token in the text and the whole text in `draft.quotes`) and goes out as a Markdown quote. In a sent message it is a pill again; clicking it finds the source, loading history if needed, and lights it up (`chat/quoteJump.ts`). Quotable text carries `data-quote-source`, its scroller `data-quote-root`.
 - **Swarm.** Member state comes from `memberState`, never from `phase` alone, and a board that stopped changing is not live (`isSwarmLive`).
 - **Quota.** The ring in the sidebar's footer shows what is left for the open conversation's model and opens every limit. `rateLimitSource` is the one source of these numbers.
+- **Updates.** `UpdateButton` stands at the right end of the title bar while there is a newer version: in the page's part, or in the side panel's while one is open. `state/updates.ts` is the one place that knows how far an update is.
 - **Scrollbars** show only to a pointer over what they scroll.
 - **Nothing fails silently.** Every read shows loading, empty and error states, and an error offers a retry.
 

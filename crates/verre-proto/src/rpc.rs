@@ -152,10 +152,14 @@ pub enum ServerEvent {
         done: bool,
         error: Option<String>,
     },
-    /// Download and install progress for in-app desktop updates.
+    /// How an update comes along: `downloading`, `waiting` (downloaded, and taking over once
+    /// nothing is running), `installing`, `restarting` or `error`.
     #[serde(rename = "update.progress")]
     UpdateProgress {
         stage: String,
+        /// With `waiting`: the version of the interface the core serves from now on, when the new
+        /// one already works with the running core.
+        interface: Option<String>,
         #[ts(type = "number")]
         downloaded_bytes: u64,
         #[ts(type = "number | null")]
@@ -251,7 +255,7 @@ pub struct AppInfo {
     pub self_update: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct UpdateCheckResult {
@@ -262,12 +266,15 @@ pub struct UpdateCheckResult {
     pub release_url: Option<String>,
     pub notes: Option<String>,
     pub published_at: Option<String>,
+    /// The update is downloaded and takes over once nothing is running, or when the app quits.
+    pub waiting: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct UpdateInstallParams {
+    /// Take over at once, even if that stops running work.
     #[serde(default)]
     #[ts(optional)]
     pub force: Option<bool>,

@@ -59,6 +59,7 @@ import { completionCounts, hasUnseenFailure, isBusy, isExcludedCodexThread, need
 import { forgetQuestionProgress } from "~/components/chat/questionProgress";
 import { omittedBody } from "~/components/chat/subagent";
 import { errorMessage, toast } from "./toast";
+import { updateProgressed, updatesReady } from "./updates";
 import { parentLookup, swarmOfThread, swarmUpdated } from "./swarm";
 
 export { hasUnseenFailure, isExcludedCodexThread, needsThreadAttention, threadAttention };
@@ -477,6 +478,20 @@ function abandonResume(threadId: string, error: unknown) {
   return true;
 }
 
+const PANELS_KEY = "agy-ui:panels";
+type OpenPanels = Pick<State, "panels" | "rightDrawer" | "panelMaximized">;
+
+/** The side panels a page had open when it made room for a newer interface. */
+function keptPanels(): Partial<OpenPanels> {
+  try {
+    const kept = sessionStorage.getItem(PANELS_KEY);
+    sessionStorage.removeItem(PANELS_KEY);
+    return kept ? (JSON.parse(kept) as OpenPanels) : {};
+  } catch {
+    return {};
+  }
+}
+
 function initialDrawer(panel: string | null): RightDrawer | null {
   if (panel === "raw") return { kind: "files", view: "raw" };
   if (panel === "files") return { kind: "files", view: "tree" };
@@ -508,6 +523,7 @@ export const useStore = create<State>(() => ({
   rightDrawer: initialDrawer(new URLSearchParams(location.search).get("panel")),
   panels: {},
   panelMaximized: false,
+  ...keptPanels(),
   // A guess for the first frame; the thread view measures the sheet right after.
   overviewFits: typeof window !== "undefined" && window.innerWidth >= 1180,
   overviewFloating: false,
@@ -825,6 +841,9 @@ function handleEvent(event: ServerEvent) {
     case "voice.progress":
       set({ voiceProgress: event.data });
       if (event.data.done) void actions.refreshVoice();
+      break;
+    case "update.progress":
+      if (updateProgressed(event.data)) void moveToNewInterface();
       break;
     case "swarm.updated":
       swarmUpdated(event.data);
@@ -1285,6 +1304,7 @@ export function startSync() {
 /** The core serving the page has answered, whichever host the window shows. */
 function deviceReady(info: AppInfo) {
   set({ device: info });
+  updatesReady(info);
   if (info.remoteClient) {
     if (hostId) {
       // A paired device controls the machine it is paired with, not that machine's own hosts.
@@ -1321,13 +1341,34 @@ let switching = false;
 export async function switchHost(id: string | null, threadId?: string) {
   if (switching || (id === hostId && !threadId)) return;
   switching = true;
+  await inputStored();
+  location.replace(hostUrl(id, threadId));
+}
+
+function inputStored() {
   flushPrefs();
   if (saveTimer) saveRecovery(true);
-  await Promise.race([
+  return Promise.race([
     Promise.allSettled([saving, corePrefsSettled()]),
     new Promise((resolve) => setTimeout(resolve, SWITCH_WAIT_MS)),
   ]);
-  location.replace(hostUrl(id, threadId));
+}
+
+/** Loads the interface the core serves now and keeps what is open. Shells end with the page that
+ * opened them, so it waits until none is left. */
+async function moveToNewInterface() {
+  const { panels, rightDrawer, panelMaximized } = get();
+  if (Object.values(panels).some(({ tabs }) => tabs.some((tab) => tab.kind === "terminal"))) {
+    setTimeout(() => void moveToNewInterface(), 5_000);
+    return;
+  }
+  await inputStored();
+  try {
+    sessionStorage.setItem(PANELS_KEY, JSON.stringify({ panels, rightDrawer, panelMaximized } satisfies OpenPanels));
+  } catch {
+    // The page opens without its side panel.
+  }
+  location.reload();
 }
 
 /** Tells the core whether this page is on screen; background refreshes wait for one that is. */

@@ -1120,6 +1120,17 @@ export const en = {
   "time.justNow": "just now",
   "terminal.lost": "The shell is gone.",
   "preview.unsupported": "No preview for this kind of file.",
+  "update.button": "Update",
+  "update.hint": "AgyUI {version} is available. Running tasks go on.",
+  "update.pageHint": "AgyUI {version} is available. Opens the download page.",
+  "update.downloading": "Downloading",
+  "update.restarting": "Restarting",
+  "update.restart": "Restart",
+  "update.waitingHint": "The update is downloaded. It takes over once nothing is running, or when you quit AgyUI.",
+  "update.stopTitle": "Stop running work and restart?",
+  "update.stopBody": "Tasks or commands are still running, and a restart stops them. The update also takes over by itself once they are done.",
+  "update.stopConfirm": "Stop and restart",
+  "update.later": "Later",
 } as const;
 
 export type MessageKey = keyof typeof en;

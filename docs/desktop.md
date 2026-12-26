@@ -167,6 +167,18 @@ and every package job pass, then leaves the release as a draft for publication.
 Before publishing, fill in the draft's **What's changed** section: Settings →
 About shows it, without the download table, when the update is offered.
 
+### macOS release from this machine
+
+`apps/desktop/scripts/release-mac.mjs` builds everything a macOS release needs
+in `dist/release`: the dmg, the signed app update, the signed interface and
+`latest.json`. It needs the release key, whose public half is built into the
+app. Copies that are already installed accept only updates signed with it, so a
+lost key means that everyone has to download the dmg once more.
+
+```bash
+TAURI_SIGNING_PRIVATE_KEY_PATH=<key> node apps/desktop/scripts/release-mac.mjs
+```
+
 ### macOS signature
 
 macOS remembers a permission, such as access to **Documents** or the

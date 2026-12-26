@@ -2,7 +2,6 @@
 //! installs without the desktop app, such as a server.
 
 use std::{
-    collections::HashMap,
     ffi::{CString, OsString},
     io::Write,
     os::unix::{ffi::OsStrExt, fs::PermissionsExt, process::CommandExt},
@@ -11,10 +10,6 @@ use std::{
     time::Duration,
 };
 
-use base64::{engine::general_purpose::STANDARD, Engine};
-use futures_util::StreamExt;
-use minisign_verify::{PublicKey, Signature};
-use serde::Deserialize;
 use tokio::sync::watch;
 use verre_agent_api::{AgentError, Result};
 use verre_proto::rpc::{ErrorCode, UpdateCheckResult};
@@ -23,27 +18,14 @@ use crate::{
     internal,
     updater::{
         check_github_latest, is_newer_version, normalize_version, release_notes, release_page,
-        Installing, Proceed, Progress, Publish, UpdateDriver, UpdateFuture,
+        Artifact, Feed, Installing, Proceed, Progress, Publish, Takeover, UpdateDriver,
+        UpdateFuture,
     },
     Core,
 };
 
 const MANIFEST: &str = "https://github.com/winbeau/agy-ui/releases/latest/download/latest.json";
 const STAGED: &str = ".agy-ui-update-";
-const MAX_BINARY: usize = 256 * 1024 * 1024;
-
-#[derive(Deserialize)]
-struct Manifest {
-    version: String,
-    pub_date: Option<String>,
-    platforms: HashMap<String, Artifact>,
-}
-
-#[derive(Clone, Deserialize)]
-struct Artifact {
-    signature: String,
-    url: String,
-}
 
 struct Release {
     version: String,
@@ -103,6 +85,10 @@ impl UpdateDriver for SelfUpdater {
         !self.source.pubkey.is_empty() && self.source.exe.parent().is_some_and(writable)
     }
 
+    fn feed(&self) -> Option<Feed> {
+        self.can_install().then(|| self.source.feed())
+    }
+
     fn check(&self) -> UpdateFuture<'_, UpdateCheckResult> {
         Box::pin(async move {
             if !self.can_install() {
@@ -124,6 +110,7 @@ impl UpdateDriver for SelfUpdater {
                 },
                 latest_version: Some(release.version),
                 published_at: release.published_at,
+                waiting: false,
             })
         })
     }
@@ -145,7 +132,7 @@ impl UpdateDriver for SelfUpdater {
             tokio::spawn(async move {
                 let progress = Progress::start(publish);
                 match source.install(&release, &progress, proceed).await {
-                    Ok(()) => {
+                    Ok(Takeover::Restart) => {
                         if let Some(core) = core.upgrade() {
                             core.expect_restart(false);
                         }
@@ -154,6 +141,7 @@ impl UpdateDriver for SelfUpdater {
                         std::mem::forget(installing);
                         restart.send_replace(true);
                     }
+                    Ok(_) => {}
                     Err(error) => progress.failed(error.message),
                 }
             });
@@ -163,17 +151,15 @@ impl UpdateDriver for SelfUpdater {
 }
 
 impl Source {
+    fn feed(&self) -> Feed {
+        Feed {
+            manifest: self.manifest.clone(),
+            key: self.pubkey.clone(),
+        }
+    }
+
     async fn latest(&self) -> Result<Option<Release>> {
-        let mut manifest: Manifest = client()?
-            .get(&self.manifest)
-            .timeout(Duration::from_secs(30))
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(unreachable)?
-            .json()
-            .await
-            .map_err(unreachable)?;
+        let mut manifest = self.feed().latest().await?;
         let platform = format!("linux-{}-cli", std::env::consts::ARCH);
         Ok(manifest
             .platforms
@@ -190,34 +176,27 @@ impl Source {
         release: &Release,
         progress: &Progress,
         proceed: Proceed,
-    ) -> Result<()> {
-        let bytes = download(&release.artifact.url, progress).await?;
-        self.verify(&bytes, &release.artifact.signature)?;
+    ) -> Result<Takeover> {
+        let received = |bytes, total| progress.received(bytes, total);
+        let bytes = self.feed().download(&release.artifact, received).await?;
         let source = self.clone();
         let staged = tokio::task::spawn_blocking(move || source.stage(&bytes))
             .await
             .map_err(internal)?
             .map_err(|error| internal(format!("Could not save the update: {error}")))?;
         try_out(&staged, &release.version).await?;
-        if !proceed() {
+        let takeover = proceed().await;
+        if matches!(takeover, Takeover::Stop) {
             return Err(AgentError::new(
                 ErrorCode::BackgroundWork,
                 "Work started while the update was downloading. Install it again when it is done.",
             ));
         }
         progress.installing();
-        self.replace(staged)
-            .map_err(|error| internal(format!("Could not replace {}: {error}", self.exe.display())))
-    }
-
-    fn verify(&self, bytes: &[u8], signature: &str) -> Result<()> {
-        let check = || -> Option<()> {
-            let text = |encoded: &str| String::from_utf8(STANDARD.decode(encoded).ok()?).ok();
-            let key = PublicKey::decode(&text(&self.pubkey)?).ok()?;
-            let signature = Signature::decode(&text(signature.trim())?).ok()?;
-            key.verify(bytes, &signature, true).ok()
-        };
-        check().ok_or_else(|| internal("The update's signature is not valid"))
+        self.replace(staged).map_err(|error| {
+            internal(format!("Could not replace {}: {error}", self.exe.display()))
+        })?;
+        Ok(takeover)
     }
 
     /// Written next to the running binary, so putting it in place is a rename.
@@ -257,43 +236,6 @@ fn remove_unfinished(exe: &Path) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-}
-
-fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .user_agent(format!("verre/{}", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(60))
-        .build()
-        .map_err(internal)
-}
-
-fn unreachable(error: reqwest::Error) -> AgentError {
-    AgentError::new(
-        ErrorCode::AgentUnavailable,
-        format!("Could not get the update: {error}"),
-    )
-}
-
-async fn download(url: &str, progress: &Progress) -> Result<Vec<u8>> {
-    let response = client()?
-        .get(url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(unreachable)?;
-    let total = response.content_length();
-    let mut stream = response.bytes_stream();
-    let mut bytes = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(unreachable)?;
-        if bytes.len() + chunk.len() > MAX_BINARY {
-            return Err(internal("The update is larger than expected"));
-        }
-        bytes.extend_from_slice(&chunk);
-        progress.received(chunk.len(), total);
-    }
-    Ok(bytes)
 }
 
 /// The new binary has to start on this machine and be the announced version: the manifest is not
@@ -338,27 +280,30 @@ fn writable(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use axum::{routing::get, Json, Router};
-    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use ring::signature::Ed25519KeyPair;
     use serde_json::json;
 
     use super::*;
-    use crate::{home::Home, registry::Registry};
+    use crate::{
+        home::Home,
+        registry::Registry,
+        updater::tests::{public_key, sign},
+    };
 
     fn program(version: &str) -> Vec<u8> {
         format!("#!/bin/sh\necho verre-cli {version}\n").into_bytes()
     }
 
-    /// Signs like `minisign -l`, wrapped in base64 the way the Tauri signer writes its files.
-    fn sign(key: &Ed25519KeyPair, data: &[u8]) -> String {
-        let signature = key.sign(data);
-        let comment = "timestamp:1";
-        let global = key.sign(&[signature.as_ref(), comment.as_bytes()].concat());
-        let signature = [b"Ed".as_slice(), &[7; 8], signature.as_ref()].concat();
-        STANDARD.encode(format!(
-            "untrusted comment: signature\n{}\ntrusted comment: {comment}\n{}\n",
-            STANDARD.encode(signature),
-            STANDARD.encode(global)
-        ))
+    fn answer(proceed: bool) -> Proceed {
+        Arc::new(move || {
+            Box::pin(async move {
+                if proceed {
+                    Takeover::Restart
+                } else {
+                    Takeover::Stop
+                }
+            })
+        })
     }
 
     struct Setup {
@@ -371,11 +316,7 @@ mod tests {
         /// Version 1.0.0 is installed; the feed announces `version` and serves `binary`.
         async fn new(version: &str, binary: Vec<u8>, signed: &[u8]) -> Self {
             let key = Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap();
-            let public = [b"Ed".as_slice(), &[7; 8], key.public_key().as_ref()].concat();
-            let pubkey = STANDARD.encode(format!(
-                "untrusted comment: public key\n{}\n",
-                STANDARD.encode(public)
-            ));
+            let pubkey = public_key(&key);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let platform = format!("linux-{}-cli", std::env::consts::ARCH);
@@ -416,8 +357,9 @@ mod tests {
             let release = source.latest().await?.unwrap();
             let progress = Progress::start(Arc::new(|_| {}));
             source
-                .install(&release, &progress, Arc::new(move || proceed))
+                .install(&release, &progress, answer(proceed))
                 .await
+                .map(|_| ())
         }
 
         fn files(&self) -> Vec<(String, Vec<u8>)> {
@@ -447,7 +389,7 @@ mod tests {
         assert!(setup.updater.can_install());
         let started = setup
             .updater
-            .install(Arc::new(|_| {}), Arc::new(|| true))
+            .install(Arc::new(|_| {}), answer(true))
             .await
             .unwrap();
         assert!(started);
@@ -463,10 +405,7 @@ mod tests {
         );
         setup.core.finish_restart();
         assert_eq!(setup.core.window_hidden_before_update(), Some(false));
-        let again = setup
-            .updater
-            .install(Arc::new(|_| {}), Arc::new(|| true))
-            .await;
+        let again = setup.updater.install(Arc::new(|_| {}), answer(true)).await;
         assert_eq!(again.unwrap_err().code, ErrorCode::Busy);
     }
 
@@ -523,7 +462,7 @@ mod tests {
         let setup = Setup::new("1.0.0", same.clone(), &same).await;
         let started = setup
             .updater
-            .install(Arc::new(|_| {}), Arc::new(|| true))
+            .install(Arc::new(|_| {}), answer(true))
             .await
             .unwrap();
         assert!(!started);

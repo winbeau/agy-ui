@@ -1077,7 +1077,17 @@ async fn static_ui(State(state): State<Arc<HttpState>>, request: Request) -> Res
             }
         }
     } else {
-        asset = embedded(target).or_else(|| embedded("index.html"));
+        // Pages that were open before a new interface came still load the files of the old one.
+        let newer = state.core.new_interface();
+        let newer = |name| newer.as_ref()?.file(name).map(Body::from);
+        let built_in = |name| built_in(name).map(Body::from);
+        asset = newer(target)
+            .or_else(|| built_in(target))
+            .map(|body| (target, body))
+            .or_else(|| {
+                let page = newer("index.html").or_else(|| built_in("index.html"))?;
+                Some(("index.html", page))
+            });
     }
     let (name, mut body) = asset.unwrap_or_else(|| ("index.html", Body::from(PLACEHOLDER)));
     if let Some(label) = named_host(&request) {
@@ -1153,9 +1163,10 @@ async fn with_app_name(file: &str, body: Body, app_name: &str) -> Body {
     Body::from(text)
 }
 
-fn embedded(name: &str) -> Option<(&str, Body)> {
+/// A file of the interface this core was built with.
+pub(crate) fn built_in(name: &str) -> Option<&'static [u8]> {
     let (_, bytes) = EMBEDDED.iter().find(|(path, _)| *path == name)?;
-    Some((name, Body::from(*bytes)))
+    Some(bytes)
 }
 
 #[cfg(test)]
@@ -1169,6 +1180,43 @@ mod port_tests {
         let first_port = first.local_addr().unwrap().port();
         assert!(first_port >= DEFAULT_PORT);
         assert!(second.local_addr().unwrap().port() > first_port);
+    }
+
+    #[tokio::test]
+    async fn a_newer_interface_is_served_beside_the_files_of_the_old_one() {
+        use crate::interface::{tests::pack, Interface};
+
+        let root = tempfile::tempdir().unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
+        let core = Core::new(home, crate::registry::Registry::default());
+        let server = Server::bind(core.clone(), Some(0)).await.unwrap();
+        let address = server.address();
+        let (stop, stopping) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(server.serve(async {
+            let _ = stopping.await;
+        }));
+        let get = |path: &str| {
+            let url = format!("http://{address}/{path}");
+            async move { reqwest::get(url).await.unwrap().text().await.unwrap() }
+        };
+        assert_ne!(get("").await, "new page");
+        core.serve_interface(
+            Interface::unpack(&pack(&[
+                ("interface.json", r#"{"version":"9.0.0","contract":"c"}"#),
+                ("index.html", "new page"),
+                ("assets/new.js", "new script"),
+            ]))
+            .unwrap(),
+        );
+        assert_eq!(get("").await, "new page");
+        assert_eq!(get("t/some-thread").await, "new page");
+        assert_eq!(get("assets/new.js").await, "new script");
+        if let Some((path, bytes)) = EMBEDDED.iter().find(|(path, _)| path.ends_with(".js")) {
+            assert_eq!(get(path).await.as_bytes(), *bytes);
+        }
+        let _ = stop.send(());
+        serving.await.unwrap().unwrap();
     }
 
     #[tokio::test]

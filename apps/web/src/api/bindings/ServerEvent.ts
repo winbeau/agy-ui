@@ -20,4 +20,9 @@ step: ToolCall | null, } } | { "event": "thread.completed", "data": { thread: Th
 /**
  * The saved host the thread lives on; missing for a thread of this machine.
  */
-hostId?: string, } } | { "event": "hosts.updated", "data": { hosts: Array<SavedHost>, } } | { "event": "voice.progress", "data": { stage: string, downloadedBytes: number, totalBytes: number, done: boolean, error: string | null, } } | { "event": "update.progress", "data": { stage: string, downloadedBytes: number, totalBytes: number | null, done: boolean, error: string | null, } } | { "event": "swarm.updated", "data": { sessionId: string, lastSeq: number, updatedAt: number, } } | { "event": "terminal.output", "data": { id: string, data: string, } } | { "event": "terminal.exit", "data": { id: string, code: number | null, } };
+hostId?: string, } } | { "event": "hosts.updated", "data": { hosts: Array<SavedHost>, } } | { "event": "voice.progress", "data": { stage: string, downloadedBytes: number, totalBytes: number, done: boolean, error: string | null, } } | { "event": "update.progress", "data": { stage: string, 
+/**
+ * With `waiting`: the version of the interface the core serves from now on, when the new
+ * one already works with the running core.
+ */
+interface: string | null, downloadedBytes: number, totalBytes: number | null, done: boolean, error: string | null, } } | { "event": "swarm.updated", "data": { sessionId: string, lastSeq: number, updatedAt: number, } } | { "event": "terminal.output", "data": { id: string, data: string, } } | { "event": "terminal.exit", "data": { id: string, code: number | null, } };

@@ -9,6 +9,7 @@ pub mod files;
 mod history;
 pub mod home;
 mod hostname;
+mod interface;
 mod links;
 mod locations;
 mod manage;
