@@ -8,7 +8,7 @@ before the core URL is known or when the core fails to start.
 
 ## Data folder
 
-Verre keeps what it writes in `~/.verre` (`%USERPROFILE%\.verre` on Windows).
+Verre keeps what it writes in `~/.agy-ui` (`%USERPROFILE%\.agy-ui` on Windows).
 The agents keep their own sessions in their own folders (`~/.claude`,
 `~/.codex`, ...), which Verre never moves.
 
@@ -22,49 +22,49 @@ Most of it usually goes to two of them, and both can be moved there:
 - **Voice models**: the installed models move to the folder you choose.
 
 Choose an empty or new folder. The reset button next to **Change…** returns to
-the default folder inside `~/.verre`.
+the default folder inside `~/.agy-ui`.
 
 ### Move the whole data folder (Windows)
 
 The rest of the folder holds settings, the search index and logs. To move it
-too, point the `VERRE_HOME` environment variable at another folder:
+too, point the `AGY_UI_HOME` environment variable at another folder:
 
 1. Quit Verre from its tray icon. Closing the window can leave it running in the tray.
-2. Move the `.verre` folder from your user folder to a folder that only Verre
+2. Move the `.agy-ui` folder from your user folder to a folder that only Verre
    uses, for example `D:\VerreData`. Skip this to start with empty settings and
    history. A folder inside the install location, such as
    `D:\Software\Verre\userdata`, also works: updates and the uninstaller only
    remove the files they installed.
-3. Set the user environment variable `VERRE_HOME` to the full path of that
-   folder: run `setx VERRE_HOME "D:\VerreData"`, or use **Edit environment
+3. Set the user environment variable `AGY_UI_HOME` to the full path of that
+   folder: run `setx AGY_UI_HOME "D:\VerreData"`, or use **Edit environment
    variables for your account** in Windows search (type the path without quotes).
 4. Start Verre and check **Verre data** in **Settings → Storage**.
 
 The installed app keeps updating itself, showing notifications and starting at
-sign-in, and `verre serve` uses the same folder.
+sign-in, and `agy-ui serve` uses the same folder.
 
 Quick chats kept in the data folder can only be continued from their original
 folder after such a move. To keep continuing them, leave a link at the old
-place instead of setting `VERRE_HOME` in step 3:
+place instead of setting `AGY_UI_HOME` in step 3:
 
 ```bat
-mklink /J "%USERPROFILE%\.verre" "D:\VerreData"
+mklink /J "%USERPROFILE%\.agy-ui" "D:\VerreData"
 ```
 
 ### macOS and Linux
 
-`VERRE_HOME` applies to `verre serve` and to the app when it is started from a
+`AGY_UI_HOME` applies to `agy-ui serve` and to the app when it is started from a
 shell, but apps opened from the Dock, Finder or a desktop launcher do not see
 shell variables. Move the folder and leave a symbolic link instead:
 
 ```sh
-mv ~/.verre /Volumes/Data/Verre && ln -s /Volumes/Data/Verre ~/.verre
+mv ~/.agy-ui /Volumes/Data/Verre && ln -s /Volumes/Data/Verre ~/.agy-ui
 ```
 
 ### Removing the data
 
 On Windows, ticking **Delete the application data** in the uninstaller also
-removes the data folder: the `VERRE_HOME` folder and `%USERPROFILE%\.verre`. A
+removes the data folder: the `AGY_UI_HOME` folder and `%USERPROFILE%\.agy-ui`. A
 folder is removed only when everything in it is something Verre creates;
 otherwise the uninstaller leaves it and names it in a message. The default
 quick chat folder (`scratch`) holds work the agents made for you, so it is
@@ -78,10 +78,10 @@ Linux, delete the data folder yourself after removing the app.
 
 Run `cargo run -p verre-desktop` from the workspace root to start the
 embedded core and the desktop window. To point the shell at an existing
-development server, set `VERRE_DESKTOP_URL`:
+development server, set `AGY_UI_DESKTOP_URL`:
 
 ```sh
-VERRE_DESKTOP_URL=http://127.0.0.1:8080 cargo run -p verre-desktop
+AGY_UI_DESKTOP_URL=http://127.0.0.1:8080 cargo run -p verre-desktop
 ```
 
 With the embedded core, turn on **Keep running when the window closes** under
@@ -107,8 +107,8 @@ Useful knobs while developing:
 - `CARGO_TARGET_DIR=target/desktop` keeps this heavy dependency tree out of
   the default `target/` dir.
 - Second launch of the binary focuses the existing window (single instance).
-- `--new-instance`, `VERRE_MULTI_INSTANCE=1`, or a different executable name
-  allows a separate window. Use a different `VERRE_HOME` for each embedded core.
+- `--new-instance`, `AGY_UI_MULTI_INSTANCE=1`, or a different executable name
+  allows a separate window. Use a different `AGY_UI_HOME` for each embedded core.
 - Links outside the core's origin open in the system browser.
 
 ## Build

@@ -36,7 +36,7 @@
 
 - **Transparent comme le verre.** Vos messages arrivent intacts au binaire officiel : aucune instruction système ajoutée, aucun enrobage, aucun serveur MCP injecté. Vos fichiers `CLAUDE.md`, `config.toml`, hooks, skills, passerelles et quotas fonctionnent comme dans le terminal, et le journal brut montre chaque trame échangée. La seule requête que Verre rédige lui-même est le titre automatique facultatif, désactivé par défaut.
 - **Socle natif léger.** Un seul cœur Rust (~14 Mo) et la WebView du système (~40 Mo de RAM au repos, sans Electron ni Node), avec diffs Git en lecture seule, 10 thèmes intégrés et personnalisés, dictée vocale hors ligne optionnelle et 8 langues d’interface.
-- **Zéro trace, sortie propre.** Verre écrit uniquement dans `~/.verre` (`VERRE_HOME` permet de changer ce dossier) et dans les dossiers choisis dans **Paramètres → Stockage**, lit les autres bases en lecture seule, laisse vos projets intacts et ferme toute son arborescence de sous-processus à la sortie. Renommer ou supprimer une conversation passe par la commande de l’agent lui-même, comme si vous le faisiez chez lui, et Verre nettoie ses propres données et les détaille dans **Paramètres → Stockage**. Supprimer l’app et ces dossiers suffit pour tout désinstaller ; si **Démarrer à l’ouverture de session** est activé, désactivez-le d’abord.
+- **Zéro trace, sortie propre.** Verre écrit uniquement dans `~/.agy-ui` (`AGY_UI_HOME` permet de changer ce dossier) et dans les dossiers choisis dans **Paramètres → Stockage**, lit les autres bases en lecture seule, laisse vos projets intacts et ferme toute son arborescence de sous-processus à la sortie. Renommer ou supprimer une conversation passe par la commande de l’agent lui-même, comme si vous le faisiez chez lui, et Verre nettoie ses propres données et les détaille dans **Paramètres → Stockage**. Supprimer l’app et ces dossiers suffit pour tout désinstaller ; si **Démarrer à l’ouverture de session** est activé, désactivez-le d’abord.
 - **Une barre latérale unifiée.** Parcourez les sessions locales issues de Verre, des apps officielles et des CLI, recherchez en anglais et CJC, et ouvrez directement les sous-sessions liées (par exemple quand Claude Code lance `codex exec`).
 - **Accès distant privé.** Pilotez vos agents depuis un téléphone, une tablette ou un autre ordinateur via le Wi-Fi local, Tailscale Serve ou votre propre proxy inverse HTTPS — avec installation mobile, notifications push, approbations à distance et intervention en cours de tour (voir [Se connecter depuis un téléphone ou un autre appareil](#se-connecter-depuis-un-téléphone-ou-un-autre-appareil)).
 
@@ -82,7 +82,7 @@ Téléchargez les installeurs de bureau ou le binaire `verre` CLI depuis [Releas
 - **macOS :** `.dmg` / `.app` Apple Silicon et Intel, plus CLI `verre`.
 - **Linux :** `.deb` et `.AppImage` (x86_64), plus une CLI `verre` statique pour x86_64 et ARM64 qui fonctionne aussi sur Alpine et les autres systèmes musl.
 
-Verre stocke ses données dans `~/.verre`. Les chats rapides et les modèles vocaux peuvent aller sur un autre disque depuis **Paramètres → Stockage**. Pour déplacer le reste ou le supprimer lors de la désinstallation sous Windows, voir [Dossier de données](../desktop.md#data-folder).
+Verre stocke ses données dans `~/.agy-ui`. Les chats rapides et les modèles vocaux peuvent aller sur un autre disque depuis **Paramètres → Stockage**. Pour déplacer le reste ou le supprimer lors de la désinstallation sous Windows, voir [Dossier de données](../desktop.md#data-folder).
 
 Les exécutables sont signés pour la mise à jour intégrée de Verre, sans certificat commercial de signature OS pour l’instant :
 
@@ -94,10 +94,10 @@ Les exécutables sont signés pour la mise à jour intégrée de Verre, sans cer
 Lancez le même cœur sans fenêtre bureau et ouvrez l’UI dans votre navigateur :
 
 ```sh
-verre serve --open
+agy-ui serve --open
 ```
 
-Commandes utiles : `verre agents`, `verre threads`, `verre show <thread-id>` et `verre probe`. Assurez-vous qu’au moins un agent compatible est installé et connecté sur votre machine.
+Commandes utiles : `agy-ui agents`, `agy-ui threads`, `agy-ui show <thread-id>` et `agy-ui probe`. Assurez-vous qu’au moins un agent compatible est installé et connecté sur votre machine.
 
 ## Se connecter depuis un téléphone ou un autre appareil
 
@@ -107,7 +107,7 @@ Verre et vos agents de code tournent sur la machine hôte (ordinateur ou serveur
 |---|---|---|
 | **Même Wi-Fi (le plus rapide, zéro configuration)** | **Réseau local** | Scannez le QR code dans le navigateur du téléphone sur un Wi-Fi de confiance (sans notifications push) |
 | **En déplacement / données mobiles (recommandé)** | **Tailscale Serve** | HTTPS chiffré sur votre réseau privé tailnet ; fonctionne partout avec **ajout à l’écran d’accueil, notifications push et dictée vocale** |
-| **Votre domaine / serveur Linux** | **Proxy inverse HTTPS** | Transférez votre domaine vers `127.0.0.1:47600` (serveur sans interface : `verre serve --remote-url https://votre-domaine`) |
+| **Votre domaine / serveur Linux** | **Proxy inverse HTTPS** | Transférez votre domaine vers `127.0.0.1:47600` (serveur sans interface : `agy-ui serve --remote-url https://votre-domaine`) |
 
 - **Téléphone ou tablette (iOS / Android) :** Scannez le QR code (ou ouvrez l’URL et saisissez le code). Via **Tailscale ou un proxy HTTPS**, vous pouvez installer Verre en plein écran et recevoir des notifications :
   - **iPhone / iPad (Safari) :** Touchez **Partager → Sur l’écran d’accueil**, ouvrez depuis l’icône (réassociez si demandé), puis activez **Paramètres → Notifications → Notifications sur cet appareil**.
@@ -134,8 +134,8 @@ cd apps/desktop
 pnpm dlx @tauri-apps/cli build
 
 # CLI sans interface uniquement
-cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
-./target/release/verre serve --open
+cargo build --release -p verre-cli --features acp,antigravity-store
+./target/release/agy-ui serve --open
 ```
 
 Vérifications avant d’ouvrir une PR :

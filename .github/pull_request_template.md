@@ -5,7 +5,7 @@
 ## Product rules
 
 - [ ] Zero injection: user text reaches agents unchanged; no prompts, tools, MCP or settings added
-- [ ] Zero footprint: writes stay under `~/.verre`; other agents' stores opened read-only
+- [ ] Zero footprint: writes stay under `~/.agy-ui`; other agents' stores opened read-only
 - [ ] Native runtimes: no downloaded binaries, no credential handling
 - [ ] No orphans: child processes die on exit (job object / process group)
 - [ ] Light: no new heavy dependencies

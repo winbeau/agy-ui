@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Allow the local Verre loopback UI to control its own frameless window and desktop integration.",
+  "description": "Allow the local AgyUI loopback UI to control its own frameless window and desktop integration.",
   "windows": ["main"],
   "local": false,
   "remote": {

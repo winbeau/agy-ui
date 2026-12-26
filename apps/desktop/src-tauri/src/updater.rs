@@ -187,7 +187,7 @@ async fn install(
     Ok(())
 }
 
-/// Whether Verre is only in the tray: no window of it, including those of other hosts, is shown.
+/// Whether AgyUI is only in the tray: no window of it, including those of other hosts, is shown.
 fn window_hidden(app: &AppHandle) -> bool {
     app.webview_windows()
         .values()

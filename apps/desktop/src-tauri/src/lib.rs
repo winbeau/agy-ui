@@ -39,7 +39,7 @@ const MAIN_WINDOW: &str = "main";
 /// Matches `--workspace-topbar-height` in apps/web/src/index.css, which the page keeps in native
 /// points at every zoom level so the traffic lights stay centred in it.
 #[cfg(target_os = "macos")]
-const MACOS_TOPBAR_HEIGHT: f64 = 48.0;
+const MACOS_TOPBAR_HEIGHT: f64 = 40.0;
 
 pub(crate) struct CoreShutdown(pub(crate) Mutex<Option<ShutdownHandle>>);
 
@@ -56,7 +56,7 @@ fn require_local_window(window: &WebviewWindow) -> std::result::Result<(), Strin
     if window.label() != MAIN_WINDOW
         || !allowed.is_some_and(|origin| origin.0 == url.origin().ascii_serialization())
     {
-        return Err("Only available in the local Verre window".into());
+        return Err("Only available in the local AgyUI window".into());
     }
     Ok(())
 }
@@ -202,7 +202,7 @@ fn side_by_side_tag() -> Option<String> {
     let requested = std::env::args_os()
         .skip(1)
         .any(|arg| arg == "--new-instance");
-    let configured = std::env::var_os("VERRE_MULTI_INSTANCE");
+    let configured = std::env::var_os("AGY_UI_MULTI_INSTANCE");
     let executable = std::env::current_exe().ok();
     instance_tag(
         requested,
@@ -463,7 +463,7 @@ fn window_builder<'app>(
     tag: Option<&str>,
 ) -> WebviewWindowBuilder<'app, Wry, AppHandle> {
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, url)
-        .title(instance_title("Verre", tag))
+        .title(instance_title("AgyUI", tag))
         .inner_size(placement::DEFAULT_SIZE.0, placement::DEFAULT_SIZE.1)
         .min_inner_size(900.0, 600.0)
         .center();
@@ -584,12 +584,12 @@ fn traffic_light_inset() -> tauri::LogicalPosition<f64> {
 
 #[cfg(not(target_os = "macos"))]
 fn verre_home(app: &AppHandle) -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("VERRE_HOME") {
+    if let Ok(dir) = std::env::var("AGY_UI_HOME") {
         if !dir.is_empty() {
             return Some(PathBuf::from(dir));
         }
     }
-    app.path().home_dir().ok().map(|home| home.join(".verre"))
+    app.path().home_dir().ok().map(|home| home.join(".agy-ui"))
 }
 
 fn watch_window_close(window: &WebviewWindow, core: Weak<Core>) {
@@ -718,10 +718,10 @@ fn explicit_desktop_lang(pref: Option<&str>) -> Option<&'static str> {
 }
 
 fn saved_desktop_lang(app: &AppHandle) -> Option<String> {
-    let root = std::env::var_os("VERRE_HOME")
+    let root = std::env::var_os("AGY_UI_HOME")
         .filter(|dir| !dir.is_empty())
         .map(std::path::PathBuf::from)
-        .or_else(|| app.path().home_dir().ok().map(|home| home.join(".verre")))?;
+        .or_else(|| app.path().home_dir().ok().map(|home| home.join(".agy-ui")))?;
     let bytes = std::fs::read(root.join("state.json")).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     value
@@ -807,14 +807,14 @@ fn system_lang() -> &'static str {
 
 fn tray_labels(lang: &str, tag: Option<&str>) -> (String, String) {
     match lang {
-        "zh" => (instance_title("打开 Verre", tag), "退出".into()),
-        "zh-Hant" => (instance_title("開啟 Verre", tag), "結束".into()),
-        "ja" => (instance_title("Verre を開く", tag), "終了".into()),
-        "ko" => (instance_title("Verre 열기", tag), "종료".into()),
-        "es" => (instance_title("Abrir Verre", tag), "Salir".into()),
-        "de" => (instance_title("Verre öffnen", tag), "Beenden".into()),
-        "fr" => (instance_title("Ouvrir Verre", tag), "Quitter".into()),
-        _ => (instance_title("Open Verre", tag), "Quit".into()),
+        "zh" => (instance_title("打开 AgyUI", tag), "退出".into()),
+        "zh-Hant" => (instance_title("開啟 AgyUI", tag), "結束".into()),
+        "ja" => (instance_title("AgyUI を開く", tag), "終了".into()),
+        "ko" => (instance_title("AgyUI 열기", tag), "종료".into()),
+        "es" => (instance_title("Abrir AgyUI", tag), "Salir".into()),
+        "de" => (instance_title("AgyUI öffnen", tag), "Beenden".into()),
+        "fr" => (instance_title("Ouvrir AgyUI", tag), "Quitter".into()),
+        _ => (instance_title("Open AgyUI", tag), "Quit".into()),
     }
 }
 
@@ -1068,16 +1068,16 @@ mod tests {
         let tag = instance_tag(false, None, Some(OsStr::new("verre-desktop-new build!_2")));
         assert_eq!(tag.as_deref(), Some("verre-desktop-new-build-_2"));
         assert_eq!(
-            instance_title("Verre", tag.as_deref()),
-            "Verre (new-build-_2)"
+            instance_title("AgyUI", tag.as_deref()),
+            "AgyUI (new-build-_2)"
         );
         assert_eq!(
-            instance_title("Open Verre", Some("verre-dev")),
-            "Open Verre (dev)"
+            instance_title("Open AgyUI", Some("verre-dev")),
+            "Open AgyUI (dev)"
         );
-        assert_eq!(instance_title("Verre", Some("preview")), "Verre (preview)");
-        assert_eq!(instance_title("Verre", None), "Verre");
-        assert_eq!(instance_title("Open Verre", None), "Open Verre");
+        assert_eq!(instance_title("AgyUI", Some("preview")), "AgyUI (preview)");
+        assert_eq!(instance_title("AgyUI", None), "AgyUI");
+        assert_eq!(instance_title("Open AgyUI", None), "Open AgyUI");
     }
 
     #[test]
@@ -1108,35 +1108,35 @@ mod tests {
 
         assert_eq!(
             tray_labels("zh", Some("verre-dev")),
-            ("打开 Verre (dev)".into(), "退出".into())
+            ("打开 AgyUI (dev)".into(), "退出".into())
         );
         assert_eq!(
             tray_labels("zh-Hant", None),
-            ("開啟 Verre".into(), "結束".into())
+            ("開啟 AgyUI".into(), "結束".into())
         );
         assert_eq!(
             tray_labels("ja", None),
-            ("Verre を開く".into(), "終了".into())
+            ("AgyUI を開く".into(), "終了".into())
         );
         assert_eq!(
             tray_labels("ko", None),
-            ("Verre 열기".into(), "종료".into())
+            ("AgyUI 열기".into(), "종료".into())
         );
         assert_eq!(
             tray_labels("es", None),
-            ("Abrir Verre".into(), "Salir".into())
+            ("Abrir AgyUI".into(), "Salir".into())
         );
         assert_eq!(
             tray_labels("de", None),
-            ("Verre öffnen".into(), "Beenden".into())
+            ("AgyUI öffnen".into(), "Beenden".into())
         );
         assert_eq!(
             tray_labels("fr", None),
-            ("Ouvrir Verre".into(), "Quitter".into())
+            ("Ouvrir AgyUI".into(), "Quitter".into())
         );
         assert_eq!(
             tray_labels("en", None),
-            ("Open Verre".into(), "Quit".into())
+            ("Open AgyUI".into(), "Quit".into())
         );
         assert!(render_badge_icon(BadgeParams::default()).is_none());
         let single = render_badge_icon(BadgeParams {

@@ -52,11 +52,11 @@ try {
     GDK_BACKEND: "x11",
     LIBGL_ALWAYS_SOFTWARE: "1",
     WEBKIT_DISABLE_DMABUF_RENDERER: "1",
-    VERRE_HOME: appHome,
+    AGY_UI_HOME: appHome,
     PATH: `${bin}:${process.env.PATH}`,
   };
   if (environment.APPIMAGE_EXTRACT_AND_RUN === "1") environment.TMPDIR = scratch;
-  delete environment.VERRE_DESKTOP_URL;
+  delete environment.AGY_UI_DESKTOP_URL;
 
   const fixture = join(scratch, "native agent.py");
   const document = join(cwd, "file with spaces.txt");

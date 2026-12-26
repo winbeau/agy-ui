@@ -36,7 +36,7 @@
 
 - **像玻璃般透明直達。** 你的輸入一字不改送往官方原生程式——不注入系統提示詞、不加包裝，也不安插額外工具或 MCP。`CLAUDE.md`、`config.toml`、hooks、skills、自訂閘道與訂閱額度皆與終端機相同，且可隨時開啟原始日誌面板核對每一筆通訊。唯一由 Verre 自行撰寫的請求是選用的自動標題，預設關閉。
 - **原生輕量架構。** 單一 Rust 核心（約 14 MB）搭配系統 WebView（待機約 40 MB 記憶體，無 Electron 與 Node），內建唯讀 Git Diff、10 款可自訂主題、選用離線語音輸入與 8 種介面語言。
-- **零痕跡，退出即淨。** 自身資料只存放在 `~/.verre`（可用 `VERRE_HOME` 更改）和你在**設定 → 儲存空間**選的資料夾，其他工具的資料庫一律唯讀開啟，絕不往專案資料夾寫入隱藏設定；結束時自動清理所有子程序樹；改名或刪除對話時走該代理自己的指令，與你在它裡面操作相同；Verre 自身資料會自動清理，並在**設定 → 儲存空間**分項列出；刪除程式與這些資料夾即完全移除；若開啟了**登入時在背景啟動**，請先關閉。
+- **零痕跡，退出即淨。** 自身資料只存放在 `~/.agy-ui`（可用 `AGY_UI_HOME` 更改）和你在**設定 → 儲存空間**選的資料夾，其他工具的資料庫一律唯讀開啟，絕不往專案資料夾寫入隱藏設定；結束時自動清理所有子程序樹；改名或刪除對話時走該代理自己的指令，與你在它裡面操作相同；Verre 自身資料會自動清理，並在**設定 → 儲存空間**分項列出；刪除程式與這些資料夾即完全移除；若開啟了**登入時在背景啟動**，請先關閉。
 - **跨代理共用單一側邊欄。** 統一瀏覽 Verre、各家桌面版與 CLI 的本機紀錄，支援中英文全文檢索，並能直接展開由代理啟動的關聯子工作階段（如 Claude Code 執行的 `codex exec`）。
 - **手機與多裝置私密遠控。** 支援同一 Wi-Fi 區域網路、Tailscale Serve 或自建 HTTPS 反向代理，從手機、平板或另一台電腦隨時檢視對話、核准權限並中途插話；HTTPS 下支援手機加入主畫面與推播通知（見下方[連接手機或其他裝置](#連接手機或其他裝置)）。
 
@@ -82,7 +82,7 @@ Verre 直接透過各家官方協定啟動代理，完整保留你既有的設�
 - **macOS：** Apple Silicon 與 Intel 版 `.dmg` / `.app` 及 `verre` CLI。
 - **Linux：** `.deb` 與 `.AppImage`（x86_64），以及靜態連結的 `verre` CLI（x86_64 與 ARM64，Alpine 等 musl 系統也能直接執行）。
 
-Verre 的資料都在 `~/.verre`。快速對話和語音模型可以在**設定 → 儲存空間**換到其他磁碟；想把其餘資料也搬走，或在 Windows 解除安裝時一併刪除，請見[資料目錄](../desktop.md#data-folder)。
+Verre 的資料都在 `~/.agy-ui`。快速對話和語音模型可以在**設定 → 儲存空間**換到其他磁碟；想把其餘資料也搬走，或在 Windows 解除安裝時一併刪除，請見[資料目錄](../desktop.md#data-folder)。
 
 發行版已內建自動更新簽章，尚未購置商業作業系統程式碼簽章憑證：
 
@@ -94,10 +94,10 @@ Verre 的資料都在 `~/.verre`。快速對話和語音模型可以在**設定 
 不開啟桌面視窗，直接透過瀏覽器使用同一個核心：
 
 ```sh
-verre serve --open
+agy-ui serve --open
 ```
 
-常用工具：`verre agents`、`verre threads`、`verre show <thread-id>` 與 `verre probe`。開始前請確保本機已安裝並登入至少一個受支援的代理。
+常用工具：`agy-ui agents`、`agy-ui threads`、`agy-ui show <thread-id>` 與 `agy-ui probe`。開始前請確保本機已安裝並登入至少一個受支援的代理。
 
 ## 連接手機或其他裝置
 
@@ -107,7 +107,7 @@ Verre 與程式設計代理皆執行於你的主機（電腦或伺服器），**
 |---|---|---|
 | **同一 Wi-Fi（最快，零設定）** | **區域網路** | 手機瀏覽器掃碼即用，免裝額外軟體（僅限可信區域網路，不支援推播通知） |
 | **外出 / 行動網路存取（推薦）** | **Tailscale Serve** | 透過個人加密私網（HTTPS）隨時連線，支援**加入主畫面、推播通知與語音輸入** |
-| **自有網域 / Linux 伺服器** | **HTTPS 反向代理** | 以 Caddy / Nginx 反代至 `127.0.0.1:47600`（無視窗主機可執行 `verre serve --remote-url https://你的網域`） |
+| **自有網域 / Linux 伺服器** | **HTTPS 反向代理** | 以 Caddy / Nginx 反代至 `127.0.0.1:47600`（無視窗主機可執行 `agy-ui serve --remote-url https://你的網域`） |
 
 - **手機 / 平板（iOS & Android）：** 掃碼或開啟連結並輸入配對碼即可使用。透過 **Tailscale 或 HTTPS 反代**連線時，可加入桌面全螢幕使用並接收通知：
   - **iPhone / iPad（Safari）：** 點選分享按鈕 → **加入主畫面**，從主畫面圖示開啟並依提示再次配對，再於 **設定 → 通知** 開啟**在這台裝置上通知**。
@@ -134,8 +134,8 @@ cd apps/desktop
 pnpm dlx @tauri-apps/cli build
 
 # 僅建置無視窗 CLI
-cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
-./target/release/verre serve --open
+cargo build --release -p verre-cli --features acp,antigravity-store
+./target/release/agy-ui serve --open
 ```
 
 提交 PR 前請確認下列檢查全部通過：

@@ -1,46 +1,46 @@
 ﻿!include LogicLib.nsh
 
-; Tauri's "Delete the application data" box only clears %APPDATA% and %LOCALAPPDATA%, but Verre
-; keeps its data in VERRE_HOME or %USERPROFILE%\.verre. A folder is cleared only when everything
-; in it is something Verre creates, and subfolders go through cmd's rmdir because NSIS's RMDir /r
+; Tauri's "Delete the application data" box only clears %APPDATA% and %LOCALAPPDATA%, but AgyUI
+; keeps its data in AGY_UI_HOME or %USERPROFILE%\.agy-ui. A folder is cleared only when everything
+; in it is something AgyUI creates, and subfolders go through cmd's rmdir because NSIS's RMDir /r
 ; follows junctions out of the folder. Quick chat folders hold the user's own work, so the default
 ; quick chat folder is removed only when it is empty.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
-    Call un.DeleteVerreData
+    Call un.DeleteAgyUIData
   ${EndIf}
 !macroend
 
-Function un.DeleteVerreData
+Function un.DeleteAgyUIData
   Push $0
   Push $1
   Push $2
-  ReadEnvStr $0 VERRE_HOME
+  ReadEnvStr $0 AGY_UI_HOME
   Push $0
-  Call un.DeleteVerreDataIn
-  ReadRegStr $1 HKCU "Environment" "VERRE_HOME"
+  Call un.DeleteAgyUIDataIn
+  ReadRegStr $1 HKCU "Environment" "AGY_UI_HOME"
   ExpandEnvStrings $1 $1
   ${If} $1 != $0
     Push $1
-    Call un.DeleteVerreDataIn
+    Call un.DeleteAgyUIDataIn
   ${EndIf}
   ReadEnvStr $2 USERPROFILE
   ${If} $2 == ""
     StrCpy $2 $PROFILE
   ${EndIf}
-  StrCpy $2 "$2\.verre"
+  StrCpy $2 "$2\.agy-ui"
   ${If} $2 != $0
   ${AndIf} $2 != $1
     Push $2
-    Call un.DeleteVerreDataIn
+    Call un.DeleteAgyUIDataIn
   ${EndIf}
   Pop $2
   Pop $1
   Pop $0
 FunctionEnd
 
-Function un.DeleteVerreDataIn
+Function un.DeleteAgyUIDataIn
   Exch $0
   Push $1
   Push $2
@@ -82,7 +82,7 @@ Function un.DeleteVerreDataIn
     ${If} $2 != "."
     ${AndIf} $2 != ".."
       Push $2
-      Call un.IsVerreDataEntry
+      Call un.IsAgyUIDataEntry
       Pop $3
       ${If} $3 = 0
         StrCpy $4 0
@@ -93,21 +93,21 @@ Function un.DeleteVerreDataIn
   FindClose $1
   ${If} $4 = 0
     ${If} $LANGUAGE = 2052
-      StrCpy $3 "Verre 的数据文件夹里还有不是 Verre 创建的文件，所以保留了它："
+      StrCpy $3 "AgyUI 的数据文件夹里还有不是 AgyUI 创建的文件，所以保留了它："
     ${ElseIf} $LANGUAGE = 1028
-      StrCpy $3 "Verre 的資料夾裡還有不是 Verre 建立的檔案，所以保留了它："
+      StrCpy $3 "AgyUI 的資料夾裡還有不是 AgyUI 建立的檔案，所以保留了它："
     ${ElseIf} $LANGUAGE = 1041
-      StrCpy $3 "Verre が作成していないファイルも入っているため、Verre のデータフォルダーは残しました："
+      StrCpy $3 "AgyUI が作成していないファイルも入っているため、AgyUI のデータフォルダーは残しました："
     ${ElseIf} $LANGUAGE = 1042
-      StrCpy $3 "Verre가 만들지 않은 파일도 있어서 Verre 데이터 폴더를 남겨 두었습니다:"
+      StrCpy $3 "AgyUI가 만들지 않은 파일도 있어서 AgyUI 데이터 폴더를 남겨 두었습니다:"
     ${ElseIf} $LANGUAGE = 1034
-      StrCpy $3 "Se conservó la carpeta de datos de Verre porque también contiene archivos que Verre no creó:"
+      StrCpy $3 "Se conservó la carpeta de datos de AgyUI porque también contiene archivos que AgyUI no creó:"
     ${ElseIf} $LANGUAGE = 1031
-      StrCpy $3 "Der Datenordner von Verre wurde behalten, weil er auch Dateien enthält, die Verre nicht erstellt hat:"
+      StrCpy $3 "Der Datenordner von AgyUI wurde behalten, weil er auch Dateien enthält, die AgyUI nicht erstellt hat:"
     ${ElseIf} $LANGUAGE = 1036
-      StrCpy $3 "Le dossier de données de Verre a été conservé, car il contient aussi des fichiers que Verre n’a pas créés :"
+      StrCpy $3 "Le dossier de données de AgyUI a été conservé, car il contient aussi des fichiers que AgyUI n’a pas créés :"
     ${Else}
-      StrCpy $3 "Verre's data folder was kept because it also holds files Verre did not create:"
+      StrCpy $3 "AgyUI's data folder was kept because it also holds files AgyUI did not create:"
     ${EndIf}
     MessageBox MB_OK|MB_ICONINFORMATION "$3$\r$\n$0" /SD IDOK
     Goto done
@@ -118,7 +118,7 @@ Function un.DeleteVerreDataIn
     ${If} $2 != "."
     ${AndIf} $2 != ".."
       Push $2
-      Call un.IsVerreDataEntry
+      Call un.IsAgyUIDataEntry
       Pop $3
       ${If} $3 = 1
         ${If} ${FileExists} "$0\$2\*.*"
@@ -179,7 +179,7 @@ Function un.DeleteVerreDataIn
   Pop $0
 FunctionEnd
 
-Function un.IsVerreDataEntry
+Function un.IsAgyUIDataEntry
   Exch $0
   Push $1
   Push $2

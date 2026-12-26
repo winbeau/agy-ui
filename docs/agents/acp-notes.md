@@ -30,7 +30,7 @@ Kiro advertises `sessionCapabilities.fork._meta.kiro.messageId` and takes
 `_meta.jetbrains.air.fork.messageId` (step-keyed `step-<idx>`). `shutdown()` releases the shared
 process. The next agent call starts a fresh one after shutdown or a crash.
 Devin requires native browser authentication for each fresh process.
-`verre probe devin --auth` selects the first advertised method. The wire log
+`agy-ui probe devin --auth` selects the first advertised method. The wire log
 records environment override names and masks their values.
 
 ## Contract gaps

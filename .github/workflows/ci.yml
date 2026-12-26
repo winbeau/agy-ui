@@ -143,7 +143,7 @@ jobs:
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
-        run: cargo build --locked --release -p verre-cli --features claude,codex,acp,antigravity-store --target ${{ matrix.target }}
+        run: cargo build --locked --release -p verre-cli --features acp,antigravity-store --target ${{ matrix.target }}
 
       - name: Run on Alpine
-        run: bash .github/scripts/smoke-static-cli.sh target/${{ matrix.target }}/release/verre
+        run: bash .github/scripts/smoke-static-cli.sh target/${{ matrix.target }}/release/agy-ui

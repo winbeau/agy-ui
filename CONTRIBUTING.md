@@ -35,7 +35,7 @@ Every change must keep the rules in `AGENTS.md`. In short:
    request Verre writes itself is the opt-in automatic title, a side request
    that never enters the conversation.
 2. **Native data sovereignty** — Verre writes its own data only under
-   `~/.verre`, opens other agents' stores read-only, and never silently writes
+   `~/.agy-ui`, opens other agents' stores read-only, and never silently writes
    hidden files into workspaces. A rename or delete the user asks for goes
    through the agent's own interface, never through its files.
 3. **Native runtimes only** — run the official agent binaries installed on the

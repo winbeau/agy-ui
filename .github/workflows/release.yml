@@ -288,7 +288,7 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: |
-          features=claude,codex,acp,antigravity-store
+          features=acp,antigravity-store
           if [ -n "$RUST_TARGET" ]; then
             cargo build --release -p verre-cli --features "$features" --target "$RUST_TARGET"
           else
@@ -296,12 +296,12 @@ jobs:
           fi
           ext=""
           [ "$RUNNER_OS" = Windows ] && ext=".exe"
-          cli="$TARGET_RELEASE_DIR/verre$ext"
+          cli="$TARGET_RELEASE_DIR/agy-ui$ext"
           if [ "$RUNNER_OS" = macOS ]; then
             expected_arch=$([ "$RUST_TARGET" = "x86_64-apple-darwin" ] && echo x86_64 || echo arm64)
             test "$(lipo -archs "$cli" | tr -d '[:space:]')" = "$expected_arch"
           fi
-          echo "VERRE_CLI=$cli" >> "$GITHUB_ENV"
+          echo "AGY_UI_CLI=$cli" >> "$GITHUB_ENV"
 
       - name: Sign Windows CLI (optional)
         if: runner.os == 'Windows' && steps.signing.outputs.windows == 'true'
@@ -309,7 +309,7 @@ jobs:
         run: |
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-          $cli = (Resolve-Path -LiteralPath $env:VERRE_CLI).Path
+          $cli = (Resolve-Path -LiteralPath $env:AGY_UI_CLI).Path
           & $signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /sha1 $env:VERRE_WINDOWS_SIGNING_THUMBPRINT $cli
           if ($LASTEXITCODE -ne 0) { throw "signtool failed for verre.exe" }
 
@@ -335,7 +335,7 @@ jobs:
               throw "Windows installation failed with exit code $($install.ExitCode)"
             }
             if ($env:VERRE_WINDOWS_SIGNING_THUMBPRINT) {
-              $cli = (Resolve-Path -LiteralPath $env:VERRE_CLI).Path
+              $cli = (Resolve-Path -LiteralPath $env:AGY_UI_CLI).Path
               foreach ($file in @($installer, $app, $uninstaller, $cli)) {
                 $signature = Get-AuthenticodeSignature -LiteralPath $file
                 if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Thumbprint -ne $env:VERRE_WINDOWS_SIGNING_THUMBPRINT) {
@@ -404,8 +404,8 @@ jobs:
               ;;
           esac
           if [ "$RUNNER_OS" != Linux ]; then
-            test -s "$VERRE_CLI"
-            cp "$VERRE_CLI" "dist-release/verre-cli-$ASSET_TARGET$ext"
+            test -s "$AGY_UI_CLI"
+            cp "$AGY_UI_CLI" "dist-release/verre-cli-$ASSET_TARGET$ext"
           fi
           ls -la dist-release
 
@@ -474,15 +474,15 @@ jobs:
           CC_x86_64_unknown_linux_musl: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
           VERRE_UPDATER_PUBKEY: ${{ secrets.VERRE_UPDATER_PUBKEY }}
-        run: cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store --target ${{ matrix.target }}
+        run: cargo build --release -p verre-cli --features acp,antigravity-store --target ${{ matrix.target }}
 
       - name: Test on Alpine
-        run: bash .github/scripts/smoke-static-cli.sh target/${{ matrix.target }}/release/verre
+        run: bash .github/scripts/smoke-static-cli.sh target/${{ matrix.target }}/release/agy-ui
 
       - name: Stage release artifact
         run: |
           mkdir -p dist-release
-          cp target/${{ matrix.target }}/release/verre dist-release/${{ matrix.asset }}
+          cp target/${{ matrix.target }}/release/agy-ui dist-release/${{ matrix.asset }}
 
       - name: Sign for the built-in updater (optional)
         env:

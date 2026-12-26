@@ -5,7 +5,7 @@
 Verre is a local process. It starts the coding-agent CLIs installed on your
 machine (Claude Code, Codex, Kiro, Antigravity, Devin, and custom ACP agents) as
 child processes with your own permissions, and it serves the UI on `127.0.0.1`.
-Everything Verre stores goes under `~/.verre` (`VERRE_HOME` overrides it), except quick chats and voice models when the user picks another folder for them in Settings → Storage;
+Everything Verre stores goes under `~/.agy-ui` (`AGY_UI_HOME` overrides it), except quick chats and voice models when the user picks another folder for them in Settings → Storage;
 the agents' own session stores are opened read-only. Renaming or deleting a
 conversation, which the user starts and confirms, runs the agent's own command
 for it (for example Codex `thread/delete` or `agy conversations clean`), so the
@@ -42,7 +42,7 @@ services of Apple, Google, Mozilla and Microsoft. Each message is encrypted for
 the subscribing browser (RFC 8291) and signed with a key Verre keeps in
 `state.json` (RFC 8292); it carries the thread title and a short status.
 
-## Local data & raw wire logs (`~/.verre`)
+## Local data & raw wire logs (`~/.agy-ui`)
 
 - **`config.json`**: application settings (`Settings`), including agent paths,
   custom ACP commands, voice config, and notification preferences.
@@ -72,7 +72,7 @@ the subscribing browser (RFC 8291) and signed with a key Verre keeps in
     `{"id": ..., "redacted": true}`. Regular prompts, agent replies, and tool
     payloads are recorded verbatim so you can verify zero injection.
 - **`logs/core.log`**: diagnostic core log. At 256 KiB it is renamed to `core.log.1`, replacing the previous one. Voice transcriptions are logged by length, peak level and character count only; the recognised text is never written.
-- On Unix, `~/.verre` directories use mode `0700` and files use mode `0600`.
+- On Unix, `~/.agy-ui` directories use mode `0700` and files use mode `0600`.
 
 ## Paired-device (remote) boundaries
 
@@ -104,7 +104,7 @@ When the desktop app shows another host, the local core relays its traffic:
 - The page itself always comes from the local core; no script or page from the
   other host runs in it. Its text and files are still content from another
   machine, so add only hosts you trust.
-- `verre pair` needs the running core's local token, so only the same user on the
+- `agy-ui pair` needs the running core's local token, so only the same user on the
   host can issue a code with it.
 
 ## Reporting a vulnerability

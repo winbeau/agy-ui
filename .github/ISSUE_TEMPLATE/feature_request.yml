@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Verre is a thin client: requests that need injected prompts or tools,
-        bundled agent binaries, or writes outside `~/.verre` are out of scope
+        bundled agent binaries, or writes outside `~/.agy-ui` are out of scope
         (see `AGENTS.md`).
   - type: textarea
     id: problem

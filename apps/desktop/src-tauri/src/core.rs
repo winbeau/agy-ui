@@ -17,7 +17,7 @@ impl ShutdownHandle {
     }
 }
 
-/// Handle for the running Verre core. The shell only needs the URL to point
+/// Handle for the running AgyUI core. The shell only needs the URL to point
 /// the window at; everything else is internal to the core.
 pub struct CoreHandle {
     pub url: String,
@@ -30,13 +30,13 @@ pub struct CoreHandle {
 }
 
 /// Starts the core inside this process and returns its loopback URL.
-/// `VERRE_DESKTOP_URL` points the window at an already running core instead (development).
+/// `AGY_UI_DESKTOP_URL` points the window at an already running core instead (development).
 pub async fn start() -> anyhow::Result<CoreHandle> {
-    if let Ok(url) = std::env::var("VERRE_DESKTOP_URL") {
+    if let Ok(url) = std::env::var("AGY_UI_DESKTOP_URL") {
         let parsed = tauri::Url::parse(&url)
-            .with_context(|| format!("VERRE_DESKTOP_URL is not a valid URL: {url:?}"))?;
+            .with_context(|| format!("AGY_UI_DESKTOP_URL is not a valid URL: {url:?}"))?;
         if !matches!(parsed.scheme(), "http" | "https") {
-            anyhow::bail!("VERRE_DESKTOP_URL must be an http(s) URL, got {url:?}");
+            anyhow::bail!("AGY_UI_DESKTOP_URL must be an http(s) URL, got {url:?}");
         }
         return Ok(CoreHandle {
             url,

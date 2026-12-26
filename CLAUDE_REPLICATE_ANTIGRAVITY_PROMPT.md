@@ -12,7 +12,7 @@
 
 1. **只服务 `agy` CLI 用户态，完全免登录，绝不污染桌面版 `Antigravity.app`**：
    - 后端已通过官方 `agy acp` 协议自动继承本机 `agy` CLI 的 OAuth 登录态（`~/.gemini/antigravity-cli/`），**严禁增加任何额外账号登录墙或第三方代理**。
-   - 后端默认只扫描 `~/.gemini/antigravity-cli/`（`StoreKind::Cli`），已与桌面版 `~/.gemini/antigravity/` 彻底隔离（仅当 `VERRE_INCLUDE_ANTIGRAVITY_DESKTOP=1` 才读桌面端）。
+   - 后端默认只扫描 `~/.gemini/antigravity-cli/`（`StoreKind::Cli`），已与桌面版 `~/.gemini/antigravity/` 彻底隔离（仅当 `AGY_UI_INCLUDE_ANTIGRAVITY_DESKTOP=1` 才读桌面端）。
    - 界面默认聚焦 **Antigravity (`agy`)**，隐藏/弱化其他 20+ 无关 Agent 的视觉噪音（可在设置里折叠保留或隐藏，新建对话默认直接用 `antigravity`）。
 2. **品牌标识与图标资产（已内置，直接使用）**：
    - 品牌名：**`AgyUI`**（`apps/desktop/src-tauri/tauri.conf.json` 已改为 `productName: "AgyUI"` / `identifier: "dev.winbeau.agy-ui"`，`apps/web/index.html` 与 `manifest.webmanifest` 已同步改为 `AgyUI`）

@@ -128,7 +128,7 @@ pub async fn open_host(window: WebviewWindow, address: String) -> Result<(), Str
         return existing.set_focus().map_err(|e| e.to_string());
     }
     let builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
-        .title(format!("Verre · {}", origin.ascii_serialization()))
+        .title(format!("AgyUI · {}", origin.ascii_serialization()))
         .inner_size(1100.0, 780.0)
         .min_inner_size(480.0, 520.0)
         .center();

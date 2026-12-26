@@ -9,11 +9,11 @@ if ! file "$bin" | grep -Eq 'statically linked|static-pie linked'; then
   exit 1
 fi
 
-docker run --rm -v "$bin:/usr/local/bin/verre:ro" alpine:3.22 sh -euc '
-  verre --version
-  export VERRE_HOME=/tmp/verre HOME=/tmp/home
+docker run --rm -v "$bin:/usr/local/bin/agy-ui:ro" alpine:3.22 sh -euc '
+  agy-ui --version
+  export AGY_UI_HOME=/tmp/verre HOME=/tmp/home
   mkdir -p "$HOME"
-  verre serve --port 47600 >/tmp/serve.log 2>&1 &
+  agy-ui serve --port 47600 >/tmp/serve.log 2>&1 &
   pid=$!
   for _ in $(seq 1 100); do
     if wget -qO- http://127.0.0.1:47600/api/health 2>/dev/null | grep -q "\"ok\":true"; then

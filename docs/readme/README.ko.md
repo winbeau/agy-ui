@@ -36,7 +36,7 @@
 
 - **유리처럼 투명한 전달.** 입력한 프롬프트가 공식 에이전트 바이너리에 그대로 전달됩니다. 시스템 프롬프트나 래퍼, 추가 MCP 서버를 주입하지 않으므로 `CLAUDE.md`, `config.toml`, hooks, skills, 사용자 지정 게이트웨이와 사용량 한도가 터미널과 똑같이 동작하며 원본 로그 패널에서 모든 프레임을 직접 확인할 수 있습니다. Verre가 직접 작성하는 요청은 기본으로 꺼져 있는 자동 제목 하나뿐입니다.
 - **가벼운 네이티브 스택.** 단일 Rust 코어(약 14 MB)와 OS 기본 WebView(유휴 RAM 약 40 MB, Electron/Node 없음) 위에 읽기 전용 Git diff, 10가지 기본/사용자 지정 테마, 선택적 오프라인 음성 입력, 8개 언어 UI를 담았습니다.
-- **흔적 없이, 깔끔한 종료.** Verre는 `~/.verre`(`VERRE_HOME`으로 변경 가능)와 **설정 → 저장 공간**에서 고른 폴더에만 기록하고 다른 도구의 저장소는 읽기 전용으로만 엽니다. 작업 폴더를 건드리지 않으며 종료 시 자식 프로세스 트리까지 모두 정리합니다. 대화 이름 변경과 삭제는 해당 에이전트 자체 명령으로 처리되어 그 도구에서 직접 한 것과 같고, Verre 자체 데이터는 자동으로 정리되며 **설정 → 저장 공간**에서 항목별로 확인할 수 있습니다. 앱과 이 폴더들만 삭제하면 완전히 제거됩니다. **로그인 시 백그라운드에서 시작**을 켰다면 먼저 끄세요.
+- **흔적 없이, 깔끔한 종료.** Verre는 `~/.agy-ui`(`AGY_UI_HOME`으로 변경 가능)와 **설정 → 저장 공간**에서 고른 폴더에만 기록하고 다른 도구의 저장소는 읽기 전용으로만 엽니다. 작업 폴더를 건드리지 않으며 종료 시 자식 프로세스 트리까지 모두 정리합니다. 대화 이름 변경과 삭제는 해당 에이전트 자체 명령으로 처리되어 그 도구에서 직접 한 것과 같고, Verre 자체 데이터는 자동으로 정리되며 **설정 → 저장 공간**에서 항목별로 확인할 수 있습니다. 앱과 이 폴더들만 삭제하면 완전히 제거됩니다. **로그인 시 백그라운드에서 시작**을 켰다면 먼저 끄세요.
 - **도구를 아우르는 하나의 사이드바.** Verre, 공식 데스크톱 앱, CLI의 로컬 기록을 한곳에서 탐색하고 영어·한중일 전체 검색과 에이전트 간 하위 세션(예: Claude Code가 실행한 `codex exec`) 이동을 지원합니다.
 - **비공개 원격 액세스.** 같은 Wi-Fi 로컬 네트워크, Tailscale Serve 또는 직접 구성한 HTTPS 리버스 프록시로 스마트폰·태블릿·다른 PC에서 세션 확인, 권한 승인, 실행 중 개입이 가능하며 HTTPS에서는 홈 화면 앱 설치와 푸시 알림도 지원합니다([스마트폰 및 다른 기기에서 연결하기](#스마트폰-및-다른-기기에서-연결하기) 참고).
 
@@ -82,7 +82,7 @@ Verre는 각 에이전트의 공식 CLI 인터페이스를 기존 설정과 로�
 - **macOS:** Apple Silicon·Intel용 `.dmg` / `.app` 및 `verre` CLI.
 - **Linux:** `.deb` 및 `.AppImage`(x86_64), 그리고 정적 링크된 `verre` CLI(x86_64·ARM64, Alpine 등 musl 시스템에서도 실행).
 
-Verre의 데이터는 `~/.verre`에 있습니다. 빠른 대화와 음성 모델은 **설정 → 저장 공간**에서 다른 드라이브로 옮길 수 있습니다. 나머지도 옮기거나 Windows에서 제거할 때 함께 삭제하려면 [데이터 폴더](../desktop.md#data-folder)를 참고하세요.
+Verre의 데이터는 `~/.agy-ui`에 있습니다. 빠른 대화와 음성 모델은 **설정 → 저장 공간**에서 다른 드라이브로 옮길 수 있습니다. 나머지도 옮기거나 Windows에서 제거할 때 함께 삭제하려면 [데이터 폴더](../desktop.md#data-folder)를 참고하세요.
 
 앱 내 자동 업데이트 서명은 적용되어 있으나, 상용 OS 코드 서명 인증서는 아직 적용되지 않았습니다:
 
@@ -94,10 +94,10 @@ Verre의 데이터는 `~/.verre`에 있습니다. 빠른 대화와 음성 모델
 데스크톱 창 없이 동일한 코어를 실행하고 브라우저에서 UI를 엽니다:
 
 ```sh
-verre serve --open
+agy-ui serve --open
 ```
 
-주요 명령: `verre agents`, `verre threads`, `verre show <thread-id>`, `verre probe`. 실행 전 컴퓨터에 지원하는 에이전트가 하나 이상 설치되고 로그인되어 있어야 합니다.
+주요 명령: `agy-ui agents`, `agy-ui threads`, `agy-ui show <thread-id>`, `agy-ui probe`. 실행 전 컴퓨터에 지원하는 에이전트가 하나 이상 설치되고 로그인되어 있어야 합니다.
 
 ## 스마트폰 및 다른 기기에서 연결하기
 
@@ -107,7 +107,7 @@ Verre와 코딩 에이전트는 호스트 컴퓨터(또는 서버)에서 실행�
 |---|---|---|
 | **같은 Wi-Fi (가장 빠름, 별도 설정 없음)** | **로컬 네트워크** | 신뢰할 수 있는 Wi-Fi에서 스마트폰 브라우저로 QR 스캔(푸시 알림 미지원) |
 | **외출 / 모바일 데이터 (권장)** | **Tailscale Serve** | 개인 암호화 네트워크(HTTPS)로 어디서나 접속하며 **홈 화면 앱 설치, 푸시 알림, 음성 입력** 지원 |
-| **자체 도메인 / Linux 서버** | **HTTPS 리버스 프록시** | Caddy / Nginx로 `127.0.0.1:47600` 전달(헤드리스 서버: `verre serve --remote-url https://your-domain`) |
+| **자체 도메인 / Linux 서버** | **HTTPS 리버스 프록시** | Caddy / Nginx로 `127.0.0.1:47600` 전달(헤드리스 서버: `agy-ui serve --remote-url https://your-domain`) |
 
 - **스마트폰 / 태블릿 (iOS · Android):** QR 코드를 스캔하거나 링크를 열어 페어링 코드를 입력하세요. **Tailscale 또는 HTTPS 프록시** 연결 시 전체 화면 앱으로 설치하고 푸시 알림을 받을 수 있습니다:
   - **iPhone / iPad (Safari):** **공유 → 홈 화면에 추가** 후 아이콘으로 열어 필요 시 한 번 더 페어링하고, **설정 → 알림 → 이 기기에서 알림 받기**를 켜세요.
@@ -134,8 +134,8 @@ cd apps/desktop
 pnpm dlx @tauri-apps/cli build
 
 # 헤드리스 CLI 전용 빌드
-cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
-./target/release/verre serve --open
+cargo build --release -p verre-cli --features acp,antigravity-store
+./target/release/agy-ui serve --open
 ```
 
 PR 전 검증 명령:

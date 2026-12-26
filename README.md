@@ -36,7 +36,7 @@
 
 - **Transparent like glass.** Prompts go straight to the official agent binary untouched — no injected system instructions, wrappers, tools, or MCP servers. `CLAUDE.md`, `config.toml`, hooks, skills, custom gateways, and rate limits work just like the terminal, and any thread's raw wire log lets you inspect every frame. The only request Verre writes itself is the optional automatic title, off by default.
 - **Light native stack.** One Rust core (~14 MB binary) and OS WebView (~40 MB idle RAM, zero Electron or Node), with read-only Git diffs, 10 built-in & custom themes, optional offline voice input, and 8 UI languages.
-- **Zero footprint, clean exit.** Verre writes only inside `~/.verre` (`VERRE_HOME` overrides) and the folders you choose in **Settings → Storage**, reads other tools' stores read-only, leaves projects untouched, and terminates its managed child tree on exit. Renaming or deleting a conversation runs the agent's own command, as if you did it there, and Verre cleans up its own data and itemizes it in **Settings → Storage**. Remove the app and those folders to uninstall completely; if **Start at sign-in** is on, turn it off first.
+- **Zero footprint, clean exit.** Verre writes only inside `~/.agy-ui` (`AGY_UI_HOME` overrides) and the folders you choose in **Settings → Storage**, reads other tools' stores read-only, leaves projects untouched, and terminates its managed child tree on exit. Renaming or deleting a conversation runs the agent's own command, as if you did it there, and Verre cleans up its own data and itemizes it in **Settings → Storage**. Remove the app and those folders to uninstall completely; if **Start at sign-in** is on, turn it off first.
 - **One sidebar across tools.** Browse local sessions from Verre, vendor desktop apps, and CLIs, search full transcripts across English and CJK, and jump straight into linked child sessions (such as Claude Code calling `codex exec`).
 - **Private remote access.** Control your agents from a phone, tablet, or another computer over local Wi-Fi, Tailscale Serve, or your own HTTPS reverse proxy — with mobile app install, push notifications, remote approvals, and mid-turn steering (see [Connect from a phone or another device](#connect-from-a-phone-or-another-device)).
 
@@ -82,7 +82,7 @@ Download desktop installers or the headless `verre` CLI from [Releases](https://
 - **macOS:** Apple Silicon & Intel `.dmg` / `.app`, plus `verre` CLI.
 - **Linux:** `.deb` and `.AppImage` (x86_64), plus a static `verre` CLI for x86_64 and ARM64 that also runs on Alpine and other musl systems.
 
-Verre keeps its data in `~/.verre`. Quick chats and voice models can move to another drive in **Settings → Storage**. To move the rest, or to remove it when uninstalling on Windows, see [Data folder](docs/desktop.md#data-folder).
+Verre keeps its data in `~/.agy-ui`. Quick chats and voice models can move to another drive in **Settings → Storage**. To move the rest, or to remove it when uninstalling on Windows, see [Data folder](docs/desktop.md#data-folder).
 
 Builds are signed for Verre's built-in updater, not yet with commercial OS code-signing certificates:
 
@@ -94,10 +94,10 @@ Builds are signed for Verre's built-in updater, not yet with commercial OS code-
 Run the same core without a window and open the UI in any browser:
 
 ```sh
-verre serve --open
+agy-ui serve --open
 ```
 
-CLI utilities: `verre agents`, `verre threads`, `verre show <thread-id>`, and `verre probe`. Make sure at least one supported agent is installed and signed in on your machine.
+CLI utilities: `agy-ui agents`, `agy-ui threads`, `agy-ui show <thread-id>`, and `agy-ui probe`. Make sure at least one supported agent is installed and signed in on your machine.
 
 ## Connect from a phone or another device
 
@@ -107,7 +107,7 @@ Verre and your coding agents run on the host computer (or server) — **no separ
 |---|---|---|
 | **Same Wi-Fi (fastest, zero setup)** | **Local network** | Scan the QR code in your phone browser on a trusted Wi-Fi network (no push notifications) |
 | **Away from home / mobile data (recommended)** | **Tailscale Serve** | Encrypted HTTPS over your private tailnet; works anywhere and supports **Home Screen app install, push notifications, and voice input** |
-| **Your own domain / Linux server** | **HTTPS reverse proxy** | Proxy your domain to `127.0.0.1:47600` (headless servers: `verre serve --remote-url https://your-domain`, then `verre pair`) |
+| **Your own domain / Linux server** | **HTTPS reverse proxy** | Proxy your domain to `127.0.0.1:47600` (headless servers: `agy-ui serve --remote-url https://your-domain`, then `agy-ui pair`) |
 
 - **Phone or tablet (iOS / Android):** Scan the QR code (or open the URL and enter the pairing code). Over **Tailscale or an HTTPS proxy**, you can install Verre as a full-screen app with push notifications:
   - **iPhone / iPad (Safari):** Tap **Share → Add to Home Screen**, open it from the icon (pair once more if prompted), then enable **Settings → Notifications → Notifications on this device**.
@@ -134,8 +134,8 @@ cd apps/desktop
 pnpm dlx @tauri-apps/cli build
 
 # Headless CLI only
-cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
-./target/release/verre serve --open
+cargo build --release -p verre-cli --features acp,antigravity-store
+./target/release/agy-ui serve --open
 ```
 
 Checks before opening a PR:

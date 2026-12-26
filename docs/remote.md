@@ -52,18 +52,18 @@ Enter `https://verre.example.net` under **HTTPS reverse proxy**, click **Start**
 For unattended or headless use:
 
 ```sh
-verre serve --port 47600 --remote-url https://verre.example.net
+agy-ui serve --port 47600 --remote-url https://verre.example.net
 ```
 
 The Linux CLI on the Releases page is statically linked (`verre-cli-linux-x64`, `verre-cli-linux-arm64`), so the same file runs on Debian, Ubuntu, RHEL, Alpine and minimal container images. Install the system CA certificates (`apk add ca-certificates` on Alpine) so the update check can reach GitHub. Voice input is not available in this build.
 
-To keep the desktop app on a fixed loopback port across restarts, set `"port": 47600` in `~/.verre/config.json`. Desktop launches start with remote access turned off; once you click **Start** again with the same URL, already paired devices reconnect.
+To keep the desktop app on a fixed loopback port across restarts, set `"port": 47600` in `~/.agy-ui/config.json`. Desktop launches start with remote access turned off; once you click **Start** again with the same URL, already paired devices reconnect.
 
 ## Control another host from the desktop app
 
 The desktop app can show another machine's Verre in the same window: a cloud server, or a second computer. The agents, projects and threads stay on that machine; nothing is copied to yours.
 
-1. **On the other machine**, turn on remote access over HTTPS (Tailscale Serve or your own proxy) and make a code: run `verre pair --manage`, or expand **Host management** under pairing in its Settings.
+1. **On the other machine**, turn on remote access over HTTPS (Tailscale Serve or your own proxy) and make a code: run `agy-ui pair --manage`, or expand **Host management** under pairing in its Settings.
 2. **On your computer**, open **Settings → Remote access → Other hosts**, enter the machine's address and the code.
 3. **Switch** with the host menu at the top of the sidebar, or by searching the host's name in the command palette. The menu appears once a host is saved.
 
@@ -87,14 +87,14 @@ A Linux server on your tailnet needs no domain name. Let Tailscale serve Verre's
 
 ```sh
 sudo tailscale serve --bg --https=8443 47600
-verre serve --port 47600 --remote-url https://<machine>.<tailnet>.ts.net:8443
+agy-ui serve --port 47600 --remote-url https://<machine>.<tailnet>.ts.net:8443
 ```
 
 To pair a device while Verre is running, run this as the same user on the server:
 
 ```sh
-verre pair            # threads, approvals and read-only files
-verre pair --manage   # also projects and agent settings
+agy-ui pair            # threads, approvals and read-only files
+agy-ui pair --manage   # also projects and agent settings
 ```
 
 It prints the address, a link and a code that works once within 10 minutes.
@@ -106,7 +106,7 @@ To keep Verre running after you log out, use a systemd user service, `~/.config/
 Description=Verre
 
 [Service]
-ExecStart=%h/.local/bin/verre serve --port 47600 --remote-url https://<machine>.<tailnet>.ts.net:8443
+ExecStart=%h/.local/bin/agy-ui serve --port 47600 --remote-url https://<machine>.<tailnet>.ts.net:8443
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Restart=on-failure
 
@@ -123,22 +123,15 @@ Agents are found on that `PATH`. Sign in to each agent once in a terminal on the
 
 ### Updating a headless host
 
-The Linux CLI from the Releases page, 0.8.1 or later, can replace itself. Keep it in a folder its own user can write to, such as `~/.local/bin`; a copy in `/usr/local/bin` that belongs to root has to be updated by hand.
+Updating from the interface is switched off until this project publishes releases of its own. Stop the service, replace the binary with a newer build, and start it again.
 
-- **By hand:** switch to the host in the desktop app, or open it from a device paired with a management code, and choose **Settings → About → Install & restart**.
-- **Automatically:** turn on **Update automatically** there. It is off by default, and each computer has its own switch.
-
-An automatic update waits until nothing is running, no question is waiting for an answer, no message is queued, and nobody has used Verre on that host for 10 minutes (30 while one of its windows is on screen). Either way Verre checks the download against its release key, starts the new binary once to see that it runs there, and only then replaces the old one, which stays next to it as `verre.old`. It restarts inside the same process, so systemd sees no exit. Each version is tried automatically at most once; what happened is in `~/.verre/logs/core.log`.
-
-To go back, stop Verre, rename `verre.old` to `verre`, and start it again.
-
-For the host-only actions, use an SSH tunnel. A browser on the host's own loopback address counts as the computer running Verre, so an SSH tunnel to the port given to `verre serve --port` gives a laptop full local access:
+For the host-only actions, use an SSH tunnel. A browser on the host's own loopback address counts as the computer running Verre, so an SSH tunnel to the port given to `agy-ui serve --port` gives a laptop full local access:
 
 ```sh
 ssh -L 47600:127.0.0.1:47600 you@host
 ```
 
-Then open the link that `verre serve` printed at startup (`http://127.0.0.1:47600/#token=…`) in the laptop's browser; with a different local port, change only the port. The token stays the same across restarts, so a service manager's log keeps a working copy. Treat the link like a password: it grants full local access.
+Then open the link that `agy-ui serve` printed at startup (`http://127.0.0.1:47600/#token=…`) in the laptop's browser; with a different local port, change only the port. The token stays the same across restarts, so a service manager's log keeps a working copy. Treat the link like a password: it grants full local access.
 
 ## Installing it as an app
 

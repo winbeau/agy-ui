@@ -36,7 +36,7 @@
 
 - **Durchsichtig wie Glas.** Eingaben gehen unverändert an das offizielle Binary – keine System-Prompts, keine Wrapper, keine extra MCP-Server. `CLAUDE.md`, `config.toml`, Hooks, Skills, eigene Gateways und Limits verhalten sich exakt wie im Terminal, und jedes Rohprotokoll zeigt jeden Frame live. Die einzige Anfrage, die Verre selbst formuliert, ist der optionale automatische Titel, standardmäßig aus.
 - **Leichtes natives Fundament.** Ein Rust-Prozess (~14 MB Binary) plus System-WebView (~40 MB Ruhe-RAM, kein Electron oder Node), mit schreibgeschützten Git-Diffs, 10 integrierten & eigenen Themes, optionaler Offline-Spracheingabe und 8 UI-Sprachen.
-- **Keine Spuren, sauberes Ende.** Verre schreibt nur nach `~/.verre` (`VERRE_HOME` überschreibt den Pfad) und in die Ordner, die Sie unter **Einstellungen → Speicher** wählen, liest fremde Stores strikt schreibgeschützt, lässt Projekte unberührt und beendet beim Schließen seine komplette Kindprozess-Hierarchie. Umbenennen oder Löschen einer Unterhaltung nutzt den eigenen Befehl des Agenten, als hätten Sie es dort getan, und Verre räumt seine eigenen Daten auf und schlüsselt sie unter **Einstellungen → Speicher** auf. App und diese Ordner löschen genügt zum Deinstallieren; ist **Bei der Anmeldung starten** aktiv, vorher ausschalten.
+- **Keine Spuren, sauberes Ende.** Verre schreibt nur nach `~/.agy-ui` (`AGY_UI_HOME` überschreibt den Pfad) und in die Ordner, die Sie unter **Einstellungen → Speicher** wählen, liest fremde Stores strikt schreibgeschützt, lässt Projekte unberührt und beendet beim Schließen seine komplette Kindprozess-Hierarchie. Umbenennen oder Löschen einer Unterhaltung nutzt den eigenen Befehl des Agenten, als hätten Sie es dort getan, und Verre räumt seine eigenen Daten auf und schlüsselt sie unter **Einstellungen → Speicher** auf. App und diese Ordner löschen genügt zum Deinstallieren; ist **Bei der Anmeldung starten** aktiv, vorher ausschalten.
 - **Eine Seitenleiste für alle Tools.** Durchsuche lokale Sitzungen aus Verre, offiziellen Desktop-Apps und CLIs in Englisch und CJK und springe direkt in verknüpfte Subsitzungen (etwa wenn Claude Code `codex exec` startet).
 - **Privater Fernzugriff.** Steuere deine Agenten von Smartphone, Tablet oder einem anderen Rechner über lokales WLAN, Tailscale Serve oder deinen eigenen HTTPS-Reverse-Proxy – mit mobiler App-Installation, Push-Benachrichtigungen, Fernfreigaben und Nachsteuern laufender Züge (siehe [Von Smartphone oder anderem Gerät verbinden](#von-smartphone-oder-anderem-gerät-verbinden)).
 
@@ -82,7 +82,7 @@ Desktop-Installer oder das fensterlose `verre`-CLI gibt es unter [Releases](http
 - **macOS:** `.dmg` / `.app` für Apple Silicon & Intel sowie `verre`-CLI.
 - **Linux:** `.deb` und `.AppImage` (x86_64) sowie eine statische `verre`-CLI für x86_64 und ARM64, die auch auf Alpine und anderen musl-Systemen läuft.
 
-Verre speichert seine Daten in `~/.verre`. Schnellchats und Sprachmodelle lassen sich unter **Einstellungen → Speicher** auf ein anderes Laufwerk verlegen. Wie Sie auch den Rest verlegen oder beim Deinstallieren unter Windows mitlöschen, steht unter [Datenordner](../desktop.md#data-folder).
+Verre speichert seine Daten in `~/.agy-ui`. Schnellchats und Sprachmodelle lassen sich unter **Einstellungen → Speicher** auf ein anderes Laufwerk verlegen. Wie Sie auch den Rest verlegen oder beim Deinstallieren unter Windows mitlöschen, steht unter [Datenordner](../desktop.md#data-folder).
 
 Die Builds sind für den integrierten Updater signiert, tragen aber noch keine kommerziellen OS-Code-Signing-Zertifikate:
 
@@ -94,10 +94,10 @@ Die Builds sind für den integrierten Updater signiert, tragen aber noch keine k
 Denselben Core ohne Desktop-Fenster starten und im Browser öffnen:
 
 ```sh
-verre serve --open
+agy-ui serve --open
 ```
 
-Nützliche Befehle: `verre agents`, `verre threads`, `verre show <thread-id>` und `verre probe`. Vorher sicherstellen, dass mindestens ein unterstützter Agent installiert und angemeldet ist.
+Nützliche Befehle: `agy-ui agents`, `agy-ui threads`, `agy-ui show <thread-id>` und `agy-ui probe`. Vorher sicherstellen, dass mindestens ein unterstützter Agent installiert und angemeldet ist.
 
 ## Von Smartphone oder anderem Gerät verbinden
 
@@ -107,7 +107,7 @@ Verre und deine Coding-Agenten laufen auf dem Host-Rechner (oder Server) – **e
 |---|---|---|
 | **Gleiches WLAN (am schnellsten, null Einrichtung)** | **Lokales Netzwerk** | QR-Code im Smartphone-Browser in einem vertrauenswürdigen WLAN scannen (ohne Push-Benachrichtigungen) |
 | **Unterwegs / Mobilfunk (empfohlen)** | **Tailscale Serve** | Verschlüsseltes HTTPS über dein privates Tailnet; funktioniert überall und unterstützt **Home-Bildschirm-App, Push-Benachrichtigungen und Spracheingabe** |
-| **Eigene Domain / Linux-Server** | **HTTPS-Reverse-Proxy** | Domain an `127.0.0.1:47600` weiterleiten (Headless-Server: `verre serve --remote-url https://deine-domain`) |
+| **Eigene Domain / Linux-Server** | **HTTPS-Reverse-Proxy** | Domain an `127.0.0.1:47600` weiterleiten (Headless-Server: `agy-ui serve --remote-url https://deine-domain`) |
 
 - **Smartphone oder Tablet (iOS / Android):** QR-Code scannen (oder URL öffnen und Code eingeben). Über **Tailscale oder einen HTTPS-Proxy** lässt sich Verre als Vollbild-App mit Push-Benachrichtigungen installieren:
   - **iPhone / iPad (Safari):** **Teilen → Zum Home-Bildschirm** tippen, über das Symbol öffnen (falls gefragt erneut koppeln) und **Einstellungen → Benachrichtigungen → Benachrichtigungen auf diesem Gerät** aktivieren.
@@ -134,8 +134,8 @@ cd apps/desktop
 pnpm dlx @tauri-apps/cli build
 
 # Nur Headless-CLI
-cargo build --release -p verre-cli --features claude,codex,acp,antigravity-store
-./target/release/verre serve --open
+cargo build --release -p verre-cli --features acp,antigravity-store
+./target/release/agy-ui serve --open
 ```
 
 Prüfungen vor einem PR:
