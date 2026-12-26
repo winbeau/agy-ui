@@ -100,16 +100,20 @@ Error details on a non-tool step add a `Notice` (error).
 
 **101, system message** (`114`): `1` formatted text with a header, `2` display (`1` title, `10.1` body), `3` kind (`agent_message`, `task_notification`, `plan_mode_handoff`, `plan_mode_handback`, `plan_mode_review`, `side_question_boundary`, or empty for system and plugin messages), `4` routing (`2` recipient conversation, `3` sender conversation, `4` body).
 
+**101, system message** (`114`): `1` the text the model gets, `2` display data as below, `3` kind (`task_notification`, `agent_message`, ...), `4` the message (`4` its text). Messages whose display data carries `4`, and those without a body, are reminders and wake-ups for the model; the app hides them and so do we.
+
 **132, tool execution** (`140`):
 
 - `1` repeated arguments (`1` name, `2` value as text). Used when the call in the metadata has no JSON arguments.
 - `2` result:
   - `1` the text returned to the model, prefixed with `Created At:` / `Completed At:` lines (stripped);
   - `2` repeated key/value annotations;
-  - `3` display data: `5` verb (`Ran`, `Edited`, `Analyzed`, ...), `6` icon, `7` category, `9` repeated chips (`1` label; `2` file: `1` URI, `2`/`3` lines; `4` diff stats: `1` URI, `2.1` added, `2.2` removed; `5` sub-agent: `1` conversation id, `2` role, `3` type), `10` body (`1` markdown; `2` image; `3` terminal: `1` command, `2` cwd, `3` exit code, `4` output; `4` rows);
+  - `3` display data: `1` title, `2` markdown body, `4` set on what the app does not show, `5` verb (`Ran`, `Edited`, `Analyzed`, ...), `6` icon, `7` category, `9` repeated chips (`1` label; `2` file: `1` URI, `2`/`3` lines; `4` diff stats: `1` URI, `2.1` added, `2.2` removed; `5` sub-agent: `1` conversation id, `2` role, `3` type), `10` body (`1` markdown; `2` image; `3` terminal: `1` command, `2` cwd, `3` exit code, `4` output; `4` rows);
   - `4` image (`1` MIME type, `2` bytes);
   - `6` typed result as `google.protobuf.Any` (`1` type URL, `2` message);
   - `7` artifact URI.
+
+A call's title joins the verb and the chips, and falls back to `1`. Its body is `10`, or `2`; JSON results stay in `ToolCall.output`. While a call runs, ACP sends no result except for `run_command`, so the core looks the finished step up here (`Store::tool_call`).
 
 Typed results that are decoded (type URL suffix):
 

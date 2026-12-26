@@ -19,6 +19,7 @@ use verre_proto::{
 };
 
 pub use commands::DeleteCommand;
+use commands::{DeleteCleanup, Unused};
 pub use efforts::ModelsCommand;
 pub use mapping::ensure_antigravity_turbo_option;
 pub use quota::QuotaCommand;
@@ -81,7 +82,7 @@ pub struct AcpAgent {
     resume_command: Option<Vec<String>>,
     /// Unused sessions Verre opened to read options, deleted with `delete_command` once the
     /// agent process that holds them has stopped.
-    unused: Arc<Mutex<Vec<String>>>,
+    unused: Arc<Unused>,
     own: Arc<OwnSessions>,
 }
 
@@ -91,7 +92,7 @@ struct Runtime {
     methods: Vec<AuthMethod>,
     prepared: Mutex<Option<(Instant, Arc<AcpSession>)>>,
     auth_probe: OnceCell<()>,
-    unused: Option<Arc<Mutex<Vec<String>>>>,
+    unused: Option<Arc<Unused>>,
     own: Arc<OwnSessions>,
     last_used: Mutex<Instant>,
 }
@@ -100,8 +101,8 @@ const PREPARED_TTL: Duration = Duration::from_secs(60);
 /// Idle grace period before an unused per-workspace ACP process (or a redundant control
 /// process while workspace processes are active) is released.
 const PER_WORKSPACE_IDLE: Duration = Duration::from_secs(60);
-/// Quota changes with each turn; reading it at most this often keeps the agent's command cheap.
-pub(crate) const QUOTA_MAX_AGE: Duration = Duration::from_secs(30);
+/// How long a quota reading counts as part of what the agent says about itself.
+const QUOTA_MAX_AGE: Duration = Duration::from_secs(30);
 const KIRO_PERMISSIONS: &str = "permissionPreset";
 const KIRO_DEFAULT_PERMISSIONS: &str = "native-default";
 const KIRO_ALLOW_ALL: &str = "allow-all";
@@ -130,9 +131,7 @@ pub(crate) struct Capabilities {
     delete: bool,
     fork: bool,
     fork_point: Option<ForkPointProtocol>,
-    quota: Option<(Arc<quota::QuotaReader>, SpawnSpec)>,
-    delete_cleanup: Option<(DeleteCommand, SpawnSpec)>,
-    unused: Option<Arc<Mutex<Vec<String>>>>,
+    delete_cleanup: Option<DeleteCleanup>,
     own: Arc<OwnSessions>,
 }
 
@@ -234,13 +233,10 @@ impl AcpAgent {
         let Some(command) = self.delete_command else {
             return;
         };
-        let ids = std::mem::take(&mut *self.unused.lock().unwrap());
         let Ok(spec) = self.resolved_spec() else {
             return;
         };
-        if command.run(&spec, &ids).await.is_err() {
-            self.unused.lock().unwrap().extend(ids);
-        }
+        self.unused.delete_all(command, &spec).await;
     }
 
     pub async fn wire_log(&self) -> Option<Arc<WireLog>> {
@@ -378,12 +374,15 @@ impl AcpAgent {
                 delete: supports("delete"),
                 fork,
                 fork_point,
-                quota: self.quota.clone().zip(self.resolved_spec().ok()),
-                delete_cleanup: self.delete_command.zip(self.resolved_spec().ok()),
-                unused: self
+                delete_cleanup: self
                     .delete_command
-                    .is_some()
-                    .then(|| Arc::clone(&self.unused)),
+                    .filter(|_| !supports("delete"))
+                    .zip(self.resolved_spec().ok())
+                    .map(|(command, spec)| DeleteCleanup {
+                        command,
+                        spec,
+                        unused: Arc::clone(&self.unused),
+                    }),
                 own: Arc::clone(&self.own),
             },
             methods: array(&initial["authMethods"])
@@ -779,7 +778,7 @@ impl Runtime {
                 .call("session/delete", json!({ "sessionId": session.id }))
                 .await;
         } else if let Some(unused) = &self.unused {
-            unused.lock().unwrap().push(session.id.clone());
+            unused.push(session.id.clone());
         }
     }
 
@@ -833,6 +832,7 @@ impl Agent for AcpAgent {
             rate_limits_updated_at: None,
             rate_limits_source: None,
             rate_limits_external: false,
+            default_mode: None,
         })
     }
 
@@ -841,10 +841,10 @@ impl Agent for AcpAgent {
         self.version.get_or_init(|| version(spec)).await.clone()
     }
 
-    async fn rate_limits(&self) -> Option<(Vec<verre_proto::RateLimit>, i64)> {
+    async fn rate_limits(&self, max_age: Duration) -> Option<(Vec<verre_proto::RateLimit>, i64)> {
         let reader = self.quota.as_ref()?;
         let spec = self.resolved_spec().ok()?;
-        reader.read(&spec, QUOTA_MAX_AGE).await
+        reader.read(&spec, max_age).await
     }
 
     fn lists_model_efforts(&self) -> bool {
@@ -916,6 +916,7 @@ impl Agent for AcpAgent {
             rate_limits_updated_at,
             rate_limits_source: None,
             rate_limits_external: false,
+            default_mode: None,
         };
         match runtime {
             Ok((runtime, live)) => {

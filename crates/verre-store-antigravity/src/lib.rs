@@ -13,7 +13,7 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension};
 use verre_agent_api::{AgentError, Result, SessionRecord, Transcript, SIDE_QUESTION_MARK};
-use verre_proto::{rpc::ErrorCode, ThreadSource};
+use verre_proto::{rpc::ErrorCode, ItemKind, ThreadSource, ToolCall};
 
 use crate::wire::{timestamp_ms, Msg};
 
@@ -488,6 +488,39 @@ fn read_steps(path: &Path) -> rusqlite::Result<Vec<verre_agent_api::ItemDraft>> 
     Ok(builder.finish())
 }
 
+/// Newest tool steps to look through for a call. An agent runs only a few at a time.
+const RECENT_CALLS: i64 = 200;
+
+fn read_call(path: &Path, call_id: &str) -> rusqlite::Result<Option<verre_agent_api::ItemDraft>> {
+    let conn = sqlite::open_readonly(path)?;
+    let mut recent = conn.prepare(
+        "SELECT idx, metadata FROM steps WHERE step_type = ?1 ORDER BY idx DESC LIMIT ?2",
+    )?;
+    let mut rows = recent.query([steps::STEP_TOOL, RECENT_CALLS])?;
+    while let Some(row) = rows.next()? {
+        let metadata = row.get::<_, Option<Vec<u8>>>(1)?.unwrap_or_default();
+        if wire::Msg(&metadata).msg(4).and_then(|call| call.text(1)) != Some(call_id) {
+            continue;
+        }
+        return conn.query_row(
+            "SELECT idx, status, step_payload, error_details FROM steps WHERE idx = ?1",
+            [row.get::<_, i64>(0)?],
+            |row| {
+                let mut builder = steps::Builder::default();
+                builder.step(
+                    row.get(0)?,
+                    steps::STEP_TOOL,
+                    row.get(1)?,
+                    &row.get::<_, Option<Vec<u8>>>(2)?.unwrap_or_default(),
+                    row.get::<_, Option<Vec<u8>>>(3)?.as_deref(),
+                );
+                Ok(builder.finish().pop())
+            },
+        );
+    }
+    Ok(None)
+}
+
 fn shorten(s: &str, max: usize) -> String {
     let line = s
         .lines()
@@ -722,5 +755,17 @@ impl Store {
             store_ids: true,
             ..Transcript::default()
         })
+    }
+
+    /// One of the latest tool calls of a conversation, as `read` shows it.
+    pub fn tool_call(&self, conversation_id: &str, call_id: &str) -> Option<ToolCall> {
+        if !valid_id(conversation_id) {
+            return None;
+        }
+        let item = read_call(&self.conversation_path(conversation_id), call_id).ok()??;
+        match item.kind {
+            ItemKind::ToolCall(tool) => Some(tool),
+            _ => None,
+        }
     }
 }

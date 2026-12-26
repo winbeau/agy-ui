@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use verre_agent_acp::AcpAgent;
@@ -9,7 +10,7 @@ use verre_agent_api::{
     async_trait, Agent, AgentOptions, EventSink, Result, Session, SessionPage, SessionRecord,
     StartRequest, Transcript,
 };
-use verre_proto::{rpc::AuthenticateResult, AgentInfo, ThreadSource};
+use verre_proto::{rpc::AuthenticateResult, AgentInfo, ThreadSource, ToolCall};
 use verre_store_antigravity::{ListCache, Store};
 
 use crate::{bad_request, internal};
@@ -171,6 +172,12 @@ impl Antigravity {
         }
     }
 
+    fn complete(&self, mut info: AgentInfo) -> AgentInfo {
+        info.capabilities.list_sessions |= self.roots.iter().any(|path| path.is_dir());
+        info.default_mode = self.roots.last().and_then(|root| tool_permission(root));
+        info
+    }
+
     /// Whether CLI sessions the agent did not list can be continued. Before the agent has started
     /// in this process, being installed is the best guess, so a scan that never asked it (or a
     /// listing that came back empty) does not turn every session read-only; `attach` corrects a
@@ -179,6 +186,21 @@ impl Antigravity {
         self.acp
             .can_resume()
             .unwrap_or_else(|| self.acp.snapshot().is_some_and(|info| info.installed))
+    }
+}
+
+/// The agent's `default` mode asks whatever `toolPermission` in its settings says; without that
+/// entry it asks for review. Settings that cannot be read say nothing.
+fn tool_permission(root: &Path) -> Option<String> {
+    let text = match std::fs::read(root.join("settings.json")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => b"{}".to_vec(),
+        Err(_) => return None,
+    };
+    let settings: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    match settings.get("toolPermission") {
+        None => Some("request-review".into()),
+        Some(value) => value.as_str().map(str::to_owned),
     }
 }
 
@@ -202,17 +224,15 @@ impl Agent for Antigravity {
     }
 
     fn snapshot(&self) -> Option<AgentInfo> {
-        let mut info = self.acp.snapshot()?;
-        info.capabilities.list_sessions |= self.roots.iter().any(|path| path.is_dir());
-        Some(info)
+        self.acp.snapshot().map(|info| self.complete(info))
     }
 
     async fn version(&self) -> Option<String> {
         self.acp.version().await
     }
 
-    async fn rate_limits(&self) -> Option<(Vec<verre_proto::RateLimit>, i64)> {
-        self.acp.rate_limits().await
+    async fn rate_limits(&self, max_age: Duration) -> Option<(Vec<verre_proto::RateLimit>, i64)> {
+        self.acp.rate_limits(max_age).await
     }
 
     fn lists_model_efforts(&self) -> bool {
@@ -224,9 +244,7 @@ impl Agent for Antigravity {
     }
 
     async fn info(&self) -> AgentInfo {
-        let mut info = self.acp.info().await;
-        info.capabilities.list_sessions |= self.roots.iter().any(|path| path.is_dir());
-        info
+        self.complete(self.acp.info().await)
     }
 
     async fn authenticate(&self, method_id: &str) -> Result<AuthenticateResult> {
@@ -321,6 +339,20 @@ impl Agent for Antigravity {
         self.acp.fork(native_id, cwd, turn_id, sink).await
     }
 
+    fn records_steps(&self) -> bool {
+        true
+    }
+
+    fn recorded_step(&self, native_id: &str, call_id: &str) -> Option<ToolCall> {
+        Store::open(self.roots.last()?).tool_call(native_id, call_id)
+    }
+
+    fn open_elsewhere(&self, native_id: &str) -> bool {
+        self.roots
+            .last()
+            .is_some_and(|root| super::presence::open_in_terminal(root, native_id))
+    }
+
     async fn delete(&self, native_id: &str, cwd: Option<&Path>) -> Result<()> {
         self.acp.delete(native_id, cwd).await?;
         self.forget_cached(native_id);
@@ -360,6 +392,25 @@ mod tests {
         let installed = adapter(std::env::current_exe().unwrap());
         assert_eq!(installed.acp.can_resume(), None);
         assert!(installed.disk_resumable());
+    }
+
+    #[test]
+    fn the_default_mode_is_what_the_settings_say() {
+        let root = tempfile::tempdir().unwrap();
+        let mode = |settings: &str| {
+            std::fs::write(root.path().join("settings.json"), settings).unwrap();
+            tool_permission(root.path())
+        };
+        assert_eq!(
+            tool_permission(root.path()).as_deref(),
+            Some("request-review")
+        );
+        assert_eq!(
+            mode(r#"{"toolPermission":"always-proceed"}"#).as_deref(),
+            Some("always-proceed")
+        );
+        assert_eq!(mode("{}").as_deref(), Some("request-review"));
+        assert_eq!(mode("{ broken"), None);
     }
 
     #[test]

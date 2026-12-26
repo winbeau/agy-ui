@@ -1857,12 +1857,15 @@ async fn native_quota_command() {
         .insert("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "false".into());
     let plain = AcpAgent::new("plain", "Plain ACP", spec.clone());
     assert!(plain.info().await.rate_limits.is_empty());
-    assert!(plain.rate_limits().await.is_none());
+    assert!(plain.rate_limits(Duration::ZERO).await.is_none());
     plain.shutdown().await;
 
     let agent = AcpAgent::new("quota", "Quota ACP", spec).with_quota(QuotaCommand::ANTIGRAVITY);
     assert!(agent.info().await.rate_limits.is_empty());
-    let (limits, observed_at) = agent.rate_limits().await.expect("quota command limits");
+    let (limits, observed_at) = agent
+        .rate_limits(Duration::ZERO)
+        .await
+        .expect("quota command limits");
     let labels: Vec<_> = limits
         .iter()
         .map(|limit| (limit.label.as_str(), limit.used_percent.round() as i64))
@@ -1873,22 +1876,11 @@ async fn native_quota_command() {
     assert_eq!(info.rate_limits, limits);
     assert_eq!(info.rate_limits_updated_at, Some(observed_at));
 
-    let (sink, mut events) = mpsc::unbounded_channel();
-    let session = agent.start(request(vec![text("hi")]), sink).await.unwrap();
-    until_end(&mut events).await;
-    let usage = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if let SessionEvent::Usage(usage) = events.recv().await.unwrap() {
-                if !usage.rate_limits.is_empty() {
-                    return usage;
-                }
-            }
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(usage.rate_limits, info.rate_limits);
-    session.detach().await;
+    // A reading is reused only for as long as the caller accepts.
+    let same = agent.rate_limits(Duration::from_secs(60)).await.unwrap();
+    assert_eq!(same.1, observed_at);
+    let again = agent.rate_limits(Duration::ZERO).await.unwrap();
+    assert!(again.1 > observed_at);
     agent.shutdown().await;
 }
 

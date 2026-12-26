@@ -149,19 +149,109 @@ fn fallback_title(name: &str, input: Option<&Value>) -> String {
     }
 }
 
+/// The title agy gives a step: a verb with what it was done to, or a sentence of its own.
 fn render_title(render: Msg<'_>) -> Option<String> {
-    let verb = render.text(5)?;
-    let chip = render.msgs(9).find_map(|c| {
-        c.text(1)
-            .map(clip)
-            .or_else(|| c.msg(2).and_then(|f| f.text(1)).map(file_name))
-            .or_else(|| c.msg(4).and_then(|f| f.text(1)).map(file_name))
-            .or_else(|| c.msg(5).and_then(|s| s.text(2)).map(clip))
-    });
-    Some(match chip {
-        Some(c) if !c.is_empty() => format!("{verb} {c}"),
-        _ => verb.to_owned(),
-    })
+    let title = render.text(1).map(clip);
+    let Some(verb) = render.text(5) else {
+        return title;
+    };
+    let mut parts: Vec<String> = render
+        .msgs(9)
+        .filter_map(|part| {
+            part.text(1)
+                .map(str::to_owned)
+                .or_else(|| part.msg(2).and_then(|f| f.text(1)).map(file_name))
+                .or_else(|| part.msg(4).and_then(|f| f.text(1)).map(file_name))
+                .or_else(|| part.msg(5).and_then(|s| s.text(2)).map(str::to_owned))
+        })
+        .chain(title)
+        .collect();
+    // An edit names its file twice: once to open it, once with the size of the change.
+    parts.dedup();
+    Some(clip(format!("{verb} {}", parts.join(" ")).trim_end()))
+}
+
+/// What agy shows below the title: Markdown, and the agents a step was about.
+fn render_body(render: Msg<'_>, brief: Option<&str>) -> Option<String> {
+    let mut agents = 0;
+    let mut parts: Vec<String> = render
+        .msgs(10)
+        .filter_map(|block| {
+            if let Some(agent) = block.msg(4) {
+                agents += 1;
+                let name = agent.text(2)?;
+                return Some(match agent.text(3) {
+                    Some(detail) => format!("- **{name}** · {detail}"),
+                    None => format!("- **{name}**"),
+                });
+            }
+            block.text(1).map(str::to_owned)
+        })
+        .collect();
+    if agents > 1 && agents == parts.len() {
+        return Some(parts.join("\n"));
+    }
+    if parts.is_empty() {
+        parts.extend(render.text(2).map(checklist));
+    }
+    parts.extend(brief.map(str::to_owned));
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// agy marks steps under way as `[>]`, skipped ones as `[-]` and failed ones as `[!]`.
+fn checklist(markdown: &str) -> String {
+    let line = |line: &str| {
+        for (mark, open, close) in [
+            ("- [>] ", "- [ ] **", "**"),
+            ("- [-] ", "- [x] ~~", "~~"),
+            ("- [!] ", "- [ ] ~~", "~~"),
+        ] {
+            if let Some(title) = line.strip_prefix(mark) {
+                return format!("{open}{}{close}", title.trim());
+            }
+        }
+        line.to_owned()
+    };
+    markdown.lines().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// The questions agy put to the user, with the chosen answers ticked.
+fn questions(body: Msg<'_>) -> Option<(String, String)> {
+    let asked = body.path(&[2, 22]).or_else(|| body.path(&[1, 22]))?;
+    let mut first = None;
+    let mut out = String::new();
+    for question in asked.msgs(1) {
+        let text = question.text(1).unwrap_or_default();
+        first.get_or_insert_with(|| clip(text));
+        out.push_str(&format!("**{text}**\n\n"));
+        let chosen: Vec<&str> = question
+            .text(4)
+            .into_iter()
+            .flat_map(|ids| ids.split(','))
+            .map(str::trim)
+            .collect();
+        for option in question.msgs(2) {
+            let tick = if option.text(1).is_some_and(|id| chosen.contains(&id)) {
+                'x'
+            } else {
+                ' '
+            };
+            out.push_str(&format!(
+                "- [{tick}] {}\n",
+                option.text(2).unwrap_or_default()
+            ));
+        }
+        out.push('\n');
+    }
+    Some((first?, out.trim_end().to_owned()))
+}
+
+/// Results that are data for the model rather than text for a person.
+fn data(text: &str) -> Option<Value> {
+    text.trim_start()
+        .starts_with(['{', '['])
+        .then(|| serde_json::from_str(text).ok())
+        .flatten()
 }
 
 fn image(
@@ -329,7 +419,16 @@ impl Builder {
             STEP_PLANNER => self.planner(idx, ts, status, p.msg(20).unwrap_or(Msg(&[])), meta),
             STEP_TOOL => {
                 self.turn_end = None;
-                return self.tool(idx, ts, status, meta, p.msg(140), error);
+                self.tool(idx, ts, status, meta, p.msg(140), error);
+                if let Some((title, text)) = p.msg(147).and_then(questions) {
+                    if let Some(ItemKind::ToolCall(tool)) =
+                        self.items.last_mut().map(|item| &mut item.kind)
+                    {
+                        tool.title = title;
+                        tool.content = vec![ToolContent::Markdown { text }];
+                    }
+                }
+                return;
             }
             STEP_SYSTEM_MESSAGE => self.system_message(idx, ts, p.msg(114).unwrap_or(Msg(&[]))),
             STEP_EPHEMERAL => {
@@ -352,7 +451,7 @@ impl Builder {
                     ts,
                     NoticeLevel::Info,
                     "Context compacted".into(),
-                    summary.map(|s| json!({ "summary": s })),
+                    summary.map(|s| json!(s)),
                 );
             }
             _ => self.unknown(idx, ts, step_type, status, p),
@@ -481,7 +580,7 @@ impl Builder {
 
     fn system_message(&mut self, idx: i64, ts: Option<i64>, m: Msg<'_>) {
         let kind = m.text(3).unwrap_or("");
-        let title = m.path(&[2]).and_then(|r| r.text(1));
+        let title = m.msg(2).and_then(render_title);
         let body = m
             .path(&[2, 10])
             .and_then(|b| b.text(1))
@@ -497,11 +596,17 @@ impl Builder {
                 return;
             }
         }
+        // Reminders and wake-ups for the model, which agy does not show either.
+        if m.msg(2).and_then(|render| render.uint(4)) == Some(1) {
+            return;
+        }
+        if title.is_none() && kind.is_empty() && body.is_none() {
+            return;
+        }
         let text = title
-            .map(str::to_owned)
             .or_else(|| (!kind.is_empty()).then(|| kind.replace('_', " ")))
             .unwrap_or_else(|| "System message".into());
-        let detail = body.map(|b| json!({ "kind": kind, "text": b }));
+        let detail = body.map(|b| json!(b));
         self.notice(format!("step-{idx}"), ts, NoticeLevel::Info, text, detail);
     }
 
@@ -570,6 +675,12 @@ impl Builder {
         let mut text_used = false;
 
         match name.as_str() {
+            "post_message" if render.0.is_empty() => {
+                if let Some(text) = arg(input, "text") {
+                    tool.content
+                        .push(ToolContent::Markdown { text: text.into() });
+                }
+            }
             "run_command" => {
                 let term = render.path(&[10, 3]);
                 let command = term
@@ -684,7 +795,7 @@ impl Builder {
                         out.push_str("\n\n");
                         out.push_str(&sources.join("\n"));
                     }
-                    tool.content.push(ToolContent::Text { text: out });
+                    tool.content.push(ToolContent::Markdown { text: out });
                     text_used = true;
                 }
             }
@@ -694,6 +805,11 @@ impl Builder {
                         serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_owned())),
                     );
                 }
+            }
+            "swarm" if render.text(5) == Some("Spawned") => {
+                let spawned = render.msgs(10).find_map(|block| block.msg(4)?.text(1));
+                tool.child_thread_ids
+                    .extend(spawned.map(|id| format!("antigravity:{id}")));
             }
             "invoke_subagent" => {
                 let child = typed.path(&[2]).and_then(|c| c.text(1)).or_else(|| {
@@ -709,14 +825,27 @@ impl Builder {
             _ => {}
         }
 
-        if !text_used {
-            if let Some(md) = render.path(&[10]).and_then(|b| b.text(1)) {
-                tool.content.push(ToolContent::Text {
-                    text: md.to_owned(),
-                });
-            } else if let Some(text) = text {
-                if tool.kind != ToolKind::Execute {
-                    tool.content.push(ToolContent::Text { text });
+        let brief = match name.as_str() {
+            "invoke_subagent" => arg(input, "Prompt"),
+            "swarm" => arg(input, "brief"),
+            _ => None,
+        };
+        if tool.kind != ToolKind::Execute {
+            if let Some(text) = render_body(render, brief) {
+                tool.content.push(ToolContent::Markdown { text });
+            } else if let Some(text) = text.filter(|_| {
+                let told = match name.as_str() {
+                    "swarm_wait" | "read_board" => true,
+                    "edit_file" | "write_file" => !tool.content.is_empty(),
+                    _ => !tool.child_thread_ids.is_empty(),
+                };
+                !text_used && (error.is_some() || !told)
+            }) {
+                match data(&text) {
+                    Some(value) => {
+                        tool.output.get_or_insert(value);
+                    }
+                    None => tool.content.push(ToolContent::Text { text }),
                 }
             }
         }
@@ -762,6 +891,7 @@ impl Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire::enc::Enc;
 
     #[test]
     fn desktop_footer_uses_native_done_transition_and_leaves_active_tail_open() {
@@ -815,5 +945,182 @@ mod tests {
             "body\nmore"
         );
         assert_eq!(result_text("plain"), "plain");
+    }
+
+    /// A tool step the way agy stores it: the call, and a result with what agy shows for it.
+    fn step(name: &str, args: &str, text: &str, render: Enc) -> ToolCall {
+        let call = Enc::new().str(1, "c1").str(2, name).str(3, args);
+        let result = Enc::new().str(1, text).msg(3, render);
+        let payload = Enc::new()
+            .msg(5, Enc::new().msg(4, call))
+            .msg(140, Enc::new().msg(2, result));
+        let mut builder = Builder::default();
+        builder.step(1, STEP_TOOL, 3, &payload.0, None);
+        match builder.finish().pop().unwrap().kind {
+            ItemKind::ToolCall(tool) => tool,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn shown(verb: &str, part: &str) -> Enc {
+        Enc::new().str(5, verb).msg(9, Enc::new().str(1, part))
+    }
+
+    fn markdown(tool: &ToolCall) -> &str {
+        match &tool.content[..] {
+            [ToolContent::Markdown { text }] => text,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn board_steps_show_the_posts() {
+        let post = step(
+            "post_message",
+            r#"{"text":"@all hi"}"#,
+            r#"{"status":"posted","seq":9}"#,
+            shown("Posted", "#9 to board").msg(10, Enc::new().str(1, "> @all hi")),
+        );
+        assert_eq!(post.title, "Posted #9 to board");
+        assert_eq!(markdown(&post), "> @all hi");
+        assert_eq!(post.output, None);
+
+        let nothing = step(
+            "read_board",
+            r#"{"since":8}"#,
+            r#"{"messages":[]}"#,
+            shown("Read", "0 messages from board"),
+        );
+        assert!(nothing.content.is_empty() && nothing.output.is_none());
+
+        let wait = step(
+            "swarm_wait",
+            "{}",
+            "Waiting for any message posted after #4.",
+            shown("Waiting", "for board messages after #4"),
+        );
+        assert!(wait.content.is_empty());
+
+        // Refused before agy could show anything: the post itself is what there is to read.
+        let refused = step("post_message", r#"{"text":"@all hi"}"#, "", Enc::new());
+        assert_eq!(markdown(&refused), "@all hi");
+    }
+
+    #[test]
+    fn agent_steps_name_the_agents_and_their_brief() {
+        let agent = |id: &str, name: &str| {
+            let card = Enc::new().str(1, id).str(2, name).str(3, "Gemini");
+            Enc::new().msg(4, card)
+        };
+        let spawned = step(
+            "swarm",
+            r#"{"action":"add","name":"ui","brief":"Build it."}"#,
+            r#"{"status":"added"}"#,
+            shown("Spawned", "worker @ui").msg(10, agent("child", "ui")),
+        );
+        assert_eq!(spawned.child_thread_ids, ["antigravity:child"]);
+        assert_eq!(markdown(&spawned), "- **ui** · Gemini\n\nBuild it.");
+
+        let listed = step(
+            "manage_subagents",
+            r#"{"Action":"list"}"#,
+            r#"You have 2 active subagent(s): [{"role":"ui"}]"#,
+            shown("Found", "2 subagents")
+                .msg(10, agent("a", "ui"))
+                .msg(10, agent("b", "core")),
+        );
+        assert_eq!(markdown(&listed), "- **ui** · Gemini\n- **core** · Gemini");
+        assert!(listed.child_thread_ids.is_empty());
+    }
+
+    #[test]
+    fn plans_questions_and_edits_read_as_agy_shows_them() {
+        let plan = step(
+            "update_steps",
+            "{}",
+            "OK",
+            Enc::new()
+                .str(1, "Verify")
+                .str(2, "- [x] Build\n- [>] Verify\n- [-] Skip\n- [ ] Ship")
+                .uint(4, 1),
+        );
+        assert_eq!(plan.title, "Verify");
+        assert_eq!(
+            markdown(&plan),
+            "- [x] Build\n- [ ] **Verify**\n- [x] ~~Skip~~\n- [ ] Ship"
+        );
+
+        let edit = step(
+            "edit_file",
+            "",
+            "",
+            Enc::new()
+                .str(5, "Edited")
+                .msg(9, Enc::new().msg(2, Enc::new().str(1, "file:///w/a.rs")))
+                .msg(
+                    9,
+                    Enc::new().msg(
+                        4,
+                        Enc::new()
+                            .str(1, "file:///w/a.rs")
+                            .msg(2, Enc::new().uint(1, 10).uint(2, 9)),
+                    ),
+                ),
+        );
+        assert_eq!(edit.title, "Edited a.rs");
+        assert_eq!(
+            edit.content,
+            [ToolContent::Text {
+                text: "+10 -9".into()
+            }]
+        );
+
+        let option = |id: &str, text: &str| Enc::new().str(1, id).str(2, text);
+        let question = Enc::new()
+            .str(1, "Which layout?")
+            .msg(2, option("1", "Full"))
+            .msg(2, option("2", "Compact"))
+            .str(4, "2");
+        let body = Enc::new().msg(2, Enc::new().msg(22, Enc::new().msg(1, question)));
+        let models = step("list_models", "{}", r#"["a","b"]"#, Enc::new());
+        assert_eq!(models.output, Some(json!(["a", "b"])));
+
+        let (title, text) = questions(Msg(&body.0)).unwrap();
+        assert_eq!(title, "Which layout?");
+        assert_eq!(text, "**Which layout?**\n\n- [ ] Full\n- [x] Compact");
+    }
+
+    #[test]
+    fn messages_agy_hides_are_left_out() {
+        let message = |render: Enc| {
+            let message = Enc::new().msg(2, render).msg(4, Enc::new().str(4, "text"));
+            let mut builder = Builder::default();
+            builder.start_turn(1, None);
+            builder.step(
+                2,
+                STEP_SYSTEM_MESSAGE,
+                3,
+                &Enc::new().msg(114, message).0,
+                None,
+            );
+            let text = |item: ItemDraft| match item.kind {
+                ItemKind::Notice { text, .. } => text,
+                other => panic!("{other:?}"),
+            };
+            builder.finish().into_iter().map(text).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            message(Enc::new().str(1, "Watcher finished")),
+            ["Watcher finished"]
+        );
+        assert_eq!(
+            message(shown("Resumed", "wait — new board message (#7)")),
+            ["Resumed wait — new board message (#7)"]
+        );
+        assert!(message(Enc::new().str(1, "System Message").uint(4, 1)).is_empty());
+
+        let mut builder = Builder::default();
+        builder.step(1, STEP_SYSTEM_MESSAGE, 3, &Enc::new().uint(4, 3).0, None);
+        assert!(builder.finish().is_empty());
     }
 }

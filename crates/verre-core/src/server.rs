@@ -173,6 +173,7 @@ impl Server {
         let history = tokio::spawn(core.clone().history_worker());
         let sessions = tokio::spawn(core.clone().session_worker());
         let rate_limits = tokio::spawn(core.clone().rate_limits_worker());
+        let limits = tokio::spawn(core.clone().limits_worker());
         let push = tokio::spawn(core.clone().push_worker());
         let updates = tokio::spawn(core.clone().update_worker());
         let serve_watch = tokio::spawn({
@@ -201,11 +202,13 @@ impl Server {
         history.abort();
         sessions.abort();
         rate_limits.abort();
+        limits.abort();
         push.abort();
         updates.abort();
         let _ = history.await;
         let _ = sessions.await;
         let _ = rate_limits.await;
+        let _ = limits.await;
         let _ = push.await;
         let _ = updates.await;
         if tokio::time::timeout(Duration::from_secs(5), core.shutdown())
@@ -378,6 +381,7 @@ fn is_recoverable_by_resync(event: &verre_proto::rpc::ServerEvent) -> bool {
         event,
         ServerEvent::AppResync {}
             | ServerEvent::Thread { .. }
+            | ServerEvent::ThreadSide { .. }
             | ServerEvent::ThreadCompleted { .. }
             | ServerEvent::ThreadsUpserted { .. }
             | ServerEvent::ThreadsRemoved { .. }

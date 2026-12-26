@@ -2534,6 +2534,7 @@ mod tests {
                 resets_at: None,
                 detail: None,
             }],
+            now(),
         );
         let initial = core.agents(false).await;
         assert_eq!(initial[0].rate_limits[0].used_percent, 40.0);
@@ -2590,6 +2591,7 @@ mod tests {
                 resets_at: None,
                 detail: None,
             }],
+            now(),
         );
         let during_override = core.agents(false).await;
         assert_eq!(during_override[0].rate_limits[0].used_percent, 8.5);
@@ -2626,6 +2628,18 @@ mod tests {
                 resets_at: None,
                 detail: None,
             }],
+            now(),
+        );
+        // A reading taken earlier but delivered later must not win.
+        core.record_agent_rate_limits(
+            "codex",
+            vec![RateLimit {
+                label: "codex (5h)".into(),
+                used_percent: 10.0,
+                resets_at: None,
+                detail: None,
+            }],
+            now() - 60_000,
         );
         let mut events = core.events.subscribe();
         let before_refresh = core.agent_info("codex").await.unwrap();

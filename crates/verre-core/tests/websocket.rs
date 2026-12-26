@@ -187,6 +187,8 @@ async fn browser_fixture(path: &Path, cwd: &Path) {
         option_reads: Default::default(),
         items: Default::default(),
         rolled_back: Default::default(),
+        open_elsewhere: Default::default(),
+        ended_side_chats: Default::default(),
     });
     let authenticated = fake.authenticated.clone();
     let home = Home::open(path.join(".agy-ui"), path.to_owned()).unwrap();
@@ -280,6 +282,8 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         option_reads: Default::default(),
         items: Default::default(),
         rolled_back: Default::default(),
+        open_elsewhere: Default::default(),
+        ended_side_chats: Default::default(),
     });
     let home = Home::discover().unwrap();
     assert_eq!(home.root(), path.join(".agy-ui"));
@@ -1185,15 +1189,28 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     assert_eq!(attached["items"], dormant["items"]);
     assert_eq!(attached["options"], dormant["options"]);
     assert_eq!(fake.attaches.load(Ordering::Relaxed), 1);
+    fake.open_elsewhere.store(true, Ordering::Relaxed);
+    let held = first
+        .send_request(
+            "threads.send",
+            json!({"threadId": id, "content": [{"type": "text", "text": "Held back"}]}),
+        )
+        .await;
+    assert_eq!(
+        first.recv_response(held).await["error"]["code"],
+        "open_elsewhere"
+    );
+    assert_eq!(fake.prompts.lock().unwrap().len(), prompts);
     first
         .call(
             "threads.send",
-            json!({"threadId": id, "content": [{"type": "text", "text": "Resumed"}]}),
+            json!({"threadId": id, "content": [{"type": "text", "text": "Resumed"}], "force": true}),
         )
         .await;
     second
         .until_event(id, |event| event["item"]["content"][0]["text"] == "Resumed")
         .await;
+    fake.open_elsewhere.store(false, Ordering::Relaxed);
     first.call("agents.list", json!({})).await;
     assert!(first
         .events
@@ -1222,6 +1239,7 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     second
         .until_event(id, |event| event["answers"] == json!([]))
         .await;
+    exercise_side_chats(&mut first, &mut second, id, &fake).await;
     assert_eq!(resumed["options"][0]["currentValue"], "updated");
     assert_eq!(fake.detaches.load(Ordering::Relaxed), 1);
     let resumed_items = resumed["items"].as_array().unwrap();
@@ -1601,6 +1619,19 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
     paired.call("app.hello", hello()).await;
     drop(paired);
 
+    first
+        .call(
+            "threads.update",
+            json!({"threadId": "fake:history", "archived": false}),
+        )
+        .await;
+    for side in [
+        json!({"threadId": "fake:history", "question": "One?", "chat": "h"}),
+        json!({"threadId": "fake:history", "question": "Old?"}),
+    ] {
+        first.call("threads.sideQuestion", side).await;
+    }
+
     stop.send(()).unwrap();
     serving.await.unwrap().unwrap();
     assert!(std::net::TcpStream::connect(&marker).is_err());
@@ -1646,6 +1677,32 @@ async fn exercise(path: &Path, cwd: &Path, fake_bin: &Path, marker_port: u16) {
         revoked_before_restart.request("app.hello", hello()).await["error"]["code"],
         "unauthorized"
     );
+    // Side chats outlive the app: they are listed again, go on where they were and can be deleted.
+    let sides = resumed
+        .call("threads.open", json!({"threadId": "fake:history"}))
+        .await["sideAnswers"]
+        .clone();
+    assert_eq!(asked_in(&sides), [("One?", "h"), ("Old?", "")]);
+    let old = sides[1]["id"].as_str().unwrap();
+    for (chat, answer) in [
+        ("h", "Side answer: Then? after [\"One?\"]"),
+        (old, "Side answer: Then? after [\"Old?\"]"),
+    ] {
+        let side = json!({"threadId": "fake:history", "question": "Then?", "chat": chat});
+        let answered = resumed.call("threads.sideQuestion", side).await;
+        assert_eq!(answered["answer"], answer);
+    }
+    resumed
+        .call(
+            "threads.clearSideAnswers",
+            json!({"threadId": "fake:history", "chat": old}),
+        )
+        .await;
+    let left = resumed
+        .call("threads.open", json!({"threadId": "fake:history"}))
+        .await["sideAnswers"]
+        .clone();
+    assert_eq!(asked_in(&left), [("One?", "h"), ("Then?", "h")]);
     let prompt_count = fake.prompts.lock().unwrap().len();
     assert_eq!(
         resumed.request("threads.start", recovery).await["error"]["code"],
@@ -1772,7 +1829,10 @@ impl Client {
             if frame["id"] == id {
                 return frame;
             }
-            assert!(frame["event"].is_string(), "{frame}");
+            assert!(
+                frame["event"].is_string() || frame["id"].is_u64(),
+                "{frame}"
+            );
             self.events.push_back(frame);
         }
     }
@@ -1832,6 +1892,127 @@ impl Client {
             }
         }
     }
+}
+
+fn asked_in(sides: &Value) -> Vec<(&str, &str)> {
+    sides
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|side| {
+            (
+                side["question"].as_str().unwrap(),
+                side["chat"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// `first` asks without having the thread open, and `second` follows it.
+async fn exercise_side_chats(first: &mut Client, second: &mut Client, id: &str, fake: &Fake) {
+    let ask =
+        |question: &str, chat: &str| json!({"threadId": id, "question": question, "chat": chat});
+    let answered = first.call("threads.sideQuestion", ask("One?", "a")).await;
+    assert_eq!(answered["answer"], "Side answer: One? after []");
+    assert_eq!(answered["chat"], "a");
+    let progress = second
+        .take_event(|frame| frame["event"] == "thread.side")
+        .await;
+    assert_eq!(
+        progress["data"],
+        json!({"threadId": id, "chat": "a", "answer": "Side", "step": null})
+    );
+    assert!(first
+        .events
+        .iter()
+        .all(|frame| frame["event"] != "thread.side"));
+    // Each side chat goes on from its own questions only.
+    for (question, chat, answer) in [
+        ("Two?", "a", "Side answer: Two? after [\"One?\"]"),
+        ("Other?", "b", "Side answer: Other? after []"),
+    ] {
+        assert_eq!(
+            first
+                .call("threads.sideQuestion", ask(question, chat))
+                .await["answer"],
+            answer
+        );
+    }
+
+    let waiting = first
+        .send_request("threads.sideQuestion", ask("Wait?", "b"))
+        .await;
+    second
+        .take_event(|frame| frame["event"] == "thread.side" && frame["data"]["chat"] == "b")
+        .await;
+    let busy = first
+        .request("threads.sideQuestion", ask("Too soon?", "b"))
+        .await;
+    assert_eq!(busy["error"]["code"], "busy");
+    first
+        .call(
+            "threads.stopSideQuestion",
+            json!({"threadId": id, "chat": "b"}),
+        )
+        .await;
+    assert_eq!(
+        take_response(first, waiting).await["error"]["code"],
+        "cancelled"
+    );
+    let kept = first.call("threads.open", json!({"threadId": id})).await["sideAnswers"].clone();
+    assert_eq!(
+        asked_in(&kept),
+        [("One?", "a"), ("Two?", "a"), ("Other?", "b")]
+    );
+    assert!(fake
+        .ended_side_chats
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|chat| chat != "b"));
+
+    // Deleting a chat takes the question that still runs in it along, and leaves the others.
+    let waiting = first
+        .send_request("threads.sideQuestion", ask("Wait?", "b"))
+        .await;
+    first
+        .take_event(|frame| frame["event"] == "thread.side" && frame["data"]["chat"] == "b")
+        .await;
+    first
+        .call(
+            "threads.clearSideAnswers",
+            json!({"threadId": id, "chat": "b"}),
+        )
+        .await;
+    assert_eq!(
+        take_response(first, waiting).await["error"]["code"],
+        "cancelled"
+    );
+    assert!(fake
+        .ended_side_chats
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|chat| chat == "b"));
+
+    first
+        .call(
+            "threads.sideQuestion",
+            json!({"threadId": id, "question": "Old?"}),
+        )
+        .await;
+    let left = first.call("threads.open", json!({"threadId": id})).await["sideAnswers"].clone();
+    assert_eq!(
+        asked_in(&left),
+        [("One?", "a"), ("Two?", "a"), ("Old?", "")]
+    );
+    first.call("threads.close", json!({"threadId": id})).await;
+    first.events.clear();
+}
+
+/// A response that may have come in while another one was awaited.
+async fn take_response(client: &mut Client, id: u64) -> Value {
+    client.take_event(|frame| frame["id"] == id).await
 }
 
 async fn exercise_attachments(

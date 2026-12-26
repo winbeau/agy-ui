@@ -684,6 +684,13 @@ fn reads_every_step_kind() {
         ItemKind::ToolCall(t) => t,
         other => panic!("{other:?}"),
     };
+    for (index, call) in [(3, "call_1"), (6, "call_4")] {
+        assert_eq!(
+            Store::open(&root).tool_call("eeee-5", call).as_ref(),
+            Some(tool(index))
+        );
+    }
+    assert_eq!(Store::open(&root).tool_call("eeee-5", "call_9"), None);
     let run = tool(3);
     assert_eq!(
         items[3].ts,
@@ -744,9 +751,11 @@ fn reads_every_step_kind() {
         matches!(&items[8].kind, ItemKind::Notice { level: NoticeLevel::Info, text, .. } if text == "please continue")
     );
     assert!(
-        matches!(&items[9].kind, ItemKind::Notice { text, detail: Some(_), .. } if text == "Context compacted")
+        matches!(&items[9].kind, ItemKind::Notice { text, detail: Some(detail), .. } if text == "Context compacted" && detail == "summary text")
     );
-    assert!(matches!(&items[10].kind, ItemKind::Notice { text, .. } if text == "Task finished"));
+    assert!(
+        matches!(&items[10].kind, ItemKind::Notice { text, detail: Some(detail), .. } if text == "Task finished" && detail == "output")
+    );
     let unknown = tool(11);
     assert_eq!(
         unknown.name.as_deref(),

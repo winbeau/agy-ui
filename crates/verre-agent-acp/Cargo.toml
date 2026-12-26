@@ -12,16 +12,21 @@ humantime = "2"
 percent-encoding = "2.3"
 rusqlite = { version = "0.43", default-features = false }
 serde_json.workspace = true
-tokio = { version = "1", features = ["process", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "process", "rt", "sync", "time"] }
 verre-agent-api = { path = "../verre-agent-api" }
 verre-proto = { path = "../verre-proto" }
 verre-store-sqlite = { path = "../verre-store-sqlite" }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["macros"] }
+tokio = { version = "1", features = ["test-util"] }
 
 [[test]]
 name = "fake_acp"
 path = "tests/fake_acp.rs"
+harness = false
+
+[[test]]
+name = "side_chat"
+path = "tests/side_chat.rs"
 harness = false

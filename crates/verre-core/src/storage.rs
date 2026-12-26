@@ -2144,6 +2144,9 @@ mod tests {
         assert!(linked().is_empty());
     }
 
+    /// Calls are only matched by folders that are absolute on the system the tests run on.
+    const CWD: &str = if cfg!(windows) { r"C:\w" } else { "/w" };
+
     fn started(native: &str, source: ThreadSource, created: i64) -> ThreadSummary {
         crate::service::summary(
             "codex",
@@ -2151,7 +2154,7 @@ mod tests {
                 native_id: native.into(),
                 title: native.into(),
                 preview: None,
-                cwd: Some("/w".into()),
+                cwd: Some(CWD.into()),
                 created_at: Some(created),
                 updated_at: created,
                 source,
@@ -2166,7 +2169,7 @@ mod tests {
 
     fn launched(id: &str, start: i64, targets: &[&str], ids: &[&str]) -> Call {
         serde_json::from_value(serde_json::json!({
-            "id": id, "targets": targets, "ids": ids, "command": "run", "cwd": "/w",
+            "id": id, "targets": targets, "ids": ids, "command": "run", "cwd": CWD,
             "start": start, "end": null, "launch": targets.is_empty()
         }))
         .unwrap()

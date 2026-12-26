@@ -29,6 +29,8 @@ pub(crate) struct Fake {
     pub option_reads: AtomicUsize,
     pub items: Arc<Mutex<Vec<ItemDraft>>>,
     pub rolled_back: AtomicBool,
+    pub open_elsewhere: AtomicBool,
+    pub ended_side_chats: Arc<Mutex<Vec<String>>>,
 }
 
 #[async_trait]
@@ -99,6 +101,7 @@ impl Agent for Fake {
             rate_limits_updated_at: None,
             rate_limits_source: None,
             rate_limits_external: false,
+            default_mode: None,
         }
     }
 
@@ -120,6 +123,10 @@ impl Agent for Fake {
         self.authenticated
             .load(Ordering::Relaxed)
             .then_some(AuthState::Ok)
+    }
+
+    fn open_elsewhere(&self, _: &str) -> bool {
+        self.open_elsewhere.load(Ordering::Relaxed)
     }
 
     fn options_need_session(&self) -> bool {
@@ -381,6 +388,7 @@ impl Fake {
             log: Arc::new(WireLog::default()),
             authenticated: self.authenticated.clone(),
             background: self.background.clone(),
+            ended_side_chats: self.ended_side_chats.clone(),
         }
     }
 }
@@ -394,6 +402,7 @@ struct FakeSession {
     log: Arc<WireLog>,
     authenticated: Arc<AtomicBool>,
     background: Arc<AtomicBool>,
+    ended_side_chats: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeSession {
@@ -564,6 +573,28 @@ impl Session for FakeSession {
     async fn side_question(&self, question: &str, earlier: &[SideAnswer]) -> Result<String> {
         let earlier: Vec<_> = earlier.iter().map(|side| side.question.as_str()).collect();
         Ok(format!("Side answer: {question} after {earlier:?}"))
+    }
+
+    async fn side_chat(
+        &self,
+        chat: &SideChat,
+        question: &str,
+        earlier: &[SideAnswer],
+    ) -> Result<String> {
+        chat.progress.send_replace(SideProgress {
+            answer: "Side".into(),
+            step: None,
+        });
+        if question == "Wait?" {
+            chat.stopped().await;
+            return Err(SideChat::cancelled());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        self.side_question(question, earlier).await
+    }
+
+    async fn end_side_chat(&self, id: &str) {
+        self.ended_side_chats.lock().unwrap().push(id.into());
     }
 
     async fn detach(&self) {

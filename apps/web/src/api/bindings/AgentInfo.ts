@@ -32,4 +32,9 @@ rateLimitsSource?: string,
 /**
  * True when the core chose the external rate-limit feed over the agent's own reading.
  */
-rateLimitsExternal?: boolean, };
+rateLimitsExternal?: boolean, 
+/**
+ * What the user's settings in the agent make of its `default` permission mode, such as
+ * `always-proceed`.
+ */
+defaultMode?: string, };

@@ -42,8 +42,11 @@ pub enum ErrorCode {
     Busy,
     /// Processes started by the thread are still running; retry with `force` to end them.
     BackgroundWork,
+    /// The conversation is also open in another program of the agent; retry with `force` to send
+    /// all the same.
+    OpenElsewhere,
     DeliveryUnknown,
-    /// The user took the message back before it reached the agent.
+    /// The user took the message back before it reached the agent, or stopped a side question.
     Cancelled,
     Internal,
 }
@@ -83,6 +86,18 @@ pub enum ServerEvent {
         #[ts(type = "number")]
         seq: u64,
         event: ThreadEvent,
+    },
+    /// How far the answer to a side question asked with a `chat` has come. Each one replaces the
+    /// one before and nothing replays it, so it has no `seq`. Sent only for threads this
+    /// connection opened.
+    #[serde(rename = "thread.side")]
+    ThreadSide {
+        thread_id: String,
+        chat: String,
+        /// The answer so far; empty while the agent reads or thinks.
+        answer: String,
+        /// The tool call under way, without its input, output and content.
+        step: Option<ToolCall>,
     },
     #[serde(rename = "thread.completed")]
     ThreadCompleted { thread: ThreadSummary },
@@ -331,6 +346,13 @@ pub struct AgentOptionsResult {
 pub struct AgentMentionsParams {
     pub agent_id: String,
     pub cwd: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AgentIdParams {
+    pub agent_id: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -592,6 +614,9 @@ pub struct ThreadSendParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recover_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub force: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -647,17 +672,33 @@ pub struct ThreadRollbackParams {
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
+#[ts(export, optional_fields)]
 pub struct ThreadSideQuestionParams {
     pub thread_id: String,
     pub question: String,
+    /// The client's name for a run of side questions that follow up on each other. With it the
+    /// answer is reported in `thread.side` while it grows, and what the agent read for one question
+    /// can serve the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct ThreadSideQuestionResult {
-    pub answer: String,
+pub struct ThreadStopSideQuestionParams {
+    pub thread_id: String,
+    pub chat: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, optional_fields)]
+pub struct ThreadClearSideAnswersParams {
+    pub thread_id: String,
+    /// Only this side chat; every one of the thread when missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -1914,6 +1955,9 @@ pub struct BackgroundTask {
 pub struct BackgroundTasksResult {
     /// Newest first.
     pub tasks: Vec<BackgroundTask>,
+    /// Threads this one started whose own transcripts say they are still at work.
+    #[serde(default)]
+    pub working_children: Vec<String>,
 }
 
 // --- Terminal ----------------------------------------------------------------------------------

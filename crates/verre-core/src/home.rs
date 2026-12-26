@@ -1175,6 +1175,7 @@ fn wire_logs_keep_the_last_week_within_their_total_and_go_with_their_session() {
     let side = SideAnswer {
         id: "s1".into(),
         ts: 1,
+        chat: Some("tab".into()),
         question: "Why?".into(),
         answer: "Because".into(),
     };
@@ -1182,6 +1183,12 @@ fn wire_logs_keep_the_last_week_within_their_total_and_go_with_their_session() {
         home.write_side_answers(id, std::slice::from_ref(&side))
             .unwrap();
     }
+    fs::write(
+        home.side_path("older"),
+        r#"[{"id":"s0","ts":1,"question":"Why?","answer":"Because"}]"#,
+    )
+    .unwrap();
+    assert_eq!(home.read_side_answers("older")[0].chat(), "s0");
     fs::write(home.side_path("broken"), "{").unwrap();
     assert!(home.read_side_answers("broken").is_empty());
 

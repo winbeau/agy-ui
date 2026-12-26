@@ -4,4 +4,9 @@
  * A side question the agent answered outside the conversation. Verre keeps the newest ones for
  * each thread until the user clears them or the thread goes away.
  */
-export type SideAnswer = { id: string, ts: number, question: string, answer: string, };
+export type SideAnswer = { id: string, ts: number, 
+/**
+ * The run of questions it belongs to. An answer without one is a side chat of its own, named
+ * by the answer's `id`.
+ */
+chat?: string, question: string, answer: string, };

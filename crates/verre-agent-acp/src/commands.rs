@@ -1,8 +1,12 @@
 //! Session management an agent offers only through its own command line, not over ACP. A
 //! preset declares the official command, and Verre runs it exactly as the user would.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
+use tokio::sync::Mutex as AsyncMutex;
 use verre_agent_api::{
     process::{Process, SpawnSpec},
     AgentError, Result, WireLog,
@@ -81,6 +85,57 @@ impl DeleteCommand {
             format!("The agent could not delete the session: {reason}")
         }))
     }
+}
+
+/// Sessions Verre opened for its own use, until they are deleted. All that is left goes when the
+/// agent shuts down.
+#[derive(Default)]
+pub(crate) struct Unused {
+    ids: Mutex<Vec<String>>,
+    deleting: AsyncMutex<()>,
+}
+
+impl Unused {
+    pub fn push(&self, id: String) {
+        self.ids.lock().unwrap().push(id);
+    }
+
+    /// Deletes one of them now, unless that has already happened.
+    pub async fn delete(&self, command: DeleteCommand, spec: &SpawnSpec, id: &str) {
+        let _deleting = self.deleting.lock().await;
+        let taken = {
+            let mut ids = self.ids.lock().unwrap();
+            let at = ids.iter().position(|unused| unused == id);
+            at.map(|at| ids.swap_remove(at))
+        };
+        if let Some(id) = taken {
+            if command.run(spec, std::slice::from_ref(&id)).await.is_err() {
+                self.push(id);
+            }
+        }
+    }
+
+    pub async fn delete_all(&self, command: DeleteCommand, spec: &SpawnSpec) {
+        let _deleting = self.deleting.lock().await;
+        let ids = std::mem::take(&mut *self.ids.lock().unwrap());
+        if command.run(spec, &ids).await.is_ok() {
+            return;
+        }
+        // One session the agent does not know makes it refuse all of them.
+        for id in ids {
+            if command.run(spec, std::slice::from_ref(&id)).await.is_err() {
+                self.push(id);
+            }
+        }
+    }
+}
+
+/// How one agent process gets rid of the sessions it opened for Verre.
+#[derive(Clone)]
+pub(crate) struct DeleteCleanup {
+    pub command: DeleteCommand,
+    pub spec: SpawnSpec,
+    pub unused: Arc<Unused>,
 }
 
 fn unavailable(message: impl Into<String>) -> AgentError {

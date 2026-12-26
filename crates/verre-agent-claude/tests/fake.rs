@@ -389,6 +389,7 @@ async fn test() {
     assert!(unavailable.files_changed.is_empty());
     let earlier = SideAnswer {
         id: "side".into(),
+        chat: None,
         ts: 0,
         question: "What now?".into(),
         answer: "Side answer".into(),

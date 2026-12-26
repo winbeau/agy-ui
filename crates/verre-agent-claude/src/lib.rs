@@ -295,6 +295,7 @@ impl Agent for ClaudeAgent {
             rate_limits_updated_at: None,
             rate_limits_source: None,
             rate_limits_external: false,
+            default_mode: None,
         })
     }
 
@@ -344,6 +345,7 @@ impl Agent for ClaudeAgent {
             rate_limits_updated_at: None,
             rate_limits_source: None,
             rate_limits_external: false,
+            default_mode: None,
         }
     }
 

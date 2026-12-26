@@ -8,9 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 use verre_agent_api::{
-    AgentError, ItemDraft, Result, SendGate, Session, SessionEvent, StartRequest, Transcript,
+    AgentError, ItemDraft, Result, SendGate, Session, SessionEvent, SideChat, SideProgress,
+    StartRequest, Transcript,
 };
 use verre_proto::{rpc::*, *};
 
@@ -80,6 +81,8 @@ type StartingOptions = (String, AgentOptionsResult);
 struct Timeline {
     summary: ThreadSummary,
     awaiting_title_write: bool,
+    /// By call: the title live events give it, and the one its record has.
+    recorded_titles: HashMap<String, (String, String)>,
     session: Option<Arc<dyn Session>>,
     generation: u64,
     last_activity: Instant,
@@ -140,6 +143,8 @@ struct Timeline {
     initial_options: Option<StartingOptions>,
     history_reload_needed: bool,
     side_questions: usize,
+    /// Stops the question being answered in a side chat.
+    side_stops: HashMap<String, watch::Sender<bool>>,
     side_answers: Vec<SideAnswer>,
     /// A live session added items since the timeline was last built from stored history.
     session_items: bool,
@@ -209,6 +214,19 @@ impl Sessions {
             let state = thread.state.lock().unwrap();
             state.summary.agent_id == agent_id && state.session.is_some()
         })
+    }
+
+    /// Whether a turn runs in any session, and whether any session is open.
+    pub(crate) fn in_use(&self) -> (bool, bool) {
+        self.0
+            .lock()
+            .unwrap()
+            .values()
+            .fold((false, false), |(running, open), thread| {
+                let state = thread.state.lock().unwrap();
+                let live = state.session.is_some();
+                (running || (live && state.active()), open || live)
+            })
     }
 
     /// Threads with a question the user has not answered.
@@ -741,6 +759,17 @@ impl Core {
 
 struct SideQuestion<'thread>(&'thread Thread);
 
+struct SideStop<'thread>(&'thread Thread, String);
+
+impl Drop for SideStop<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().side_stops.remove(&self.1);
+    }
+}
+
+/// How often clients hear of a side answer that grows.
+const SIDE_PROGRESS_INTERVAL: Duration = Duration::from_millis(50);
+
 impl Drop for SideQuestion<'_> {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
@@ -1188,8 +1217,21 @@ impl Thread {
                     }
                     continue;
                 }
+                let step = match &event {
+                    SessionEvent::Item(ItemDraft {
+                        kind: ItemKind::ToolCall(tool),
+                        ..
+                    }) => Some((tool.call_id.clone(), tool.status)),
+                    _ => None,
+                };
+                let step = step.filter(|(call_id, status)| {
+                    thread.state.lock().unwrap().tool_status(call_id) != Some(*status)
+                });
                 if thread.core.upgrade().is_none() || !thread.handle(generation, event) {
                     return;
+                }
+                if let Some((call_id, status)) = step {
+                    thread.look_up_step(generation, call_id, status);
                 }
                 if thread.ready_to_send() {
                     let thread = thread.clone();
@@ -1199,6 +1241,44 @@ impl Thread {
             if let Some(thread) = thread.upgrade() {
                 if thread.core.upgrade().is_some() {
                     thread.handle(generation, SessionEvent::Closed { error: None });
+                }
+            }
+        });
+    }
+
+    /// Live events may leave out the result of a call and the title the agent gives it. The
+    /// agent's own record has both a moment later.
+    fn look_up_step(self: &Arc<Self>, generation: u64, call_id: String, status: ToolStatus) {
+        const WAITS: [u64; 4] = [120, 400, 1_200, 3_000];
+        let (agent_id, native_id) = {
+            let summary = &self.state.lock().unwrap().summary;
+            (summary.agent_id.clone(), summary.native_id.clone())
+        };
+        let Ok(agent) = self.core().registry().get(&agent_id) else {
+            return;
+        };
+        if !agent.records_steps() {
+            return;
+        }
+        let settled = |status| !matches!(status, ToolStatus::Pending | ToolStatus::InProgress);
+        let thread = Arc::downgrade(self);
+        tokio::spawn(async move {
+            for wait in WAITS {
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+                let (agent, native_id, call_id) =
+                    (agent.clone(), native_id.clone(), call_id.clone());
+                let recorded =
+                    tokio::task::spawn_blocking(move || agent.recorded_step(&native_id, &call_id))
+                        .await;
+                let Some(thread) = thread.upgrade() else {
+                    return;
+                };
+                if let Ok(Some(mut tool)) = recorded {
+                    if settled(tool.status) || !settled(status) {
+                        tool.status = status;
+                        thread.handle(generation, SessionEvent::ToolRecorded(tool));
+                        return;
+                    }
                 }
             }
         });
@@ -1239,6 +1319,7 @@ impl Thread {
                     }
                 }
                 state.session_items = true;
+                state.keep_recorded_title(&mut draft.kind);
                 if let ItemKind::UserMessage { content } = &draft.kind {
                     if !state.by_id.contains_key(&draft.id) {
                         state.settle_questions(&core, content);
@@ -1286,6 +1367,10 @@ impl Thread {
                 status,
                 exit_code,
             } => state.settle_tool(&call_id, status, exit_code),
+            SessionEvent::ToolRecorded(tool) => {
+                bump_updated = false;
+                state.adopt_record(tool)
+            }
             SessionEvent::Title(title) => {
                 state.awaiting_title_write |= state.summary.title != title;
                 state.summary.title = title;
@@ -1310,10 +1395,12 @@ impl Thread {
                 Some(ThreadEvent::Commands { commands })
             }
             SessionEvent::Usage(usage) => {
-                if !usage.rate_limits.is_empty() {
+                // Token counts repeat the limits of an earlier report, which may be old by now.
+                if usage.rate_limits != state.usage.rate_limits {
                     core.record_agent_rate_limits(
                         &state.summary.agent_id,
                         usage.rate_limits.clone(),
+                        now(),
                     );
                 }
                 state.report_usage(usage);
@@ -1353,6 +1440,11 @@ impl Thread {
             state.emit(&core, ThreadEvent::Usage { usage });
         }
         state.update_live_status(status_before);
+        let working =
+            |status| matches!(status, ThreadStatus::Running | ThreadStatus::AwaitingInput);
+        if working(status_before) && !working(state.status) {
+            core.limits_changed();
+        }
         if before != state.summary {
             if bump_updated {
                 state.changed(&core);
@@ -2236,9 +2328,14 @@ impl Thread {
     }
 
     /// Runs beside the conversation, so it holds no operation lock while the agent answers.
-    pub(crate) async fn side_question(self: &Arc<Self>, question: &str) -> Result<String> {
+    pub(crate) async fn side_question(
+        self: &Arc<Self>,
+        question: &str,
+        chat: Option<String>,
+    ) -> Result<SideAnswer> {
         let core = self.core();
         let agent_id = self.state.lock().unwrap().summary.agent_id.clone();
+        let asked = chat.clone().map(|chat| self.side_stop(chat)).transpose()?;
         let capabilities = core.agent_info(&agent_id).await?.capabilities;
         if !capabilities.side_question {
             return Err(bad_request("Agent does not support side questions"));
@@ -2251,24 +2348,71 @@ impl Thread {
         };
         let _pending = SideQuestion(self);
         let earlier = if capabilities.side_question_history {
-            self.state.lock().unwrap().side_answers.clone()
+            let state = self.state.lock().unwrap();
+            let same_chat = |side: &&SideAnswer| chat.as_deref().is_none_or(|id| side.chat() == id);
+            state
+                .side_answers
+                .iter()
+                .filter(same_chat)
+                .cloned()
+                .collect()
         } else {
             Vec::new()
         };
         let registry = core.registry();
-        let answer = core
-            .user_agent_call_on(&registry, &agent_id, || {
+        let answer = if let Some((SideStop(_, id), stop)) = &asked {
+            let (progress, mut shown) = watch::channel(SideProgress::default());
+            let chat = SideChat {
+                id: id.clone(),
+                context: self.side_context(session.as_ref()),
+                progress,
+                stop: stop.clone(),
+            };
+            if chat.is_stopped() {
+                return Err(SideChat::cancelled());
+            }
+            let thread_id = self.state.lock().unwrap().summary.id.clone();
+            let report = async {
+                while shown.changed().await.is_ok() {
+                    let SideProgress { answer, step } = shown.borrow_and_update().clone();
+                    core.publish(ServerEvent::ThreadSide {
+                        thread_id: thread_id.clone(),
+                        chat: id.clone(),
+                        answer,
+                        step,
+                    });
+                    tokio::time::sleep(SIDE_PROGRESS_INTERVAL).await;
+                }
+                std::future::pending().await
+            };
+            let answering = core.user_agent_call_on(&registry, &agent_id, || {
+                session.side_chat(&chat, question, &earlier)
+            });
+            tokio::select! {
+                answer = answering => answer?,
+                () = report => unreachable!(),
+            }
+        } else {
+            core.user_agent_call_on(&registry, &agent_id, || {
                 session.side_question(question, &earlier)
             })
-            .await?;
-        let id = crate::home::secret(8)?;
+            .await?
+        };
+        let side = SideAnswer {
+            id: crate::home::secret(8)?,
+            ts: now(),
+            chat,
+            question: question.to_owned(),
+            answer,
+        };
+        let mut deleted = false;
         self.change_side_answers(&core, |answers| {
-            answers.push(SideAnswer {
-                id,
-                ts: now(),
-                question: question.to_owned(),
-                answer: answer.clone(),
-            });
+            // Whoever deletes the chat stops its question first, under the lock held here.
+            deleted = asked.as_ref().is_some_and(|(_, stop)| *stop.borrow());
+            if deleted {
+                return;
+            }
+            answers.push(side.clone());
             let mut bytes = 0;
             let kept = answers
                 .iter()
@@ -2281,11 +2425,75 @@ impl Thread {
                 .count();
             answers.drain(..answers.len() - kept.max(1));
         });
-        Ok(answer)
+        if deleted {
+            return Err(SideChat::cancelled());
+        }
+        Ok(side)
     }
 
-    pub(crate) fn clear_side_answers(&self) {
-        self.change_side_answers(&self.core(), Vec::clear);
+    fn side_stop(&self, chat: String) -> Result<(SideStop<'_>, watch::Receiver<bool>)> {
+        let mut state = self.state.lock().unwrap();
+        if state.side_stops.contains_key(&chat) {
+            return Err(AgentError::new(
+                ErrorCode::Busy,
+                "The agent is still answering in this side chat",
+            ));
+        }
+        let (stop, stopped) = watch::channel(false);
+        state.side_stops.insert(chat.clone(), stop);
+        Ok((SideStop(self, chat), stopped))
+    }
+
+    /// Stays the same while one turn runs or none does, and while the options stay as they are.
+    fn side_context(&self, session: &dyn Session) -> String {
+        let options = session
+            .current_options()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|option| (option.id, option.current_value))
+            .collect::<Vec<_>>();
+        let state = self.state.lock().unwrap();
+        let turn = state.items.iter().rev().find(|item| {
+            matches!(
+                item.kind,
+                ItemKind::UserMessage { .. } | ItemKind::TurnEnd { .. }
+            )
+        });
+        format!("{:?} {options:?}", turn.map(|item| &item.id))
+    }
+
+    pub(crate) fn stop_side_question(&self, chat: &str) {
+        if let Some(stop) = self.state.lock().unwrap().side_stops.get(chat) {
+            stop.send_replace(true);
+        }
+    }
+
+    /// Deletes one side chat, or all of them, with whatever still runs or is kept open for it.
+    pub(crate) async fn clear_side_answers(&self, chat: Option<&str>) {
+        let gone = |id: &str| chat.is_none_or(|chat| chat == id);
+        let (session, chats) = {
+            let state = self.state.lock().unwrap();
+            let mut chats: HashSet<_> = state
+                .side_answers
+                .iter()
+                .map(|side| side.chat().to_owned())
+                .filter(|id| gone(id))
+                .chain(chat.map(ToOwned::to_owned))
+                .collect();
+            for (id, stop) in state.side_stops.iter().filter(|(id, _)| gone(id)) {
+                stop.send_replace(true);
+                chats.insert(id.clone());
+            }
+            (state.session.clone(), chats)
+        };
+        self.change_side_answers(&self.core(), |answers| {
+            answers.retain(|side| !gone(side.chat()))
+        });
+        if let Some(session) = session {
+            for id in chats {
+                session.end_side_chat(&id).await;
+            }
+        }
     }
 
     fn change_side_answers(&self, core: &Core, change: impl FnOnce(&mut Vec<SideAnswer>)) {
@@ -2523,6 +2731,66 @@ impl Timeline {
         }) && self.confirmed_turn_ends.insert(id)
     }
 
+    fn tool_status(&self, call_id: &str) -> Option<ToolStatus> {
+        self.items.iter().rev().find_map(|item| match &item.kind {
+            ItemKind::ToolCall(tool) if tool.call_id == call_id => Some(tool.status),
+            _ => None,
+        })
+    }
+
+    /// Fills a call in from the agent's record, unless the call has moved on since.
+    fn adopt_record(&mut self, mut recorded: ToolCall) -> Option<ThreadEvent> {
+        let item = self.items.iter().rfind(|item| {
+            matches!(&item.kind, ItemKind::ToolCall(tool)
+                if tool.call_id == recorded.call_id && tool.status == recorded.status)
+        })?;
+        let ItemKind::ToolCall(live) = &item.kind else {
+            return None;
+        };
+        if recorded.content.is_empty() {
+            recorded.content.clone_from(&live.content);
+        }
+        if recorded.child_thread_ids.is_empty() {
+            recorded.child_thread_ids.clone_from(&live.child_thread_ids);
+        }
+        recorded.input = recorded.input.or_else(|| live.input.clone());
+        if recorded == *live {
+            return None;
+        }
+        if matches!(
+            recorded.status,
+            ToolStatus::Pending | ToolStatus::InProgress
+        ) {
+            self.recorded_titles.insert(
+                recorded.call_id.clone(),
+                (live.title.clone(), recorded.title.clone()),
+            );
+        }
+        let draft = ItemDraft {
+            id: item.id.clone(),
+            ts: item.ts,
+            turn_id: item.turn_id.clone(),
+            kind: ItemKind::ToolCall(recorded),
+        };
+        self.index_dirty = true;
+        Some(self.item(draft))
+    }
+
+    /// Later live events repeat the title that the record has replaced.
+    fn keep_recorded_title(&mut self, kind: &mut ItemKind) {
+        let ItemKind::ToolCall(tool) = kind else {
+            return;
+        };
+        if let Some((live, recorded)) = self.recorded_titles.get(&tool.call_id) {
+            if tool.title == *live {
+                tool.title.clone_from(recorded);
+            }
+        }
+        if !matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress) {
+            self.recorded_titles.remove(&tool.call_id);
+        }
+    }
+
     fn settle_tool(
         &mut self,
         call_id: &str,
@@ -2559,6 +2827,7 @@ impl Timeline {
             status: summary.status,
             summary,
             awaiting_title_write: false,
+            recorded_titles: HashMap::new(),
             session: None,
             generation: 0,
             last_activity: Instant::now(),
@@ -2594,6 +2863,7 @@ impl Timeline {
             initial_options: None,
             history_reload_needed: false,
             side_questions: 0,
+            side_stops: HashMap::new(),
             side_answers: Vec::new(),
             session_items: false,
             tool_updates: HashMap::new(),
@@ -3658,7 +3928,9 @@ fn estimated_item_bytes(item: &Item, cap: usize) -> usize {
                     return cap;
                 }
                 match block {
-                    ToolContent::Text { text } => add(&mut total, text.len().saturating_add(32)),
+                    ToolContent::Text { text } | ToolContent::Markdown { text } => {
+                        add(&mut total, text.len().saturating_add(32))
+                    }
                     ToolContent::Diff {
                         path,
                         old_text,
@@ -4555,6 +4827,37 @@ mod tests {
     }
 
     #[test]
+    fn a_side_chat_sees_the_conversation_anew_once_a_turn_starts_or_ends() {
+        let (_root, _core, thread, session) = asking(&[]);
+        let context = || thread.side_context(session.as_ref());
+        let item = |draft| {
+            thread.handle(0, SessionEvent::Item(draft));
+        };
+        let before = context();
+        item(user("u1", Some("t1"), "Go on"));
+        let running = context();
+        assert_ne!(running, before);
+        item(ItemDraft {
+            id: "a1".into(),
+            ts: None,
+            turn_id: Some("t1".into()),
+            kind: ItemKind::AgentMessage {
+                text: "On it".into(),
+                streaming: false,
+            },
+        });
+        assert_eq!(context(), running);
+        item(ItemDraft::turn_end(
+            "t1",
+            StopReason::EndTurn,
+            None,
+            None,
+            None,
+        ));
+        assert_ne!(context(), running);
+    }
+
+    #[test]
     fn a_watched_turn_keeps_the_settings_shown_when_it_began() {
         let (_root, _core, thread, _) = asking(&[]);
         let options = |model: &str, effort: &str| {
@@ -4599,6 +4902,78 @@ mod tests {
         // What the agent reports itself wins, and "default" names nothing.
         thread.handle(0, options("first", "default"));
         assert_eq!(turn("t2", Some("native")), (some("native"), None));
+    }
+
+    #[test]
+    fn a_step_takes_its_result_and_title_from_the_agents_record() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let (_root, _core, thread, _) = asking(&[]);
+        let tool = |status, title: &str, content: Vec<ToolContent>| ToolCall {
+            call_id: "c1".into(),
+            kind: ToolKind::Other,
+            title: title.into(),
+            status,
+            name: Some("read_board".into()),
+            input: Some(serde_json::json!({"since": 8})),
+            output: None,
+            content,
+            locations: Vec::new(),
+            child_thread_ids: Vec::new(),
+        };
+        let live = |status| {
+            thread.handle(
+                0,
+                SessionEvent::Item(ItemDraft {
+                    id: "tool:c1".into(),
+                    ts: None,
+                    turn_id: None,
+                    kind: ItemKind::ToolCall(tool(status, "Run read_board", Vec::new())),
+                }),
+            );
+        };
+        let record = |status, title: &str, text: &str| {
+            let content = vec![ToolContent::Markdown { text: text.into() }];
+            let recorded = ToolCall {
+                input: None,
+                ..tool(status, title, content)
+            };
+            thread.handle(0, SessionEvent::ToolRecorded(recorded));
+        };
+        let shown = || {
+            let state = thread.state.lock().unwrap();
+            let found: Vec<_> = state
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::ToolCall(tool) => Some(tool.clone()),
+                    _ => None,
+                })
+                .collect();
+            let [tool] = &found[..] else {
+                panic!("expected one step: {found:?}");
+            };
+            tool.clone()
+        };
+        live(ToolStatus::InProgress);
+        record(ToolStatus::InProgress, "Reading board", "");
+        // Live events repeat their own title; the recorded one stays.
+        live(ToolStatus::InProgress);
+        assert_eq!(shown().title, "Reading board");
+        live(ToolStatus::Completed);
+        // What was read while the call still ran comes too late.
+        record(ToolStatus::InProgress, "Reading board", "stale");
+        assert!(shown().content.is_empty());
+        record(ToolStatus::Completed, "Read 1 message", "**#9** done");
+        let done = shown();
+        assert_eq!(done.title, "Read 1 message");
+        assert_eq!(done.input, Some(serde_json::json!({"since": 8})));
+        assert_eq!(
+            done.content,
+            [ToolContent::Markdown {
+                text: "**#9** done".into()
+            }]
+        );
     }
 
     /// A running thread whose agent asked `ids` without waiting, each a request with two questions.

@@ -50,6 +50,7 @@ pub struct Core {
     detection: RwLock<Detection>,
     detection_refresh: Mutex<()>,
     pub(crate) history_requested: Notify,
+    pub(crate) limits_wanted: Notify,
     /// Bumped when the user asks for fresh history; watchers then also ask the agents themselves.
     pub(crate) history_epoch: AtomicU64,
     pub(crate) presence: crate::presence::Presence,
@@ -145,6 +146,7 @@ impl Core {
             }),
             detection_refresh: Mutex::new(()),
             history_requested: Notify::new(),
+            limits_wanted: Notify::new(),
             history_epoch: AtomicU64::new(0),
             presence: crate::presence::Presence::default(),
             push: crate::push::PushState::default(),
@@ -316,22 +318,33 @@ impl Core {
         .map_err(internal)?
     }
 
+    pub(crate) fn open_elsewhere(&self, thread: &ThreadSummary) -> bool {
+        self.registry()
+            .get(&thread.agent_id)
+            .is_ok_and(|agent| agent.open_elsewhere(&thread.native_id))
+    }
+
     pub(crate) async fn side_question(
         self: &Arc<Self>,
         params: ThreadSideQuestionParams,
-    ) -> Result<ThreadSideQuestionResult> {
+    ) -> Result<SideAnswer> {
         if params.question.trim().is_empty() {
             return Err(bad_request("Side question is empty"));
+        }
+        if params
+            .chat
+            .as_ref()
+            .is_some_and(|chat| chat.is_empty() || chat.len() > 128)
+        {
+            return Err(bad_request("Side chat ID is empty or too long"));
         }
         let core = self.clone();
         // The answer is kept even when the client that asked is gone by then.
         tokio::spawn(async move {
-            let answer = core
-                .thread(&params.thread_id)
+            core.thread(&params.thread_id)
                 .await?
-                .side_question(&params.question)
-                .await?;
-            Ok(ThreadSideQuestionResult { answer })
+                .side_question(&params.question, params.chat)
+                .await
         })
         .await
         .map_err(internal)?
@@ -543,6 +556,11 @@ impl Core {
         }
     }
 
+    /// A turn ended somewhere, so what its agent has left changed.
+    pub(crate) fn limits_changed(&self) {
+        self.limits_wanted.notify_one();
+    }
+
     pub(crate) async fn session_worker(self: Arc<Self>) {
         let mut last_check = std::time::Instant::now();
         let started = std::time::Instant::now();
@@ -728,6 +746,7 @@ impl Core {
                     rate_limits_updated_at: None,
                     rate_limits_source: None,
                     rate_limits_external: false,
+                    default_mode: None,
                     ..info
                 };
                 disabled_ids.insert(entry.id.clone());
@@ -805,7 +824,7 @@ impl Core {
             agents: agents.clone(),
         });
         drop(detection);
-        self.refresh_agent_rate_limits(&agents, &disabled_ids);
+        self.refresh_agent_rate_limits(&agents, &disabled_ids, rate_limits::RECENT);
         agents
     }
 
@@ -815,15 +834,16 @@ impl Core {
         self: &Arc<Self>,
         agents: &[AgentInfo],
         disabled_ids: &BTreeSet<String>,
-    ) {
-        if self.is_shutting_down() {
-            return;
-        }
+        max_age: Duration,
+    ) -> tokio::task::JoinHandle<BTreeSet<String>> {
         let registry = self.registry();
         let targets: Vec<_> = agents
             .iter()
             .filter(|info| {
-                info.installed && info.error.is_none() && !disabled_ids.contains(&info.id)
+                info.installed
+                    && info.error.is_none()
+                    && !disabled_ids.contains(&info.id)
+                    && !self.is_shutting_down()
             })
             .filter_map(|info| {
                 let agent = registry.get(&info.id).ok()?;
@@ -831,25 +851,73 @@ impl Core {
                 Some((info.id.clone(), agent, epoch))
             })
             .collect();
-        if targets.is_empty() {
-            return;
-        }
         let core = Arc::clone(self);
         tokio::spawn(async move {
+            let mut answered = BTreeSet::new();
             let mut tasks = tokio::task::JoinSet::new();
             for (id, agent, epoch) in targets {
-                tasks.spawn(async move { (id, epoch, agent.rate_limits().await) });
+                tasks.spawn(async move { (id, epoch, agent.rate_limits(max_age).await) });
             }
             while let Some(finished) = tasks.join_next().await {
                 // An agent without a quota must not end the wait for the others.
-                let Ok((id, epoch, Some((limits, _)))) = finished else {
+                let Ok((id, epoch, Some((limits, observed_at)))) = finished else {
                     continue;
                 };
                 if !core.is_shutting_down() && core.agent_config_epoch(&id) == epoch {
-                    core.record_agent_rate_limits(&id, limits);
+                    core.record_agent_rate_limits(&id, limits, observed_at);
+                    answered.insert(id);
                 }
             }
-        });
+            answered
+        })
+    }
+
+    /// Reads one agent's limits, unless it did so within `max_age`.
+    pub(crate) async fn read_agent_rate_limits(
+        self: &Arc<Self>,
+        agent_id: &str,
+        max_age: Duration,
+    ) -> Result<AgentInfo> {
+        let info = self.agent_info(agent_id).await?;
+        let answered = self
+            .refresh_agent_rate_limits(&[info], &BTreeSet::new(), max_age)
+            .await
+            .map_err(internal)?;
+        if !answered.contains(agent_id) {
+            return Err(AgentError::new(
+                ErrorCode::AgentUnavailable,
+                "The agent did not report its limits",
+            ));
+        }
+        self.agent_info(agent_id).await
+    }
+
+    /// Whether an agent's limits were read before their window started over.
+    pub(crate) fn limits_ran_out(&self) -> bool {
+        let detection = self.detection.read().unwrap();
+        let now = now();
+        detection.agents.iter().flatten().any(|agent| {
+            agent.rate_limits.iter().any(|limit| {
+                limit.resets_at.is_some_and(|at| {
+                    at <= now && agent.rate_limits_updated_at.is_some_and(|read| read < at)
+                })
+            })
+        })
+    }
+
+    /// Reads the limits of every agent in use again.
+    pub(crate) async fn read_rate_limits(self: &Arc<Self>, max_age: Duration) {
+        let Some(agents) = self.detection.read().unwrap().agents.clone() else {
+            return;
+        };
+        let disabled = agents
+            .iter()
+            .filter(|agent| self.check_agent_enabled(&agent.id).is_err())
+            .map(|agent| agent.id.clone())
+            .collect();
+        let _ = self
+            .refresh_agent_rate_limits(&agents, &disabled, max_age)
+            .await;
     }
 
     fn merge_agent_rate_limits(&self, info: &mut AgentInfo) {
@@ -913,12 +981,26 @@ impl Core {
         }
     }
 
-    pub(crate) fn record_agent_rate_limits(&self, agent_id: &str, limits: Vec<RateLimit>) {
+    /// Keeps a reading unless a later one is known already.
+    pub(crate) fn record_agent_rate_limits(
+        &self,
+        agent_id: &str,
+        limits: Vec<RateLimit>,
+        observed_at: i64,
+    ) {
         if limits.is_empty() || self.check_agent_enabled(agent_id).is_err() {
             return;
         }
         let mut detection = self.detection.write().unwrap();
-        let observed_at = now();
+        let known_at = self.home.read_state(|state| {
+            state
+                .agents
+                .get(agent_id)
+                .and_then(|agent| agent.rate_limits_updated_at)
+        });
+        if known_at.is_some_and(|known_at| known_at >= observed_at && known_at <= now()) {
+            return;
+        }
         if !self.save_agent_rate_limits(agent_id, &limits, observed_at) {
             return;
         }
@@ -3824,6 +3906,7 @@ mod tests {
                     rate_limits_updated_at: None,
                     rate_limits_source: None,
                     rate_limits_external: false,
+                    default_mode: None,
                 }
             }
             async fn authenticate(&self, _: &str) -> Result<AuthenticateResult> {
@@ -4118,12 +4201,13 @@ mod tests {
                     rate_limits_updated_at: None,
                     rate_limits_source: None,
                     rate_limits_external: false,
+                    default_mode: None,
                 })
             }
             async fn version(&self) -> Option<String> {
                 Some("1.6.3".into())
             }
-            async fn rate_limits(&self) -> Option<(Vec<RateLimit>, i64)> {
+            async fn rate_limits(&self, _: Duration) -> Option<(Vec<RateLimit>, i64)> {
                 if !self.has_quota {
                     return None;
                 }

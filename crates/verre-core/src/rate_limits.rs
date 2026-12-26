@@ -31,6 +31,15 @@ const FUTURE_SLACK_MS: i64 = 5 * 60 * 1000;
 const DEBOUNCE: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 
+/// Readings younger than this are not worth starting the agent's command for again.
+pub(crate) const RECENT: Duration = Duration::from_secs(10);
+const CHECK_INTERVAL: Duration = Duration::from_secs(60);
+/// How often limits are read while a session is open but no turn runs in it: members of its team
+/// may be at work.
+const OPEN_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// A provider books what a turn used shortly after it ended.
+const SETTLE: Duration = Duration::from_secs(3);
+
 pub(crate) type Feed = BTreeMap<String, ExternalAgentRateLimits>;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -208,6 +217,31 @@ fn touches_feed(event: &notify::Event) -> bool {
 }
 
 impl Core {
+    /// Reads limits again when a turn ended, while one runs, and when a window started over.
+    /// Otherwise nothing is asked until someone looks.
+    pub(crate) async fn limits_worker(self: Arc<Self>) {
+        let mut read_at = tokio::time::Instant::now();
+        loop {
+            let turn_ended = tokio::select! {
+                () = self.limits_wanted.notified() => {
+                    tokio::time::sleep(SETTLE).await;
+                    true
+                }
+                () = tokio::time::sleep(CHECK_INTERVAL) => false,
+            };
+            let (running, open) = self.sessions.in_use();
+            if turn_ended
+                || running
+                || (open && read_at.elapsed() >= OPEN_INTERVAL)
+                || self.limits_ran_out()
+            {
+                read_at = tokio::time::Instant::now();
+                self.read_rate_limits(if turn_ended { SETTLE } else { RECENT })
+                    .await;
+            }
+        }
+    }
+
     pub(crate) async fn rate_limits_worker(self: Arc<Self>) {
         let (tx, mut rx) = mpsc::channel::<()>(8);
         let _watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {

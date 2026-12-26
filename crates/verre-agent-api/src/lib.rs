@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc,
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use tokio::sync::{mpsc, watch};
@@ -16,11 +16,12 @@ use verre_proto::{
     rpc::{AuthenticateResult, ErrorCode, RewindFilesResult, RpcError},
     AgentInfo, ConfigCategory, ConfigOption, ContentBlock, HistoryEditCapabilities, ItemKind,
     MentionTarget, RequestResolution, SideAnswer, SlashCommand, ThreadSource, ThreadStatus,
-    ThreadUsage, ToolStatus,
+    ThreadUsage, ToolCall, ToolStatus,
 };
 
 pub use async_trait::async_trait;
 pub use own_sessions::{Opening, OwnSessions, SIDE_QUESTION_MARK};
+pub use side_chat::{SideChat, SideProgress};
 pub use wirelog::WireLog;
 
 pub mod detection;
@@ -28,6 +29,7 @@ pub mod drift;
 pub mod jsonrpc;
 mod own_sessions;
 pub mod process;
+mod side_chat;
 pub mod wirelog;
 
 /// Local display fallback only. Never used in place of a user or agent supplied name.
@@ -395,6 +397,8 @@ pub enum SessionEvent {
         status: ToolStatus,
         exit_code: Option<i32>,
     },
+    /// What the agent's own record says about a call that live events announced earlier.
+    ToolRecorded(ToolCall),
     Title(String),
     Model(Option<String>),
     Options(Vec<ConfigOption>),
@@ -525,8 +529,9 @@ pub trait Agent: Send + Sync + 'static {
     async fn version(&self) -> Option<String> {
         self.snapshot().and_then(|info| info.version)
     }
-    /// Reads account rate limits in the background without blocking `info()`.
-    async fn rate_limits(&self) -> Option<(Vec<verre_proto::RateLimit>, i64)> {
+    /// Reads account rate limits, unless it did so within `max_age`, and says when it did. Kept
+    /// apart from `info()`, which must not wait for them.
+    async fn rate_limits(&self, _max_age: Duration) -> Option<(Vec<verre_proto::RateLimit>, i64)> {
         None
     }
     /// Whether the agent can tell the effort levels of models it is not running.
@@ -560,6 +565,20 @@ pub trait Agent: Send + Sync + 'static {
     /// changed. Watching them tells Verre when listing is worth a protocol call.
     fn session_watch(&self) -> Option<SessionWatch> {
         None
+    }
+    /// Whether `recorded_step` can add to what live events say about a tool call.
+    fn records_steps(&self) -> bool {
+        false
+    }
+    /// A recent tool call as the agent's own record has it, with its result and the title the
+    /// agent itself shows. Reads files, so it must not run on an async thread.
+    fn recorded_step(&self, _native_id: &str, _call_id: &str) -> Option<ToolCall> {
+        None
+    }
+    /// Whether another program of the user has the session open, so that a message sent here would
+    /// get in the way of the work there.
+    fn open_elsewhere(&self, _native_id: &str) -> bool {
+        false
     }
     /// Commands implemented by the adapter regardless of folder or cached agent version.
     fn native_commands(&self) -> Option<Vec<SlashCommand>> {
@@ -843,6 +862,21 @@ pub trait Session: Send + Sync + 'static {
             "Agent does not support side questions",
         ))
     }
+    /// The same for a question that belongs to a run of side questions, reporting how far the
+    /// answer has come. Agents without a way to follow up take each question on its own.
+    async fn side_chat(
+        &self,
+        chat: &SideChat,
+        question: &str,
+        earlier: &[SideAnswer],
+    ) -> Result<String> {
+        tokio::select! {
+            answer = self.side_question(question, earlier) => answer,
+            () = chat.stopped() => Err(SideChat::cancelled()),
+        }
+    }
+    /// Lets go of whatever was kept to answer follow-ups in this run of side questions.
+    async fn end_side_chat(&self, _id: &str) {}
     async fn detach(&self);
     fn wire_log(&self) -> Arc<WireLog>;
     /// Live descendants that appeared after the runtime began processing prompts.

@@ -142,8 +142,8 @@ impl Core {
         }
     }
 
-    /// Commands and timers an Antigravity conversation left in the background. Other agents have no
-    /// such list.
+    /// Commands and timers an Antigravity conversation left in the background, and which of its
+    /// subagents still work. Other agents have no such list.
     pub(crate) async fn background_tasks(
         &self,
         params: ThreadIdParams,
@@ -152,12 +152,24 @@ impl Core {
         if let Some(id) = params.thread_id.strip_prefix("antigravity:") {
             let roots = crate::registry::antigravity::configured_roots(self.home.user_home());
             let id = id.to_owned();
-            let tasks = tokio::task::spawn_blocking(move || {
-                verre_store_antigravity::tasks::background_tasks(&roots, &id)
+            let children: Vec<String> = self
+                .store
+                .children(&params.thread_id)?
+                .iter()
+                .filter_map(|(child, _)| child.strip_prefix("antigravity:").map(str::to_owned))
+                .collect();
+            return tokio::task::spawn_blocking(move || {
+                use verre_store_antigravity::tasks::{background_tasks, working};
+                BackgroundTasksResult {
+                    tasks: background_tasks(&roots, &id),
+                    working_children: working(&roots, &children)
+                        .iter()
+                        .map(|child| format!("antigravity:{child}"))
+                        .collect(),
+                }
             })
             .await
-            .map_err(internal)?;
-            return Ok(BackgroundTasksResult { tasks });
+            .map_err(internal);
         }
         let _ = params;
         Ok(BackgroundTasksResult::default())

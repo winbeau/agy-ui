@@ -241,7 +241,7 @@ pub async fn exercise() {
 
     let side = json!({"threadId": THREAD_ID, "question": "What now?"});
     let answered = client.call("threads.sideQuestion", side.clone()).await;
-    assert_eq!(answered, json!({"answer": "Side answer"}));
+    assert_eq!(answered["answer"], "Side answer");
     client.call("threads.sideQuestion", side.clone()).await;
     let mut empty = side.clone();
     empty["question"] = json!("  ");

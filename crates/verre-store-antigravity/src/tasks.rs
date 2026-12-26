@@ -10,6 +10,7 @@ use serde_json::Value;
 use verre_proto::rpc::BackgroundTask;
 
 use crate::{
+    activity,
     transcript::{
         argument, calls_of, cut, generated_dir, now_ms, one_line, tail, tail_lines, text_of,
         transcript_path, FileCache,
@@ -327,6 +328,18 @@ pub fn background_tasks(roots: &[PathBuf], conversation: &str) -> Vec<Background
         .unwrap_or_default()
 }
 
+/// Those of `conversations` whose turn still goes on, judged from their own transcripts.
+pub fn working(roots: &[PathBuf], conversations: &[String]) -> Vec<String> {
+    let now = now_ms();
+    let at_work = |id: &&String| {
+        roots
+            .iter()
+            .find_map(|root| activity::of_member(root, id, false, now))
+            .is_some_and(|member| member.working)
+    };
+    conversations.iter().filter(at_work).cloned().collect()
+}
+
 fn read(root: &Path, conversation: &str, now: i64) -> Option<Vec<BackgroundTask>> {
     let (stamp, parsed) = TASKS.get(&transcript_path(root, conversation)?, |path| {
         let mut tasks = parse(&tail_lines(path, MAX_TRANSCRIPT_BYTES)?);
@@ -542,5 +555,31 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         assert!(background_tasks(&[root.path().to_owned()], ID).is_empty());
         assert!(background_tasks(&[root.path().to_owned()], "../escape").is_empty());
+    }
+
+    #[test]
+    fn a_conversation_works_until_its_turn_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let busy = "11111111-1111-4111-8111-111111111111".to_owned();
+        let done = "22222222-2222-4222-8222-222222222222".to_owned();
+        for (id, last) in [
+            (
+                &busy,
+                json!({"step_index": 2, "type": "USER_INPUT", "status": "DONE", "content": "Go"}),
+            ),
+            (
+                &done,
+                json!({"step_index": 2, "type": "PLANNER_RESPONSE", "status": "DONE", "content": "Done"}),
+            ),
+        ] {
+            let logs = generated_dir(root.path(), id).unwrap().join("logs");
+            fs::create_dir_all(&logs).unwrap();
+            fs::write(logs.join("transcript.jsonl"), format!("{last}\n")).unwrap();
+        }
+        let unknown = "33333333-3333-4333-8333-333333333333".to_owned();
+        assert_eq!(
+            working(&[root.path().to_owned()], &[busy.clone(), done, unknown]),
+            [busy]
+        );
     }
 }

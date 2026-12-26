@@ -159,6 +159,7 @@ fn reads_real_stores() {
                                 "~content image omitted"
                             }
                             ToolContent::Text { .. } => "~content text",
+                            ToolContent::Markdown { .. } => "~content markdown",
                             ToolContent::Diff {
                                 unified: Some(_), ..
                             } => "~content diff unified",

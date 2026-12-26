@@ -170,6 +170,11 @@ pub struct AgentInfo {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional = nullable)]
     pub rate_limits_external: bool,
+    /// What the user's settings in the agent make of its `default` permission mode, such as
+    /// `always-proceed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -440,7 +445,12 @@ pub enum ToolStatus {
 )]
 #[ts(export)]
 pub enum ToolContent {
+    /// Output as the tool printed it.
     Text {
+        text: String,
+    },
+    /// What the agent itself shows for the call.
+    Markdown {
         text: String,
     },
     /// A file change. Agents report either both texts or a unified diff.
@@ -830,13 +840,23 @@ pub enum ThreadEvent {
 /// each thread until the user clears them or the thread goes away.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export)]
+#[ts(export, optional_fields)]
 pub struct SideAnswer {
     pub id: String,
     #[ts(type = "number")]
     pub ts: i64,
+    /// The run of questions it belongs to. An answer without one is a side chat of its own, named
+    /// by the answer's `id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
     pub question: String,
     pub answer: String,
+}
+
+impl SideAnswer {
+    pub fn chat(&self) -> &str {
+        self.chat.as_deref().unwrap_or(&self.id)
+    }
 }
 
 /// One line of the raw wire log: exactly what Verre sent to or received from the agent process.

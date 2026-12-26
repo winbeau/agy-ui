@@ -5,4 +5,8 @@ export type BackgroundTasksResult = {
 /**
  * Newest first.
  */
-tasks: Array<BackgroundTask>, };
+tasks: Array<BackgroundTask>, 
+/**
+ * Threads this one started whose own transcripts say they are still at work.
+ */
+workingChildren: Array<string>, };

@@ -156,6 +156,7 @@ impl Agent for CodexAgent {
             rate_limits_updated_at: None,
             rate_limits_source: None,
             rate_limits_external: false,
+            default_mode: None,
         })
     }
 

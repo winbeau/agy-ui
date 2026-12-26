@@ -24,6 +24,8 @@ const WARM_IDLE: Duration = Duration::from_secs(60);
 pub(crate) mod antigravity;
 #[cfg(any(feature = "claude", feature = "acp"))]
 mod detection;
+#[cfg(feature = "antigravity-store")]
+mod presence;
 
 #[derive(Default)]
 pub struct Registry {
@@ -1172,5 +1174,6 @@ pub(crate) fn disabled_info(id: &str) -> AgentInfo {
         rate_limits_updated_at: None,
         rate_limits_source: None,
         rate_limits_external: false,
+        default_mode: None,
     }
 }

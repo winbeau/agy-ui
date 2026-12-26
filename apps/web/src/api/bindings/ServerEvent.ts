@@ -6,8 +6,17 @@ import type { SavedHost } from "./SavedHost";
 import type { StorageStatus } from "./StorageStatus";
 import type { ThreadEvent } from "./ThreadEvent";
 import type { ThreadSummary } from "./ThreadSummary";
+import type { ToolCall } from "./ToolCall";
 
-export type ServerEvent = { "event": "app.resync", "data": Record<symbol, never> } | { "event": "thread.event", "data": { threadId: string, seq: number, event: ThreadEvent, } } | { "event": "thread.completed", "data": { thread: ThreadSummary, } } | { "event": "threads.upserted", "data": { threads: Array<ThreadSummary>, } } | { "event": "threads.removed", "data": { threadIds: Array<string>, } } | { "event": "agents.updated", "data": { agents: Array<AgentInfo>, } } | { "event": "agents.changed", "data": { agent: AgentInfo, } } | { "event": "agents.optionsChanged", "data": { agentId: string, } } | { "event": "projects.updated", "data": { projects: Array<Project>, } } | { "event": "index.progress", "data": { agentId: string, scanned: number, total: number, done: boolean, } } | { "event": "remote.updated", "data": { status: RemoteStatus, } } | { "event": "storage.updated", "data": { status: StorageStatus, } } | { "event": "app.navigate", "data": { threadId: string, 
+export type ServerEvent = { "event": "app.resync", "data": Record<symbol, never> } | { "event": "thread.event", "data": { threadId: string, seq: number, event: ThreadEvent, } } | { "event": "thread.side", "data": { threadId: string, chat: string, 
+/**
+ * The answer so far; empty while the agent reads or thinks.
+ */
+answer: string, 
+/**
+ * The tool call under way, without its input, output and content.
+ */
+step: ToolCall | null, } } | { "event": "thread.completed", "data": { thread: ThreadSummary, } } | { "event": "threads.upserted", "data": { threads: Array<ThreadSummary>, } } | { "event": "threads.removed", "data": { threadIds: Array<string>, } } | { "event": "agents.updated", "data": { agents: Array<AgentInfo>, } } | { "event": "agents.changed", "data": { agent: AgentInfo, } } | { "event": "agents.optionsChanged", "data": { agentId: string, } } | { "event": "projects.updated", "data": { projects: Array<Project>, } } | { "event": "index.progress", "data": { agentId: string, scanned: number, total: number, done: boolean, } } | { "event": "remote.updated", "data": { status: RemoteStatus, } } | { "event": "storage.updated", "data": { status: StorageStatus, } } | { "event": "app.navigate", "data": { threadId: string, 
 /**
  * The saved host the thread lives on; missing for a thread of this machine.
  */

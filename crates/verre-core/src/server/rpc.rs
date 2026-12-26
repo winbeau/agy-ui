@@ -183,6 +183,9 @@ impl Connection {
         if !self.hello || (self.remote && local_only) {
             return false;
         }
+        if let ServerEvent::ThreadSide { thread_id, .. } = event {
+            return self.subscriptions.contains_key(thread_id);
+        }
         if let ServerEvent::Thread { thread_id, seq, .. } = event {
             let Some(subscription) = self.subscriptions.get_mut(thread_id) else {
                 return false;
@@ -311,6 +314,13 @@ async fn call(
             let agents = core.agents(true).await;
             core.request_history_refresh();
             output(AgentsResult { agents })
+        }
+        "agents.refreshLimits" => {
+            let params: AgentIdParams = parse(params)?;
+            output(
+                core.read_agent_rate_limits(&params.agent_id, crate::rate_limits::RECENT)
+                    .await?,
+            )
         }
         "agents.authenticate" => {
             client.desktop()?;
@@ -465,9 +475,19 @@ async fn call(
         }
         "threads.rewindFiles" => output(core.rewind_thread_files(parse(params)?).await?),
         "threads.sideQuestion" => output(core.side_question(parse(params)?).await?),
+        "threads.stopSideQuestion" => {
+            let params: ThreadStopSideQuestionParams = parse(params)?;
+            if let Some(thread) = core.sessions.get(&params.thread_id) {
+                thread.stop_side_question(&params.chat);
+            }
+            empty()
+        }
         "threads.clearSideAnswers" => {
-            let params: ThreadIdParams = parse(params)?;
-            core.thread(&params.thread_id).await?.clear_side_answers();
+            let params: ThreadClearSideAnswersParams = parse(params)?;
+            core.thread(&params.thread_id)
+                .await?
+                .clear_side_answers(params.chat.as_deref())
+                .await;
             empty()
         }
         "threads.backgroundTasks" => output(core.background_tasks(parse(params)?).await?),
@@ -495,6 +515,17 @@ async fn call(
                 };
             }
             let sending = state.sending.begin(key.clone());
+            // Asked first, because a message that is held back must keep its attachments.
+            if !params.force.unwrap_or_default() {
+                if let Ok(thread) = core.thread(&params.thread_id).await {
+                    if core.open_elsewhere(&thread.summary()) {
+                        return Err(AgentError::new(
+                            ErrorCode::OpenElsewhere,
+                            "This conversation is also open in a terminal",
+                        ));
+                    }
+                }
+            }
             params.content = with_attachments(core, client, params.content).await?;
             let thread = core.thread(&params.thread_id).await?;
             let sent = if let Some(key) = key {
