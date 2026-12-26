@@ -61,7 +61,7 @@ AgyUI は Google の Antigravity CLI のためのウィンドウです。お使�
 
 Apple シリコンの Mac と、サインイン済みの [Antigravity CLI](https://antigravity.google/) が必要です。確認するには、ターミナルで一度 `agy` を実行してください。
 
-1. [最新リリース](https://github.com/winbeau/agy-ui/releases/latest) から **AgyUI-0.9.3.dmg** をダウンロードして開き、**AgyUI** を **Applications** にドラッグします。
+1. [最新リリース](https://github.com/winbeau/agy-ui/releases/latest) から **AgyUI-0.9.4.dmg** をダウンロードして開き、**AgyUI** を **Applications** にドラッグします。
 2. 次のコマンドを一度実行します。このアプリは Apple の公証を受けていないため、実行しないと macOS が初回起動をブロックします：
 
    ```bash

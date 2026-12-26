@@ -61,7 +61,7 @@ L'interface existe en clair et en sombre, et en huit langues.
 
 Il vous faut un Mac à puce Apple et l'[Antigravity CLI](https://antigravity.google/), avec une session ouverte. Pour vérifier, lancez `agy` une fois dans un terminal.
 
-1. Téléchargez **AgyUI-0.9.3.dmg** depuis la [dernière version](https://github.com/winbeau/agy-ui/releases/latest), ouvrez-la et glissez **AgyUI** dans **Applications**.
+1. Téléchargez **AgyUI-0.9.4.dmg** depuis la [dernière version](https://github.com/winbeau/agy-ui/releases/latest), ouvrez-la et glissez **AgyUI** dans **Applications**.
 2. Lancez ceci une fois. L'application n'est pas notariée par Apple, macOS bloque donc son premier lancement sinon :
 
    ```bash
