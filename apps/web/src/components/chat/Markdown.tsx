@@ -1,8 +1,23 @@
-import { CheckIcon, CodeIcon, CopyIcon, ExternalLinkIcon, EyeIcon, FolderOpenIcon, WrapTextIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CodeIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  EyeIcon,
+  FolderOpenIcon,
+  InfoIcon,
+  LightbulbIcon,
+  type LucideIcon,
+  MessageSquareWarningIcon,
+  OctagonAlertIcon,
+  TriangleAlertIcon,
+  WrapTextIcon,
+} from "lucide-react";
 import { type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, useMemo, useRef, useState } from "react";
 import { useT } from "~/i18n";
 import { type TableCopyFormat, copyTable } from "~/lib/markdownClipboard";
+import { type AlertKind, alertOf, splitMentions } from "~/lib/mentions";
 import { cn, copyText } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
 import { actions, useIsLocalDesktop, useStore } from "~/state/store";
@@ -11,7 +26,7 @@ import { ContextMenu, Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip
 import { useHighlighter } from "./highlight";
 import { type CitationToken, type FileRefToken, isClosedFence, isMathCodeLang, lexMarkdown, type MathRenderFn, type MathToken, tokensContainMath, useMathRenderer, type VisualizationToken } from "./math";
 import { MermaidBlock } from "./MermaidBlock";
-import { useThreadCwd } from "./threadContext";
+import { MentionsContext, useThreadCwd } from "./threadContext";
 import { Visualization } from "./Visualization";
 
 function CodeBlock({ code, lang }: { code: string; lang?: string }) {
@@ -79,7 +94,7 @@ function MarkdownTable({ table, renderMath }: { table: Tokens.Table; renderMath:
   };
 
   return (
-    <div className="group/table">
+    <div className="group/table relative">
       <div className="chat-markdown-table">
         <table ref={tableRef}>
           <thead>
@@ -104,12 +119,12 @@ function MarkdownTable({ table, renderMath }: { table: Tokens.Table; renderMath:
           </tbody>
         </table>
       </div>
-      <div className="mt-0.5 flex justify-end select-none">
+      <div className="absolute end-1 top-1 rounded-md bg-background opacity-0 transition-opacity select-none focus-within:opacity-100 group-hover/table:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100">
         <Menu>
           <Tip label={copied ? t("common.copied") : t("table.copy")}>
             <MenuTrigger
               aria-label={t("table.copy")}
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-60 transition-opacity hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:opacity-100 group-hover/table:opacity-100"
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
             </MenuTrigger>
@@ -440,7 +455,7 @@ function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, ke
     const key = `${keyPrefix}${index}`;
     switch (token.type) {
       case "text":
-        return "tokens" in token && token.tokens ? <Fragment key={key}>{inline(token.tokens, renderMath, `${key}.`, plain)}</Fragment> : <Fragment key={key}>{decode(token.text)}</Fragment>;
+        return "tokens" in token && token.tokens ? <Fragment key={key}>{inline(token.tokens, renderMath, `${key}.`, plain)}</Fragment> : <PlainText key={key} text={decode(token.text)} />;
       case "escape":
         return <Fragment key={key}>{decode(token.text)}</Fragment>;
       case "strong":
@@ -502,6 +517,49 @@ function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, ke
   });
 }
 
+function PlainText({ text }: { text: string }) {
+  const mentions = use(MentionsContext);
+  if (!mentions) return <>{text}</>;
+  const { names, onSelect } = mentions;
+  return (
+    <>
+      {splitMentions(text, names).map((part, index) =>
+        part.name === undefined ? (
+          <Fragment key={index}>{part.text}</Fragment>
+        ) : onSelect ? (
+          <button key={index} type="button" onClick={() => onSelect(part.name!)} className="chat-mention hover:bg-accent">
+            {part.text}
+          </button>
+        ) : (
+          <span key={index} className="chat-mention">{part.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+const ALERTS: Record<AlertKind, { icon: LucideIcon; className: string }> = {
+  note: { icon: InfoIcon, className: "text-info-foreground" },
+  tip: { icon: LightbulbIcon, className: "text-success-foreground" },
+  important: { icon: MessageSquareWarningIcon, className: "text-primary" },
+  warning: { icon: TriangleAlertIcon, className: "text-warning-foreground" },
+  caution: { icon: OctagonAlertIcon, className: "text-error-foreground" },
+};
+
+function Alert({ kind, children }: { kind: AlertKind; children: ReactNode }) {
+  const t = useT();
+  const { icon: Icon, className } = ALERTS[kind];
+  return (
+    <div className="chat-alert">
+      <div className={cn("flex items-center gap-1.5 font-medium", className)}>
+        <Icon className="size-4 shrink-0" />
+        {t(`alert.${kind}`)}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 const entities: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
 function decode(text: string) {
   return text.replace(/&(amp|lt|gt|quot|#39);/g, (match) => entities[match] ?? match);
@@ -551,8 +609,17 @@ function blocks(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix = ""
         }
         return <CodeBlock key={key} code={code.text} lang={lang} />;
       }
-      case "blockquote":
+      case "blockquote": {
+        const alert = alertOf((token as Tokens.Blockquote).text);
+        if (alert) {
+          return (
+            <Alert key={key} kind={alert.kind}>
+              {blocks(lexMarkdown(alert.body, false), renderMath, `${key}.`, streaming)}
+            </Alert>
+          );
+        }
         return <blockquote key={key}>{blocks((token as Tokens.Blockquote).tokens, renderMath, `${key}.`, streaming)}</blockquote>;
+      }
       case "hr":
         return <hr key={key} />;
       case "list": {

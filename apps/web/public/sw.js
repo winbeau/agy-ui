@@ -1,4 +1,4 @@
-// Shows Verre's push notifications. Registered only after a paired device turns them on; it
+// Shows AgyUI's push notifications. Registered only after a paired device turns them on; it
 // caches nothing and never handles page requests.
 
 self.addEventListener("push", (event) => {
@@ -10,7 +10,7 @@ self.addEventListener("push", (event) => {
   }
   const threadId = typeof data.threadId === "string" ? data.threadId : null;
   event.waitUntil(
-    self.registration.showNotification(typeof data.title === "string" && data.title ? data.title : "Verre", {
+    self.registration.showNotification(typeof data.title === "string" && data.title ? data.title : "AgyUI", {
       body: typeof data.body === "string" ? data.body : "",
       tag: threadId || "verre",
       // A thread keeps one notification. Without this the browser swaps in the new text silently, so

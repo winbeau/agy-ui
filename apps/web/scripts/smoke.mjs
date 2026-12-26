@@ -14,6 +14,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
+/** The interface lists conversations of this agent only, so the fixture has to serve its own under the same id. */
+const AGENT = "antigravity";
 const browserPath = process.env.CHROME_PATH || (process.platform === "win32"
   ? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
   : process.platform === "darwin"
@@ -232,6 +234,27 @@ try {
     await send("Input.insertText", { text });
     await press("Enter", 13);
   };
+  const rightClick = async (selector, text) => {
+    const point = await visiblePoint(selector, text);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "right", clickCount: 1, ...point });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "right", clickCount: 1, ...point });
+  };
+  const threadMenu = 'main header button[aria-label="More actions"]';
+  /** The thread's menu offers to release a live session and to resume any other. */
+  const isLive = async () => {
+    await click(threadMenu);
+    const state = await waitFor(() => evaluate(`(() => {
+      const labels = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.innerText.trim());
+      return labels.includes("Release agent process") ? "live" : labels.includes("Resume session") ? "released" : null;
+    })()`), "session state in the thread menu");
+    // A menu that is still opening does not hear the key.
+    await waitFor(async () => {
+      if (await evaluate(`!document.querySelector('[role="menu"]')`)) return true;
+      await press("Escape", 27);
+      await delay(200);
+    }, "closed thread menu");
+    return state === "live";
+  };
   const copyPairLink = async (origin, previous) => {
     await click("button", "Pair a device");
     await click("button", "Copy pairing link");
@@ -263,7 +286,7 @@ try {
       return fetch(input, init);
     };
   })()` });
-  await send("Page.navigate", { url: new URL(`/new?agent=fake&lang=en${endpoint.hash}`, endpoint).href });
+  await send("Page.navigate", { url: new URL(`/new?agent=${AGENT}&lang=en${endpoint.hash}`, endpoint).href });
   await textOnScreen("Connection lost. Reconnecting…");
   assert.equal(await evaluate("location.hash"), "", "redact the local token before exchanging it");
   await click("button", "Retry");
@@ -284,7 +307,7 @@ try {
     await click('form button[type="submit"]', "Start");
     await textOnScreen(remoteProxy.origin);
     const original = new URL(await copyPairLink(remoteProxy.origin));
-    const remoteNewThread = new URL(`/new?agent=fake&lang=en${original.hash}`, original);
+    const remoteNewThread = new URL(`/new?agent=${AGENT}&lang=en${original.hash}`, original);
     const { targetId } = await send("Target.createTarget", { url: "about:blank" }, null);
     ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }, null));
     remoteSignIn = { targetId, sessionId };
@@ -292,7 +315,7 @@ try {
     await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await send("Page.navigate", { url: remoteNewThread.href });
     await click("button", "Connect");
-    await textOnScreen("Sign-in runs on the computer running Verre.");
+    await textOnScreen("Sign-in runs on the computer running AgyUI.");
     assert.equal(await evaluate(`[...document.querySelectorAll("button")].some((button) => button.innerText.trim() === "Fake device code")`), false);
     await evaluate(`(() => {
       const transmit = WebSocket.prototype.send;
@@ -306,7 +329,7 @@ try {
     await textOnScreen("Sign in required");
     sessionId = localSession;
     await send("Page.bringToFront");
-    await send("Page.navigate", { url: new URL("/new?agent=fake&lang=en", endpoint).href });
+    await send("Page.navigate", { url: new URL(`/new?agent=${AGENT}&lang=en`, endpoint).href });
   }
   await click("button", "Fake device code");
   await visiblePoint("a", "https://example.test/device");
@@ -322,15 +345,15 @@ try {
   fixture.stdin.write("complete-sign-in\n");
   assert.deepEqual(await completed, ["sign-in completed"]);
   await send("Page.bringToFront");
-  await visiblePoint("button", "Options…");
+  await visiblePoint('button[aria-label^="Model: "]', "Native");
   await send("Target.closeTarget", { targetId: providerTab }, null);
   if (remoteSignIn) {
     sessionId = remoteSignIn.sessionId;
     await send("Page.bringToFront");
-    await visiblePoint("button", "Options…");
+    await visiblePoint('button[aria-label^="Model: "]', "Native");
     await send("Page.navigate", { url: `${remoteProxy.origin}/settings/remote?lang=en` });
     await tap("button", "Revoke");
-    await textOnScreen("Connect to Verre");
+    await textOnScreen("Connect to AgyUI");
     await send("Target.closeTarget", { targetId: remoteSignIn.targetId }, null);
     sessionId = localSession;
     await send("Page.bringToFront");
@@ -340,7 +363,7 @@ try {
   await click(backgroundOnly);
   await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(backgroundOnly)})?.getAttribute("aria-checked") === "false"`),
     "notifications enabled for the current thread");
-  const projectDraft = new URL("/new?agent=fake&lang=en", endpoint);
+  const projectDraft = new URL(`/new?agent=${AGENT}&lang=en`, endpoint);
   projectDraft.searchParams.set("project", profile);
   const expectDraft = (value) => waitFor(() => evaluate(`document.querySelector("textarea[data-composer]")?.value === ${JSON.stringify(value)}`), `draft: ${value}`);
   const clearDraft = async () => {
@@ -350,13 +373,13 @@ try {
   };
   const selectQuickChat = async () => {
     await click('button[aria-label="Project"]');
-    await click('[role="option"]', "Quick chat");
+    await click("button", "No Project");
     await waitFor(() => evaluate(`document.querySelector('textarea[data-composer="new"]') !== null`), "quick chat selected");
   };
   await send("Page.navigate", { url: projectDraft.href });
   await click("textarea");
   await send("Input.insertText", { text: "Unsent project notes" });
-  await click('button[aria-label="New thread"]');
+  await click("button", "New Conversation");
   await expectDraft("");
   await click("textarea");
   await send("Input.insertText", { text: "Separate quick chat" });
@@ -375,8 +398,8 @@ try {
   await expectDraft("Unsent project notes");
   await clearDraft();
   assert.equal(await evaluate('localStorage.getItem("verre:drafts")'), null, "moving a draft leaves no duplicate");
-  await send("Page.navigate", { url: new URL("/new?agent=fake&lang=en", endpoint).href });
-  await click("button", "Options…");
+  await send("Page.navigate", { url: new URL(`/new?agent=${AGENT}&lang=en`, endpoint).href });
+  await visiblePoint('button[aria-label^="Model: "]', "Native");
   assert.equal(await evaluate(`document.body.innerText.includes("Sign in required")`), false);
   await evaluate(`(() => {
     const transmit = WebSocket.prototype.send;
@@ -387,7 +410,7 @@ try {
       return transmit.call(this, message);
     };
   })()`);
-  await visiblePoint('button[aria-label="Model"]', "Native");
+  await visiblePoint('button[aria-label^="Model: "]', "Native");
   const imagePath = join(profile, "attachment.png");
   writeFileSync(imagePath, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
   const { root: documentNode } = await send("DOM.getDocument");
@@ -405,27 +428,28 @@ try {
   await textOnScreen("Confirm?");
   assert.equal(await evaluate("window.completionNotifications"), 0, "startup idle status cannot send a completion notification");
   await visiblePoint('button[aria-label="Stop"]');
-  await waitFor(() => evaluate(`Boolean(document.querySelector('[role="img"][aria-label*="5h"][aria-label*="7d"]'))`), "both short rate-limit labels");
+  await waitFor(() => evaluate(`Boolean(document.querySelector('button[aria-label*="5h"][aria-label*="7d"]'))`), "both short rate-limit labels");
   await waitFor(() => evaluate(`document.querySelector('img[alt="Image"]')?.naturalWidth === 1`), "sent attachment");
   await textOnScreen("Fake stream");
   await click("textarea[data-composer]");
+  await send("Input.insertText", { text: "Take " });
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "1", code: "Digit1", text: "1", windowsVirtualKeyCode: 49 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "1", code: "Digit1", windowsVirtualKeyCode: 49 });
-  assert.equal(await evaluate(`document.querySelector("textarea[data-composer]").value`), "1", "a digit in an empty composer stays in the draft");
+  assert.equal(await evaluate(`document.querySelector("textarea[data-composer]").value`), "Take 1", "a digit in a started message stays in the draft");
+  await evaluate(`document.querySelector("textarea[data-composer]").select()`);
   await press("Backspace", 8);
   await evaluate(`document.querySelector("textarea[data-composer]").blur()`);
   await press("1", 49);
   await visiblePoint("[data-docked-request] button", "Always allow");
-  assert.equal(await evaluate(`document.querySelector("[data-docked-request] kbd")?.offsetParent`), null, "approval shortcut badges stay hidden until focused");
+  assert(await evaluate(`document.querySelector("[data-docked-request] kbd")?.offsetParent !== null`), "approval buttons name their digit");
   await evaluate(`document.querySelector("[data-docked-request] button").focus()`);
-  assert(await evaluate(`document.querySelector("[data-docked-request] kbd")?.offsetParent !== null`), "approval shortcut badges show when focused");
   for (const flag of ["repeat", "isComposing", "ctrlKey", "altKey", "metaKey"]) {
     assert(await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true, cancelable: true, ${flag}: true }))`));
   }
   assert(await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "!", shiftKey: true, bubbles: true, cancelable: true }))`));
   await sendPrompt("Follow-up while approval is pending");
   await textOnScreen("Queued");
-  await evaluate(`document.querySelector("[data-docked-request] button").focus()`);
+  assert.equal(await evaluate(`document.activeElement?.matches("textarea[data-composer]") && document.activeElement.value`), "", "an empty composer has focus");
   await press("2", 50);
   await waitFor(() => evaluate("window.completionNotifications === 1"), "one completion notification after the response");
   await textOnScreen("Follow-up while approval is pending");
@@ -435,15 +459,14 @@ try {
   assert.equal(await evaluate("window.completionNotifications"), 1, "cancelling the queued turn cannot send a completion notification");
   await click('button[aria-label="Copy response"]');
   await waitFor(async () => (await evaluate("navigator.clipboard.readText()")) === "Fake stream", "copied response");
-  const duration = await visiblePoint(".group\\/turn-footer button", "4s");
-  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...duration });
+  const age = await visiblePoint('button[aria-label^="Turn details"]');
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...age });
+  await textOnScreen("took 4s");
   await textOnScreen("12 in · 7 out");
   await sendPrompt("Show a reviewable failure");
   await textOnScreen("Fake reviewable failure");
   const failedChat = 'button[aria-current="page"]:has([aria-label="Failed"])';
-  const failedPoint = await visiblePoint(failedChat);
-  await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "right", clickCount: 1, ...failedPoint });
-  await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "right", clickCount: 1, ...failedPoint });
+  await rightClick(failedChat);
   await click('[role="menuitem"]', "Mark as viewed");
   await waitFor(() => evaluate(`!document.querySelector(${JSON.stringify(failedChat)})`), "failure reminder cleared");
   await textOnScreen("Fake reviewable failure");
@@ -454,7 +477,7 @@ try {
     WebSocket.prototype.send = function (message) {
       try {
         const request = JSON.parse(message);
-        if (request.method === "prefs.set" && request.params?.prefs?.agentOptions?.fake?.model === "chosen") {
+        if (request.method === "prefs.set" && request.params?.prefs?.agentOptions?.${AGENT}?.model === "chosen") {
           const id = request.id;
           const onMessage = (event) => {
             if (typeof event.data !== "string") return;
@@ -470,17 +493,16 @@ try {
       return transmit.call(this, message);
     };
   })()`);
-  await click('button[aria-label="Model"]');
-  await click('[role="menuitemradio"]', "Chosen");
-  await visiblePoint('button[aria-label="Model"]', "Chosen");
+  await click('button[aria-label^="Model: "]');
+  await click('[role="menuitem"]', "Chosen");
+  await visiblePoint('button[aria-label^="Model: "]', "Chosen");
   await waitFor(() => evaluate("window.savedChosenModel === true"), "remembered model persisted to core");
-  await send("Page.navigate", { url: new URL("/new?agent=fake&lang=en", endpoint).href });
-  await visiblePoint("button", "Options…");
-  await visiblePoint('button[aria-label="Permissions"]', "Review");
-  await visiblePoint('button[aria-label="Model"]', "Chosen");
-  await send("Page.navigate", { url: new URL("/t/fake%3Alive?lang=en", endpoint).href });
+  await send("Page.navigate", { url: new URL(`/new?agent=${AGENT}&lang=en`, endpoint).href });
+  await visiblePoint('button[aria-label^="Model: "]', "Chosen");
+  assert.equal(await evaluate(`document.body.innerText.includes("Options…")`), false, "options of a remembered model load by themselves");
+  await send("Page.navigate", { url: new URL(`/t/${AGENT}%3Alive?lang=en`, endpoint).href });
   await textOnScreen("Fake reviewable failure");
-  await click("button", "Search");
+  await click('button[aria-label="Search"]');
   const paletteInput = '[role="dialog"] input';
   const searchFor = async (text) => {
     await evaluate(`document.querySelector(${JSON.stringify(paletteInput)}).select()`);
@@ -492,7 +514,7 @@ try {
   await searchFor("release");
   await press("Enter", 13);
   await textOnScreen("No matching threads");
-  assert(await evaluate(`Boolean(document.querySelector('header [aria-label="Live"]'))`), "fast Enter cannot release the live agent");
+  assert.equal(await evaluate(`/Agent process released|Background work is still running/.test(document.body.innerText)`), false, "fast Enter cannot release the live agent");
   await searchFor("paper");
   await textOnScreen("No matching threads");
   assert.equal(await evaluate(`document.querySelector('[role="dialog"]').innerText.includes("Themes")`), false);
@@ -504,37 +526,39 @@ try {
   await visiblePoint(paletteInput);
   await press("Escape", 27);
   await waitFor(() => evaluate(`!document.querySelector('[role="dialog"]')`), "closed action search");
-  await click('button[aria-label="More actions"]');
+  await click(threadMenu);
   await click('[role="menuitem"]', "Release agent process");
   await textOnScreen("Background work is still running");
   await click('[role="dialog"] button', "Cancel");
   await waitFor(() => evaluate(`!document.querySelector('[role="dialog"]')`), "dismissed release confirmation");
-  await click('button[aria-label="More actions"]');
+  await click(threadMenu);
   await click('[role="menuitem"]', "Release agent process");
   await click('[role="dialog"] button', "Release and end them");
   await textOnScreen("Agent process released.");
-  const isLive = () => evaluate(`Boolean(document.querySelector('header [aria-label="Live"]'))`);
   const release = async () => {
-    await click('button[aria-label="More actions"]');
+    await click(threadMenu);
     await click('[role="menuitem"]', "Release agent process");
     await click('[role="dialog"] button', "Release and end them");
     await waitFor(async () => !(await isLive()), "released the resumed session");
   };
   assert.equal(await isLive(), false, "releasing ended the session");
-  await click('button[aria-label="More actions"]');
+  await click(threadMenu);
   await click('[role="menuitem"]', "Resume session");
   await waitFor(isLive, "menu resumed the session");
   assert.equal(await evaluate(`Boolean(document.querySelector('button[aria-label="Stop"]'))`), false);
   await release();
   await click("button", "Missing & temporary folders");
-  const projectPath = await waitFor(() => evaluate(`document.querySelector('[class~="group/project-folder"] button[title]')?.title`), "fixture workspace");
-  await click('[class~="group/project-folder"] button[aria-label="More actions"]');
-  await click('[role="menuitem"]', "Archive inactive chats");
-  await textOnScreen("Archive inactive chats in workspace?");
+  const projectRow = '[class~="group/project"] button[title$="workspace"]';
+  const projectPath = await waitFor(() => evaluate(`document.querySelector(${JSON.stringify(projectRow)})?.title`), "fixture workspace");
+  const archiveProject = async () => {
+    await rightClick(projectRow);
+    await click('[role="menuitem"]', "Archive inactive chats");
+    await textOnScreen("Archive inactive chats in workspace?");
+  };
+  await archiveProject();
   await click('[role="dialog"] button', "Cancel");
   await waitFor(() => evaluate('!document.querySelector(\'[role="dialog"]\')'), "cancelled bulk archive");
-  await click('[class~="group/project-folder"] button[aria-label="More actions"]');
-  await click('[role="menuitem"]', "Archive inactive chats");
+  await archiveProject();
   await click('[role="dialog"] button', "Archive");
   await textOnScreen("Chats archived:");
   await sendPrompt("Resume after releasing");
@@ -554,7 +578,7 @@ try {
   await waitFor(() => evaluate(`!document.querySelector('[role="dialog"]')`), "cancelled editing with background work");
   assert.equal(await edits(), editable, "cancelling keeps the original conversation");
   assert.equal(await evaluate(`document.querySelector("textarea[data-composer]").value`), "Unsent notes", "cancelling keeps the original draft");
-  assert(await evaluate(`Boolean(document.querySelector('header [aria-label="Live"]'))`), "cancelling keeps the session live");
+  assert(await isLive(), "cancelling keeps the session live");
   await evaluate(`[...document.querySelectorAll('button[aria-label="Edit from here"]')].at(-1).click()`);
   await click('[role="dialog"] button', "Edit");
   await click('[role="dialog"] button', "Release and edit");
@@ -567,13 +591,11 @@ try {
   await click('button[aria-label="Stop"]');
   await waitFor(() => evaluate(`!document.querySelector('button[aria-label="Stop"]')`), "edited turn cancelled");
   // Live idle threads must still expose the hover archive action and undo cleanly.
-  await waitFor(
-    () => evaluate(`Boolean(document.querySelector('header [aria-label="Live"]')) && !document.querySelector('button[aria-label="Stop"]')`),
-    "live idle thread state before hover archive",
-  );
+  await waitFor(() => evaluate(`!document.querySelector('button[aria-label="Stop"]')`), "idle thread before hover archive");
+  assert(await isLive(), "the thread is live before hover archive");
   const liveRow = await visiblePoint('button[aria-current="page"]', "Agent title");
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: liveRow.x, y: liveRow.y });
-  await click('button[aria-current="page"] [role="button"][aria-label="Archive"]');
+  await click('div:has(> button[aria-current="page"]) button[aria-label="Archive"]');
   await textOnScreen("Thread archived");
   await waitFor(() => evaluate(`Boolean([...document.querySelectorAll("header span")].find((node) => node.textContent?.trim() === "Archived"))`), "live idle thread archived via hover button");
   const undoPoint = await waitFor(
@@ -601,9 +623,9 @@ try {
   await waitFor(() => evaluate(`document.querySelector('[data-right-drawer="side"]').innerText.includes("Side answer: And then?")`), "second side question");
   assert.equal(await edits(), promptCount, "side questions stay out of the conversation");
   assert.equal(await evaluate(`document.querySelector("textarea[data-composer]").value`), "", "a side question clears the composer");
-  await click('[data-right-drawer="side"] button[aria-label="Close"]');
+  await click('[data-right-drawer="side"] button[aria-label="Toggle side panel"]');
   await waitFor(() => evaluate(`!document.querySelector("[data-right-drawer]")`), "closed side panel");
-  await click("button", "Search");
+  await click('button[aria-label="Search"]');
   await click('[role="dialog"] input');
   await send("Input.insertText", { text: "Browser regression prompt" });
   await waitFor(() => evaluate(`document.querySelector('[role="dialog"] mark')?.textContent === "Browser regression prompt"`), "full-text search result");
@@ -611,7 +633,7 @@ try {
   await waitFor(() => evaluate(`!document.querySelector('[role="dialog"]')`), "closed search dialog");
   await click('button[aria-label="Settings"]');
   await waitFor(() => evaluate(`location.pathname.startsWith("/settings")`), "settings view");
-  await send("Page.navigate", { url: new URL("/t/fake%3Ahistory?lang=en", endpoint).href });
+  await send("Page.navigate", { url: new URL(`/t/${AGENT}%3Ahistory?lang=en`, endpoint).href });
   await textOnScreen("History line 450");
   await textOnScreen("Score by level");
   await textOnScreen("Relative count");
@@ -672,7 +694,7 @@ try {
   await click("button", "Jump to latest");
   await waitFor(async () => await renderedRows() === 60, "jumping to the latest page trims the window");
   await textOnScreen("Score by level");
-  await send("Page.navigate", { url: new URL("/t/fake%3Alive?lang=en", endpoint).href });
+  await send("Page.navigate", { url: new URL(`/t/${AGENT}%3Alive?lang=en`, endpoint).href });
   await textOnScreen("Resume after releasing");
   const beforeHistoryReload = await evaluate("performance.timeOrigin");
   await send("Page.reload");
@@ -703,7 +725,7 @@ try {
   );
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await waitFor(() => evaluate("innerHeight === 900 && document.documentElement.clientHeight === 900"), "restored desktop viewport");
-  await click('main header button[aria-label="More actions"]');
+  await click(threadMenu);
   await waitFor(() => evaluate(`(() => {
     const menu = document.querySelector('[role="menu"][data-open]:not([data-starting-style])');
     return menu?.contains(document.activeElement) && !menu.getAnimations().length;
@@ -716,15 +738,15 @@ try {
   await waitFor(() => evaluate(`document.querySelector('[role="menuitemcheckbox"][aria-checked="true"]')?.innerText.trim() === "CLI"`), "CLI history filter");
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
-  await send("Page.navigate", { url: new URL("/new?agent=fake&lang=en", endpoint).href });
-  await tap('button[aria-label="Model"]');
-  await tap('[role="menuitemradio"]', "Native");
-  await visiblePoint('button[aria-label="Model"]', "Native");
-  await tap('button[aria-label="Model"]');
-  await tap('[role="menuitemradio"]', "Chosen");
-  await visiblePoint('button[aria-label="Model"]', "Chosen");
+  await send("Page.navigate", { url: new URL(`/new?agent=${AGENT}&lang=en`, endpoint).href });
+  await tap('button[aria-label^="Model: "]');
+  await tap('[role="menuitem"]', "Native");
+  await visiblePoint('button[aria-label^="Model: "]', "Native");
+  await tap('button[aria-label^="Model: "]');
+  await tap('[role="menuitem"]', "Chosen");
+  await visiblePoint('button[aria-label^="Model: "]', "Chosen");
   await tap('button[aria-label="Toggle sidebar"]');
-  await textOnScreen("Active");
+  await textOnScreen("Projects");
   await tap('[role="dialog"] button', "Agent title");
   await textOnScreen("Keep an active thread visible through filters");
   await tap('button[aria-label="Stop"]');
@@ -787,16 +809,16 @@ try {
       for (const handleDrop of dropHandlers()) handleDrop({ payload: { paths } });
     };
   })()` });
-  await send("Page.navigate", { url: new URL("/t/fake%3Alive?lang=en", endpoint).href });
+  await send("Page.navigate", { url: new URL(`/t/${AGENT}%3Alive?lang=en`, endpoint).href });
   await textOnScreen("Keep an active thread visible through filters");
   await waitFor(() => evaluate("window.desktopDropReady?.()"), "desktop file drop subscription");
   await evaluate(`dropDesktopFiles(${JSON.stringify([imagePath])})`);
   const composerImage = `document.querySelector('img[alt=""][src^="blob:"]')?.naturalWidth === 1`;
   await waitFor(() => evaluate(composerImage), "native bridge image preview");
   await click('button[aria-label="Add"]');
-  await click('[role="menuitem"]', "Attach");
+  await click('[role="menuitem"]', "Files");
   await waitFor(() => evaluate(`typeof finishFilePicker === "function"`), "native file picker");
-  await click('button[aria-label="New thread"]');
+  await click("button", "New Conversation");
   await waitFor(() => evaluate(`location.pathname.startsWith("/new")`), "new thread view");
   await evaluate(`finishFilePicker()`);
   assert.equal(await evaluate(`document.querySelector("textarea")?.value ?? ""`), "", "The file picker must not edit the new draft");
@@ -822,7 +844,7 @@ try {
   await send("Page.reload");
   await waitFor(() => evaluate(`performance.timeOrigin !== ${beforeImageReload}`), "new document for image restoration");
   await waitFor(() => evaluate(`${previews} === 5`), "restored draft images");
-  await click("textarea");
+  await evaluate(`document.querySelector("textarea[data-composer]").focus()`);
   await press("End", 35);
   await send("Input.insertText", { text: "Desktop attachment regression" });
   await press("Enter", 13);
@@ -888,7 +910,7 @@ try {
     return endpoint?.value === ${JSON.stringify(transcriptionUrl)} && terms?.value === "verre = Verre";
   })()`), "saved voice settings after reload");
   await textOnScreen("Local endpoint");
-  await click('button[aria-label="New thread"]');
+  await click("button", "New Conversation");
   const dictate = 'button[aria-label="Voice input"]';
   await click(dictate);
   await waitFor(() => evaluate(`testMicrophone.length === 1`), "pending microphone permission");
@@ -897,7 +919,7 @@ try {
   await evaluate(`testMicrophone[0].allow()`);
   await waitFor(() => evaluate(`testMicrophone[0].tracks?.[0].readyState === "ended"`), "microphone released after leaving the composer");
   assert.equal(recordings.length, 0, "Abandoned microphone access must never submit audio");
-  await click('button[aria-label="New thread"]');
+  await click("button", "New Conversation");
   await click(dictate);
   await waitFor(() => evaluate(`testMicrophone.length === 2`), "second microphone request");
   assert(!await evaluate(`[...document.querySelectorAll(${JSON.stringify(dictate)})].some((button) => button.getClientRects().length)`),
@@ -925,7 +947,7 @@ try {
   await send("Input.insertText", { text: `http://127.0.0.1:${voiceServer.address().port}/v1/chat/completions` });
   await press("Tab", 9);
   await waitFor(() => evaluate(`document.querySelector('input[placeholder*="/v1/chat/completions"]')?.value.endsWith("/v1/chat/completions")`), "saved cleanup endpoint");
-  await click('button[aria-label="New thread"]');
+  await click("button", "New Conversation");
   const holdModifiers = process.platform === "darwin" ? 4 | 8 : 2 | 8;
   const shortcut = { key: "M", code: "KeyM", windowsVirtualKeyCode: 77, modifiers: holdModifiers };
   await evaluate(`(() => { const draft = document.querySelector("textarea"); draft.focus(); draft.select(); })()`);
@@ -1179,7 +1201,7 @@ try {
     await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     pairingUrl.searchParams.set("lang", "en");
     await send("Page.navigate", { url: pairingUrl.href });
-    await textOnScreen("Connect to Verre");
+    await textOnScreen("Connect to AgyUI");
     assert(await evaluate("isSecureContext"));
     assert.equal(await evaluate("document.querySelector('#pair-code').value"), code);
     assert.equal(await evaluate("location.hash"), "");
@@ -1213,7 +1235,7 @@ try {
     const paired = await waitFor(() => evaluate(`!document.querySelector("#pair-code") ? "connected"
       : document.body.innerText.includes("This code is incorrect") ? "code consumed" : null`), "paired device signed in");
     assert.equal(paired, "connected", "retry must recover the device from the lost pairing response");
-    await send("Page.navigate", { url: `${origin}/t/fake%3Alive?lang=en` });
+    await send("Page.navigate", { url: `${origin}/t/${AGENT}%3Alive?lang=en` });
     await textOnScreen("Browser regression prompt");
     await sendPrompt("Request approval before stop");
     await textOnScreen("Confirm?");
@@ -1312,19 +1334,19 @@ try {
     assert.equal(await evaluate(`document.body.innerText.split(${JSON.stringify(retryPrompt)}).length - 1`), 1);
 
     const openNewRemoteThread = async (project) => {
-      const url = new URL("/new?agent=fake&lang=en", origin);
+      const url = new URL(`/new?agent=${AGENT}&lang=en`, origin);
       if (project) url.searchParams.set("project", project);
       await send("Page.navigate", { url: url.href });
       await waitFor(() => evaluate('location.pathname === "/new" && document.querySelector("main h1") !== null'),
         "new remote conversation loaded");
-      await visiblePoint('button[aria-label="Model"]');
+      await visiblePoint('button[aria-label^="Model: "]');
     };
     const firstPrompt = "One native session after a lost start response";
     await openNewRemoteThread(projectPath);
     await evaluate('window.holdRecovery = true; window.dropResponseFor = "threads.start"');
     await sendPrompt(firstPrompt);
     const original = await waitFor(() => evaluate("window.droppedResponse?.result?.thread.id"), "lost start response");
-    assert.equal(original, "fake:live-2");
+    assert.equal(original, `${AGENT}:live-2`);
     await waitFor(() => evaluate(`window.recoveryHeld
       && document.querySelector("[data-outgoing]")?.innerText.includes(${JSON.stringify(firstPrompt)})`),
       "message kept on screen while its delivery is being confirmed");
@@ -1348,14 +1370,14 @@ try {
     await evaluate('window.dropRequestFor = "threads.start"');
     await sendPrompt(undelivered);
     await waitFor(() => evaluate("window.droppedRequest === true"), "lost start request");
-    await textOnScreen("Verre could not confirm delivery.");
+    await textOnScreen("AgyUI could not confirm delivery.");
     await waitFor(() => evaluate(`document.querySelector("textarea")?.value === ${JSON.stringify(undelivered)}`),
       "unconfirmed message returned to the composer");
     await send("Page.reload");
     await waitFor(() => evaluate(`document.querySelector("textarea")?.value === ${JSON.stringify(undelivered)}`),
       "unconfirmed new-thread draft restored after reload");
     await click('button[aria-label="Send"]');
-    await textOnScreen("Verre could not confirm delivery.");
+    await textOnScreen("AgyUI could not confirm delivery.");
     await visiblePoint("button", "Send anyway");
     assert.equal(await evaluate("location.pathname"), "/new");
     assert.equal(await evaluate('document.querySelector("textarea")?.value'), undelivered);
@@ -1363,7 +1385,7 @@ try {
     await press("End", 35);
     await send("Input.insertText", { text: " after checking history" });
     await click('button[aria-label="Send"]');
-    await waitFor(() => evaluate('decodeURIComponent(location.pathname) === "/t/fake:live-3"'), "fresh start after editing the draft");
+    await waitFor(() => evaluate(`decodeURIComponent(location.pathname) === "/t/${AGENT}:live-3"`), "fresh start after editing the draft");
     await textOnScreen(`${undelivered} after checking history`);
     await click("button", "Allow once");
 
@@ -1371,12 +1393,12 @@ try {
     await evaluate('window.droppedRequest = false; window.dropRequestFor = "threads.send"');
     await sendPrompt(verbatimResend);
     await waitFor(() => evaluate("window.droppedRequest === true"), "lost follow-up request");
-    await textOnScreen("Verre could not confirm delivery.");
+    await textOnScreen("AgyUI could not confirm delivery.");
     await send("Page.reload");
     await waitFor(() => evaluate(`document.querySelector("textarea")?.value === ${JSON.stringify(verbatimResend)}`),
       "unconfirmed follow-up draft restored after reload");
     await click('button[aria-label="Send"]');
-    await textOnScreen("Verre could not confirm delivery.");
+    await textOnScreen("AgyUI could not confirm delivery.");
     await click("button", "Send anyway");
     await waitFor(() => evaluate(`document.querySelector("textarea")?.value === ""`), "verbatim resend submitted");
     await textOnScreen(verbatimResend);
@@ -1390,7 +1412,7 @@ try {
       window.childListRequests = 0;
       window.mockChildrenFor = threadId;
       window.mockChildren = [{
-        id: "fake:spawned-live", agentId: "fake", nativeId: "spawned-live",
+        id: "${AGENT}:spawned-live", agentId: "${AGENT}", nativeId: "spawned-live",
         title: "Live subagent title", preview: null, cwd: null,
         createdAt: 1, updatedAt: 2, status: "running", unseenFailureId: null,
         live: true, source: "exec", origin: null, resumable: true,
@@ -1414,14 +1436,14 @@ try {
               type: "tool_call", callId: "spawn-live", kind: "agent",
               name: "spawnAgent", title: "spawnAgent", status: "in_progress",
               input: null, output: null, content: [], locations: [],
-              childThreadIds: ["fake:spawned-live"],
+              childThreadIds: ["${AGENT}:spawned-live"],
             },
           },
         },
       });
     })()`);
     await waitFor(
-      () => evaluate(`document.querySelector('[data-child-capsule="fake:spawned-live"]')?.innerText.includes("Live subagent title")`),
+      () => evaluate(`document.querySelector('[data-child-capsule="${AGENT}:spawned-live"]')?.innerText.includes("Live subagent title")`),
       "subagent capsule refreshed immediately from item_added childThreadIds",
     );
     assert.equal(await evaluate("window.childListRequests"), 1, "fetched children once for newly linked child");
@@ -1442,7 +1464,7 @@ try {
                 type: "tool_call", callId: "spawn-live", kind: "agent",
                 name: "spawnAgent", title: "spawnAgent", status: step === 0 ? "in_progress" : "completed",
                 input: null, output: null, content: [], locations: [],
-                childThreadIds: ["fake:spawned-live", "fake:missing-child"],
+                childThreadIds: ["${AGENT}:spawned-live", "${AGENT}:missing-child"],
               },
             },
           },
@@ -1462,14 +1484,14 @@ try {
     await click("textarea");
     await send("Input.insertText", { text: "Keep working here" });
     await evaluate("window.deliverStart()");
-    await waitFor(() => evaluate(`window.closedThread === "fake:live-4"`), "unused subscription closed after a late start");
+    await waitFor(() => evaluate(`window.closedThread === "${AGENT}:live-4"`), "unused subscription closed after a late start");
     await expectDraft("Keep working here");
     assert.equal(await evaluate("location.pathname"), "/new", "a delayed response must not steal navigation");
     await openNewRemoteThread(projectPath);
     await expectDraft("");
 
     await send("Target.closeTarget", { targetId: remoteTarget }, null);
-    const remoteThreadUrl = `${origin}/t/fake%3Alive?lang=en`;
+    const remoteThreadUrl = `${origin}/t/${AGENT}%3Alive?lang=en`;
     const openRemoteTab = async (url = remoteThreadUrl) => {
       const { targetId } = await send("Target.createTarget", { url: "about:blank" }, null);
       ({ sessionId } = await send("Target.attachToTarget", { targetId, flatten: true }, null));
@@ -1511,7 +1533,7 @@ try {
     await textOnScreen("No devices paired yet.");
     sessionId = reopened.sessionId;
     await send("Page.bringToFront");
-    await textOnScreen("Connect to Verre");
+    await textOnScreen("Connect to AgyUI");
     assert.equal(await evaluate('localStorage.getItem("verre:remote-session")'), null, "revocation clears the remembered session");
     assert.equal(await evaluate('Object.keys(sessionStorage).some((key) => key.startsWith("verre:remote-drafts:"))'),
       false, "revocation clears the pairing's saved drafts");
@@ -1529,11 +1551,11 @@ try {
     await waitFor(() => evaluate('!document.querySelector("#pair-code")'), "temporary pairing completed");
     assert.notEqual(await evaluate('sessionStorage.getItem("verre:session")'), null, "temporary session stays in the tab");
     assert.equal(await evaluate('localStorage.getItem("verre:remote-session")'), null);
-    await send("Page.navigate", { url: `${origin}/t/fake%3Alive?lang=en` });
+    await send("Page.navigate", { url: `${origin}/t/${AGENT}%3Alive?lang=en` });
     await textOnScreen("Request approval before stop");
     await send("Target.closeTarget", { targetId: temporary.targetId }, null);
     await openRemoteTab();
-    await textOnScreen("Connect to Verre");
+    await textOnScreen("Connect to AgyUI");
 
     sessionId = hostSession;
     await send("Page.bringToFront");

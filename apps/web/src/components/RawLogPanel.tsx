@@ -1,16 +1,17 @@
-import { CopyIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, CopyIcon, RefreshCwIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { client } from "~/api/client";
 import type { RawEntry } from "~/api/types";
 import { htmlLangTag, useLang, useT } from "~/i18n";
 import { clockTime } from "~/lib/format";
 import { cn, copyText } from "~/lib/utils";
-import { actions, useStore } from "~/state/store";
+import { useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { Button } from "./ui/button";
 import { Tip } from "./ui/overlay";
 import { Spinner } from "./ui/primitives";
 import { DrawerHeader } from "./drawer/DrawerHeader";
+import { PanelNotice } from "./drawer/files/PanelNotice";
 
 type Direction = RawEntry["direction"];
 const DIRECTIONS: Direction[] = ["spawn", "sent", "received", "stderr"];
@@ -47,11 +48,12 @@ const RawLine = memo(function RawLine({ entry }: { entry: RawEntry }) {
 });
 
 /** The wire log: the evidence that Verre forwards exactly what the user typed and nothing else. */
-export function RawLogPanel({ threadId }: { threadId: string }) {
+export function RawLogPanel({ threadId, onBack }: { threadId: string; onBack: () => void }) {
   const t = useT();
   const [entries, setEntries] = useState<RawEntry[] | null>(null);
   const [filter, setFilter] = useState<Direction | null>(null);
   const [loading, setLoading] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const version = useStore((s) => `${s.open[threadId]?.items.length ?? 0}:${s.open[threadId]?.summary.status ?? ""}`);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -60,8 +62,9 @@ export function RawLogPanel({ threadId }: { threadId: string }) {
     try {
       const result = await client().request("threads.raw", { threadId, limit: 2000 });
       setEntries(result.entries);
+      setFailure(null);
     } catch (error) {
-      toast.error(errorMessage(error));
+      setFailure(errorMessage(error));
     } finally {
       setLoading(false);
     }
@@ -84,56 +87,56 @@ export function RawLogPanel({ threadId }: { threadId: string }) {
   const shown = (entries ?? []).filter((entry) => !filter || entry.direction === filter);
   return (
     <>
-      <DrawerHeader className="border-b-0">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{t("raw.title")}</div>
-          <div className="line-clamp-2 text-xs text-muted-foreground" title={t("raw.subtitle")}>{t("raw.subtitle")}</div>
+      <DrawerHeader className="gap-1 ps-2">
+        <Tip label={t("files.back")}>
+          <Button size="icon-sm" variant="ghost-muted" aria-label={t("files.back")} onClick={onBack}>
+            <ArrowLeftIcon />
+          </Button>
+        </Tip>
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+          {[null, ...DIRECTIONS].map((direction) => (
+            <button
+              key={direction ?? "all"}
+              type="button"
+              aria-pressed={filter === direction}
+              onClick={() => setFilter(direction)}
+              className={cn(
+                "h-6 shrink-0 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                filter === direction && "bg-accent text-foreground",
+              )}
+            >
+              {direction ? t(`raw.dir.${direction}`) : t("raw.filterAll")}
+            </button>
+          ))}
         </div>
+        <span className="ms-auto shrink-0 ps-1 text-xs tabular-nums text-muted-foreground @max-[26rem]:hidden">{t("raw.entries", { n: shown.length })}</span>
         <Tip label={t("raw.refresh")}>
-          <Button size="icon-sm" variant="ghost" aria-label={t("raw.refresh")} onClick={() => void load()}>
+          <Button size="icon-sm" variant="ghost-muted" aria-label={t("raw.refresh")} className="@max-[26rem]:ms-auto" onClick={() => void load()}>
             {loading ? <Spinner className="size-3.5" /> : <RefreshCwIcon />}
           </Button>
         </Tip>
-        <Button
-          size="xs"
-          variant="outline"
-          aria-label={t("raw.copyAll")}
-          disabled={!entries?.length}
-          onClick={() =>
-            void copyText(shown.map((entry) => JSON.stringify(entry)).join("\n")).then(() => toast.success(t("common.copied")))
-          }
-        >
-          <CopyIcon />
-          <span className="@max-[17rem]:hidden">{t("raw.copyAll")}</span>
-        </Button>
-        <Tip label={t("common.close")}>
-          <Button size="icon-sm" variant="ghost" aria-label={t("common.close")} onClick={actions.closeDrawer}>
-            <XIcon />
+        <Tip label={t("raw.copyAll")}>
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={t("raw.copyAll")}
+            disabled={shown.length === 0}
+            onClick={() =>
+              void copyText(shown.map((entry) => JSON.stringify(entry)).join("\n")).then((ok) => ok && toast.success(t("common.copied")))
+            }
+          >
+            <CopyIcon />
           </Button>
         </Tip>
       </DrawerHeader>
-      <div className="flex shrink-0 items-center gap-1 border-b px-3 pb-2">
-        {[null, ...DIRECTIONS].map((direction) => (
-          <button
-            key={direction ?? "all"}
-            type="button"
-            aria-pressed={filter === direction}
-            onClick={() => setFilter(direction)}
-            className={cn(
-              "h-6 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground",
-              filter === direction && "bg-accent text-foreground",
-            )}
-          >
-            {direction ? t(`raw.dir.${direction}`) : t("raw.filterAll")}
-          </button>
-        ))}
-        <span className="ms-auto text-xs tabular-nums text-muted-foreground">{t("raw.entries", { n: shown.length })}</span>
-      </div>
+      {failure ? <PanelNotice title={failure} onRetry={() => void load()} className={cn(entries && "border-b py-3")} /> : null}
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto font-mono text-[11.5px] leading-relaxed">
         {entries === null ? (
-          <div className="flex justify-center py-10">
-            <Spinner className="text-muted-foreground" />
-          </div>
+          failure ? null : (
+            <div className="flex justify-center py-10">
+              <Spinner className="text-muted-foreground" />
+            </div>
+          )
         ) : entries.length === 0 ? (
           <p className="px-4 py-10 text-center font-sans text-sm text-muted-foreground">{t("raw.empty")}</p>
         ) : (

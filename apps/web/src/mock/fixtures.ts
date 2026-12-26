@@ -15,6 +15,8 @@ import type {
   TokenUsage,
   ToolCall,
 } from "~/api/types";
+import { memberState } from "~/lib/swarm";
+import { buildSwarms, type MockSwarm } from "./swarm";
 
 export const HOME = "C:\\Users\\Alex";
 const now = Date.now();
@@ -23,6 +25,24 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
 export const agents: AgentInfo[] = [
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    kind: "acp",
+    installed: true,
+    path: `${HOME}\\AppData\\Local\\agy\\bin\\agy.exe`,
+    version: "1.4.2",
+    auth: { state: "ok", methods: [], account: "Google AI Pro" },
+    capabilities: { imageInput: true, midTurnInput: true, resume: true, listSessions: true, fork: { whole: true, atTurn: true }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: true, sideQuestionHistory: true, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false, resumeCommand: ["agy", "--conversation", "{id}"] } },
+    error: null,
+    rateLimits: [
+      { label: "Gemini Models (7d)", usedPercent: 27, resetsAt: now + 5 * DAY },
+      { label: "Gemini Models (5h)", usedPercent: 66, resetsAt: now + 2 * HOUR },
+      { label: "Claude and GPT models (7d)", usedPercent: 0, resetsAt: null },
+      { label: "Claude and GPT models (5h)", usedPercent: 0, resetsAt: null },
+    ],
+    rateLimitsUpdatedAt: now - 3 * MIN,
+  },
   {
     id: "claude",
     name: "Claude Code",
@@ -58,32 +78,6 @@ export const agents: AgentInfo[] = [
     rateLimitsExternal: true,
   },
   {
-    id: "antigravity",
-    name: "Antigravity",
-    kind: "acp",
-    installed: true,
-    path: `${HOME}\\AppData\\Local\\agy\\bin\\agy.exe`,
-    version: "1.4.2",
-    auth: {
-      state: "required",
-      methods: [
-        { id: "oauth-personal", name: "Sign in with Google", description: "Opens Google sign-in in your browser." },
-        { id: "device-code", name: "Sign in with a code", description: "Finish on any device with a browser." },
-        { id: "gemini-api-key", name: "Use GEMINI_API_KEY", description: "Reads the key from the agent's environment." },
-      ],
-      account: null,
-    },
-    capabilities: { imageInput: true, midTurnInput: true, resume: true, listSessions: true, fork: { whole: true, atTurn: true }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: true, sideQuestionHistory: true, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false, resumeCommand: ["agy", "--conversation", "{id}"] } },
-    error: null,
-    rateLimits: [
-      { label: "Gemini Models (7d)", usedPercent: 27, resetsAt: now + 5 * DAY },
-      { label: "Gemini Models (5h)", usedPercent: 66, resetsAt: now + 2 * HOUR },
-      { label: "Claude and GPT models (7d)", usedPercent: 0, resetsAt: null },
-      { label: "Claude and GPT models (5h)", usedPercent: 0, resetsAt: null },
-    ],
-    rateLimitsUpdatedAt: now - 3 * MIN,
-  },
-  {
     id: "devin",
     name: "Devin",
     kind: "acp",
@@ -92,6 +86,25 @@ export const agents: AgentInfo[] = [
     version: "2026.11.4",
     auth: { state: "ok", methods: [{ id: "devin-browser", name: "Sign in with browser", description: null }], account: "Devin Max" },
     capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: true, archive: false, autoTitle: false } },
+    error: null,
+  },
+  {
+    id: "kiro",
+    name: "Kiro",
+    kind: "acp",
+    installed: true,
+    path: `${HOME}\\AppData\\Local\\Kiro-Cli\\kiro-cli.exe`,
+    version: "2.4.0",
+    auth: {
+      state: "required",
+      methods: [
+        { id: "browser", name: "Sign in with browser", description: "Opens the sign-in page in your browser." },
+        { id: "device-code", name: "Sign in with a code", description: "Finish on any device with a browser." },
+        { id: "api-key", name: "Use KIRO_API_KEY", description: "Reads the key from the agent's environment." },
+      ],
+      account: null,
+    },
+    capabilities: { imageInput: true, midTurnInput: false, resume: true, listSessions: true, fork: { whole: false, atTurn: false }, historyEdit: { rollbackConversation: false, rewindFiles: false, previewRewindFiles: false }, sideQuestion: false, sideQuestionHistory: false, mentionTargets: false, sessionManagement: { rename: false, delete: false, archive: false, autoTitle: false } },
     error: null,
   },
   {
@@ -219,8 +232,21 @@ export const agentOptions: Record<string, { options: ConfigOption[]; commands: S
         name: "Model",
         description: null,
         category: "model",
-        currentValue: "gemini-3-pro",
-        choices: [choice("gemini-3-pro", "Gemini 3 Pro"), choice("gemini-3-flash", "Gemini 3 Flash")],
+        currentValue: "gemini-neon",
+        choices: [
+          choice("gemini-neon", "Gemini Neon", "Most capable for long tasks"),
+          choice("gemini-carbon", "Gemini Carbon", "Balanced"),
+          choice("gemini-helium", "Gemini Helium", "Fastest"),
+          choice("claude-opus-5-5", "Claude Opus 5.5", "Careful with large changes"),
+        ],
+      },
+      {
+        id: "thought_level",
+        name: "Thinking level",
+        description: null,
+        category: "thought_level",
+        currentValue: "high",
+        choices: [choice("low", "Low"), choice("medium", "Medium"), choice("high", "High"), choice("xhigh", "Extra")],
       },
       {
         id: "mode",
@@ -228,7 +254,13 @@ export const agentOptions: Record<string, { options: ConfigOption[]; commands: S
         description: null,
         category: "mode",
         currentValue: "default",
-        choices: [choice("default", "Default"), choice("auto_edit", "Auto edit"), choice("plan", "Plan")],
+        choices: [
+          choice("default", "Default", "Asks before edits and commands"),
+          choice("accept_edits", "Accept edits", "Edits files without asking"),
+          choice("auto", "Auto", "Decides which steps need approval"),
+          choice("plan", "Plan", "Plans first and changes nothing"),
+          choice("turbo", "Turbo", "Runs everything without asking", null, true),
+        ],
       },
     ],
     commands: [
@@ -236,6 +268,7 @@ export const agentOptions: Record<string, { options: ConfigOption[]; commands: S
       { name: "tools", description: "List available tools", inputHint: null },
     ],
   },
+  kiro: { options: [], commands: [] },
   devin: {
     options: [
       {
@@ -609,6 +642,10 @@ function mainThread(): MockThread {
   };
 }
 
+function pathOf(agentId: string) {
+  return agents.find((agent) => agent.id === agentId)?.path;
+}
+
 function rawLog(agentId: string, cwd: string, items: Item[]): RawEntry[] {
   const entries: RawEntry[] = [];
   let ts = (items[0]?.ts ?? now) - 2000;
@@ -617,18 +654,18 @@ function rawLog(agentId: string, cwd: string, items: Item[]): RawEntry[] {
     entries.push({ ts, direction, text });
   };
   if (agentId === "codex") {
-    push("spawn", `"${agents[1]!.path}" app-server   (cwd ${cwd}; env overrides: none)`);
+    push("spawn", `"${pathOf("codex")}" app-server   (cwd ${cwd}; env overrides: none)`);
     push("sent", JSON.stringify({ id: 0, method: "initialize", params: { clientInfo: { name: "verre", title: "Verre", version: "0.1.0" } } }));
     push("received", JSON.stringify({ id: 0, result: { userAgent: "codex_cli_rs/0.98.0 (Windows 10.0.26200; x86_64)" } }));
     push("sent", JSON.stringify({ method: "initialized" }));
     push("sent", JSON.stringify({ id: 1, method: "thread/start", params: { cwd } }));
     push("received", JSON.stringify({ id: 1, result: { thread: { id: "019a7f3e-raw-log" } } }));
   } else if (agentId === "claude") {
-    push("spawn", `"${agents[0]!.path}" -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --session-id 6c1d2e4f-…   (cwd ${cwd}; env overrides: none)`);
+    push("spawn", `"${pathOf("claude")}" -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --session-id 6c1d2e4f-…   (cwd ${cwd}; env overrides: none)`);
     push("sent", JSON.stringify({ type: "control_request", request_id: "init-1", request: { subtype: "initialize" } }));
     push("received", JSON.stringify({ type: "system", subtype: "init", cwd, model: "claude-opus-5-5" }));
   } else {
-    push("spawn", `"${agents.find((a) => a.id === agentId)?.path}" acp --process-model in-process   (cwd ${cwd}; env overrides: none)`);
+    push("spawn", `"${pathOf(agentId)}" acp --process-model in-process   (cwd ${cwd}; env overrides: none)`);
     push("sent", JSON.stringify({ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } } }));
     push("received", JSON.stringify({ jsonrpc: "2.0", id: 0, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } }));
     push("sent", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/new", params: { cwd, mcpServers: [] } }));
@@ -1143,9 +1180,111 @@ function simpleThread(
   };
 }
 
+/** The conversations behind a swarm: the coordinator, and a worker for every other member. */
+function swarmThreads({ board }: MockSwarm, cwd: string, request: string, opening: string, closing: string | null): MockThread[] {
+  const posts = (name: string) => board.messages.filter((message) => message.agent === name);
+  const started = Date.parse(board.createdAt ?? "") || board.updatedAt;
+  const options = agentOptions.antigravity!;
+  const thread = (nativeId: string, items: Item[], patch: Partial<ThreadSummary> & Pick<ThreadSummary, "title" | "updatedAt">): MockThread => ({
+    summary: {
+      id: `antigravity:${nativeId}`,
+      agentId: "antigravity",
+      nativeId,
+      preview: null,
+      cwd,
+      createdAt: started,
+      source: "cli",
+      origin: "agy",
+      status: "idle",
+      unseenFailureId: null,
+      openQuestion: false,
+      live: false,
+      resumable: true,
+      parent: null,
+      childCount: 0,
+      model: null,
+      archived: false,
+      internal: false,
+      pinned: false,
+      ...patch,
+    },
+    items,
+    options: structuredClone(options.options),
+    commands: options.commands,
+    usage: { lastTurn: usage(38_000, 2_100, 1_000_000), total: usage(38_000, 2_100, 1_000_000), rateLimits: [] },
+    raw: [],
+  });
+
+  const workers = board.members.filter((member) => member.role !== "coordinator" && member.conversationId);
+  const coordinatorId = `antigravity:${board.sessionId}`;
+  const callId = `swarm-${board.sessionId.slice(0, 8)}`;
+  const run = { model: "gemini-4-neon-high", effort: "high", thinkingMs: 9_000 };
+  const lead = new Builder(started - 2 * MIN, `s${board.sessionId.slice(0, 4)}`);
+  lead
+    .user(request)
+    .reasoning("The parts are independent, so separate members can work on them at the same time.")
+    .tool({
+      kind: "agent",
+      name: "manage_swarm",
+      callId,
+      title: `Start ${workers.length} members`,
+      input: { members: workers.map((member) => member.name) },
+      childThreadIds: workers.map((member) => `antigravity:${member.conversationId}`),
+    })
+    .agent(opening);
+  if (closing) lead.agent(closing).end(board.updatedAt - started, usage(96_000, 5_200, 1_000_000), "end_turn", run);
+  else lead.tool({ kind: "other", name: "swarm_wait", title: "Wait for the members", status: "in_progress" });
+
+  return [
+    thread(board.sessionId, lead.items, {
+      title: board.title ?? "Swarm",
+      preview: closing ?? opening,
+      updatedAt: board.updatedAt,
+      childCount: workers.length,
+      model: board.members.find((member) => member.role === "coordinator")?.appliedModel ?? null,
+      ...(closing ? {} : { status: "running", live: true }),
+    }),
+    ...workers.map((member) => {
+      const own = posts(member.name);
+      const brief = posts("coordinator").find((message) => message.kind === "brief" && message.mentions.includes(member.name));
+      const working = !closing && memberState(member) === "working";
+      const b = new Builder(started, `w${member.conversationId!.slice(0, 4)}`);
+      b.user(brief?.text ?? request)
+        .reasoning("Read the brief and the files it names before posting a plan.")
+        .tool({ kind: "read", name: "view_file", title: "Read docs/UI.md", content: [{ type: "text", text: "118 lines" }] });
+      for (const message of own.slice(0, 4)) b.tool({ kind: "other", name: "swarm_post", title: "Post to the board" }).agent(message.text);
+      if (working) b.tool({ kind: "execute", name: "run_command", title: "pnpm test", status: "in_progress", content: [{ type: "terminal", command: "pnpm test", cwd, output: "", exitCode: null }] });
+      else b.end(26 * MIN, usage(38_000, 2_100, 1_000_000), "end_turn", run);
+      return thread(member.conversationId!, b.items, {
+        title: member.name,
+        preview: own.at(-1)?.text.slice(0, 80) ?? null,
+        updatedAt: working ? board.updatedAt : Math.min(board.updatedAt, b.lastTs),
+        parent: { threadId: coordinatorId, callId, confidence: "exact" },
+        model: member.appliedModel,
+        ...(working ? { status: "running" as const, live: true } : {}),
+      });
+    }),
+  ];
+}
+
 export function buildThreads(): MockThread[] {
   const { parent, child } = childThreads();
+  const [live, finished] = buildSwarms();
   return [
+    ...swarmThreads(
+      live!,
+      VERRE,
+      "Build the side panel for the conversation view. Use a swarm: one member for the board reader, one for the frame, one for the board itself and one for the translations.",
+      "The members are at work. You can follow them in the Swarm panel; I will report here when the acceptance run is through.",
+      null,
+    ),
+    ...swarmThreads(
+      finished!,
+      NOTES,
+      "Add a search to the field notes site that needs no server. Convert the old notes first so all of them can be indexed.",
+      "Seven members are at work: two on the index, two on the page and three on the notes.",
+      "The search is live. All 214 notes can be found by any word in them, and the first page load did not get slower. Eleven links still lead to pages that no longer exist; they are listed in `scratch/links.md`.",
+    ),
     mainThread(),
     pendingThread(),
     questionThread(),
@@ -1183,7 +1322,7 @@ export function buildThreads(): MockThread[] {
         source: "desktop",
         origin: "Antigravity",
         resumable: false,
-        model: "gemini-3-pro",
+        model: "gemini-neon",
       },
       "Write three options for the hero headline of the field notes site.",
       "Here are three options:\n\n1. **Notes from the field, kept simple.**\n2. **Everything you saw, in one place.**\n3. **Write it down before you forget it.**",
@@ -1200,7 +1339,7 @@ export function buildThreads(): MockThread[] {
         source: "cli",
         origin: "agy",
         resumable: true,
-        model: "gemini-3-flash",
+        model: "gemini-helium",
       },
       "How does the markdown pipeline work in this repo?",
       "The site renders markdown in two passes: `remark` parses and transforms the AST, then `rehype` turns it into HTML with syntax highlighting.",
@@ -1394,7 +1533,7 @@ export const fileTree: Record<string, string[]> = {
   "": ["C:\\", "D:\\"],
   "C:\\": ["Program Files", "Users", "Windows"],
   "C:\\Users": ["Alex", "Public"],
-  [HOME]: ["Desktop", "Documents", "Downloads", "scratch", ".verre"],
+  [HOME]: ["Desktop", "Documents", "Downloads", "scratch", ".agy-ui"],
   [`${HOME}\\scratch`]: ["tauri-spike-old", "notes.txt"],
   "D:\\": ["Dev", "Software", "Media"],
   "D:\\Dev": ["Projects", "Sandbox"],

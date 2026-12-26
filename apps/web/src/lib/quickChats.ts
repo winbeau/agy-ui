@@ -6,7 +6,7 @@ const QUICK_CHAT_PATHS = [
   /(?:^|[\\/])\.codex[\\/]worktrees[\\/]/i,
   // `scratch-workspaces` in Claude Desktop's data folder: Claude, Claude-3p or Claude-Data/<profile>.
   /(?:^|[\\/])Claude(?:[- ][^\\/]+)?[\\/](?:[^\\/]+[\\/])?scratch-workspaces[\\/]/i,
-  /(?:^|[\\/])\.(?:verre|vetro)[\\/]scratch(?:[\\/]|$)/i,
+  /(?:^|[\\/])\.(?:agy-ui|verre|vetro)[\\/]scratch(?:[\\/]|$)/i,
 ];
 
 /** Folders an agent's desktop app or Verre creates for a one-off quick chat, and the home folder
@@ -42,9 +42,9 @@ export function isScratchOrTempPath(path: string) {
   if (base.startsWith("tmp.") || base.startsWith("scratch-") || base.startsWith("temp-")) return true;
   return (
     /(^|\/)\.orchestra(\/|$)/.test(p) ||
-    /(^|\/)\.(?:verre|vetro)(\/|$)/.test(p) ||
+    /(^|\/)\.(?:agy-ui|verre|vetro)(\/|$)/.test(p) ||
     /(^|\/)temp(\/|$)/.test(p) ||
     /^(\/private)?\/tmp(\/|$)/.test(p) ||
-    /^\/var\/folders\//.test(p)
+    /^(\/private)?\/var\/folders\//.test(p)
   );
 }

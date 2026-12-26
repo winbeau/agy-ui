@@ -3,27 +3,34 @@ import { ChevronRightIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useId } from "react";
 import { cn } from "~/lib/utils";
 
+/**
+ * One quiet line of work: label, status, chevron, then what is fainter still. A `nested` row belongs
+ * to an opened one and fills its whole width under the pointer. With `wrap` the label takes the
+ * lines it needs instead of being cut off.
+ */
 export function WorkLogRow({
-  icon,
   label,
-  trailing,
+  status,
+  detail,
   expanded,
   onToggle,
+  nested,
+  wrap,
   children,
-  className,
 }: {
-  icon?: ReactNode;
   label: ReactNode;
-  trailing?: ReactNode;
+  status?: ReactNode;
+  detail?: ReactNode;
   expanded?: boolean;
   onToggle?: () => void;
+  nested?: boolean;
+  wrap?: boolean;
   children?: ReactNode;
-  className?: string;
 }) {
   const detailsId = useId();
   const interactive = onToggle !== undefined;
   return (
-    <div className={cn("group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0.5 text-left", className)}>
+    <div className="w-full min-w-0 text-left">
       <div
         role={interactive ? "button" : undefined}
         tabIndex={interactive ? 0 : undefined}
@@ -37,31 +44,21 @@ export function WorkLogRow({
           }
         }}
         className={cn(
-          "flex min-h-6 min-w-0 select-none items-center gap-1.5 text-sm leading-relaxed",
-          interactive && "cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          "flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground transition-colors duration-150",
+          nested ? "min-h-8 rounded-lg px-2 hover:bg-muted" : "min-h-7 rounded-md px-0.5",
+          interactive && "cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          interactive && !nested && "hover:text-foreground",
         )}
       >
-        <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          {icon ? (
-            <span className="relative w-6 shrink-0 leading-0">
-              <span className="inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
-                <span className="flex size-full items-center justify-center text-icon-muted">{icon}</span>
-              </span>
-            </span>
-          ) : null}
-          <div className="min-w-0 flex-1 truncate text-secondary-label [&_*]:whitespace-nowrap">{label}</div>
-        </div>
-        {trailing}
+        <div className={cn(wrap ? "min-w-0 py-1 wrap-anywhere" : "truncate [&_*]:whitespace-nowrap", detail ? "shrink-0" : "min-w-0")}>{label}</div>
+        {status}
         {interactive ? (
-          <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
-            <ChevronRightIcon
-              className={cn(
-                "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
-                expanded && "rotate-90",
-              )}
-            />
-          </span>
+          <ChevronRightIcon
+            aria-hidden
+            className={cn("size-3.5 shrink-0 opacity-80 transition-transform duration-150 motion-reduce:transition-none", expanded && "rotate-90")}
+          />
         ) : null}
+        {detail ? <div className="min-w-0 truncate text-muted-foreground/70 [&_*]:whitespace-nowrap">{detail}</div> : null}
       </div>
       {children ? <div id={detailsId}>{children}</div> : null}
     </div>
@@ -69,5 +66,5 @@ export function WorkLogRow({
 }
 
 export function WorkLogDetails({ className, ...props }: ComponentProps<"div">) {
-  return <div {...props} className={cn("ms-7 mt-1 mb-1.5 flex min-w-0 flex-col gap-2 cursor-auto select-text", className)} />;
+  return <div {...props} className={cn("mt-0.5 mb-1.5 flex min-w-0 cursor-auto flex-col gap-2 select-text", className)} />;
 }

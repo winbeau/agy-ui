@@ -96,26 +96,14 @@ export function useHeaderChromeClass(slot: "sidebar" | "main" | "main-full" | "d
   const { chrome, fullscreen } = useDesktopChrome();
   const collapsed = usePrefs((s) => s.sidebarCollapsed);
   const drawerOpen = useStore((s) => Boolean(s.rightDrawer));
+  const maximized = useStore((s) => s.panelMaximized);
   const desktop = useMediaQuery("(min-width: 48rem)");
   if (chrome === "overlay") {
-    if (fullscreen || slot === "drawer") return "";
+    if (fullscreen || (slot === "drawer" && !(maximized && collapsed))) return "";
     if (slot === "sidebar") return TRAFFIC_LIGHTS;
     return collapsed ? TRAFFIC_LIGHTS : "max-md:ps-(--traffic-lights-inset)";
   }
   if (chrome !== "custom" || slot === "sidebar") return "";
   if (slot === "main" && drawerOpen && desktop) return "";
   return CAPTION_BUTTONS;
-}
-
-/** True when the window has no native title bar, so every view needs a draggable top strip. */
-export function useIntegratedTitleBar() {
-  const { chrome } = useDesktopChrome();
-  return chrome === "custom" || chrome === "overlay";
-}
-
-/** Whether the sidebar's title row shows the Verre name. macOS already names the app in the menu
- * bar, so there the row keeps only the traffic lights and the sidebar toggle, like the system's own
- * apps, with the toggle where the expand button sits once the sidebar is collapsed. */
-export function useSidebarBrand() {
-  return useDesktopChrome().chrome !== "overlay";
 }

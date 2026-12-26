@@ -20,7 +20,7 @@ terminal or browser-preview code is included.
 | `src/components/sidebar/Sidebar.tsx` | Project folder header and thread row styling from `src/components/sidebar/SidebarProjectFolderHeader.tsx` and `SidebarThreadRow.tsx`. |
 | `src/components/chat/Items.tsx` | User message bubble styling from `TimelineUserMessageRow.tsx`. |
 | `src/components/chat/timelineScroll.ts` | Nested-scrollable target detection and live-follow interaction model adapted from `src/components/chat/timelineScrollTarget.ts` and `timelineViewport.ts`. |
-| `src/components/AgentIcon.tsx`, `src/assets/antigravity.png` | OpenAI and Claude marks from `src/components/Icons.tsx`; the Antigravity image from `apps/mobile/assets/antigravity.png`. The marks belong to their owners and are used only to identify each agent. |
+| `src/components/ModelMark.tsx` | OpenAI and Claude marks from `src/components/Icons.tsx`. The marks belong to their owners and are used only to identify each model. |
 | `src/components/QrCode.tsx` | QR path rendering from `src/components/ui/qr-code.tsx`. |
 | `src/styles/themes.ts` | The T3 Chat, Grove, Ocean, Ember and Iris palettes and the shape of the ThemeFile v1 JSON format that the importer accepts. |
 | `src/lib/qrCode.ts` | T3 Code's vendored copy (`packages/shared/src/qrCode.ts`) of the Project Nayuki QR Code generator; its own MIT notice is kept in the file. |
@@ -53,5 +53,12 @@ SOFTWARE.
 
 The built UI also contains these npm packages, each under its own license: React and React DOM
 (MIT), Base UI (MIT), lucide-react (ISC), zustand (MIT), class-variance-authority (Apache-2.0),
-tailwind-merge (MIT), marked (MIT), highlight.js (BSD-3-Clause) and Inter via
-`@fontsource-variable/inter` (SIL Open Font License 1.1).
+tailwind-merge (MIT), marked (MIT), highlight.js (BSD-3-Clause), xterm.js with its fit addon
+(`@xterm/xterm`, `@xterm/addon-fit`; MIT) and Inter via
+`@fontsource-variable/google-sans-flex` and `@fontsource-variable/google-sans-code` (SIL Open Font License 1.1).
+
+Previews of Office files load these on demand: docx-preview (Apache-2.0,
+https://github.com/VolodymyrBaydalka/docxjs), SheetJS Community Edition as published in `@e965/xlsx`
+(Apache-2.0, Copyright (C) 2012-present SheetJS LLC, https://sheetjs.com), `@jvmr/pptx-to-html` (MIT,
+Copyright (c) 2025 javier-mora) and JSZip (used under its MIT option, with pako under MIT and Zlib).
+Their HTML is sanitised with DOMPurify (Apache-2.0 or MPL-2.0).

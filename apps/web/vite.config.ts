@@ -3,7 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
-const coreUrl = process.env.VERRE_CORE_URL ?? "http://127.0.0.1:47600";
+const coreUrl = process.env.AGY_UI_CORE_URL ?? "http://127.0.0.1:47600";
 
 /** Strips legacy .woff and .ttf fallbacks from KaTeX CSS so only .woff2 is embedded into verre-core. */
 function katexWoff2Only(): Plugin {
@@ -26,6 +26,8 @@ export default defineConfig({
   resolve: {
     alias: { "~": fileURLToPath(new URL("./src", import.meta.url)) },
   },
+  // Found only when a panel first needs them, these would make the dev server reload the page.
+  optimizeDeps: { include: ["@e965/xlsx", "@jvmr/pptx-to-html", "@xterm/addon-fit", "@xterm/xterm", "docx-preview", "dompurify"] },
   server: {
     host: "127.0.0.1",
     port: 5733,

@@ -30,7 +30,6 @@ import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 
 import { client } from "~/api/client";
 import { hostId } from "~/api/hosts";
 import type {
-  AppInfo,
   AgentInfo,
   AgentSettings,
   BadgeClearMode,
@@ -115,19 +114,16 @@ import {
 import { activityOf, useHostName, useHosts } from "~/state/hosts";
 import { type SettingsSection, actions, switchHost, useCanManageHost, useIsLocalDesktop, useRemoteDevice, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
-import { checkUpdate, dismissUpdateConfirm, installUpdate, loadAutomatic, type Machine, managesUpdates, offeredUpdate, setAutomatic, useUpdates } from "~/state/updates";
-import { AgentIcon } from "../AgentIcon";
+import { VerreMark } from "../VerreMark";
 import { HostTag } from "../HostSwitcher";
 import { FolderBrowser } from "../FolderBrowser";
 import { parseEnv, useAgentDraft } from "./agentDraft";
-import { CustomAgents } from "./CustomAgents";
 import { SignInMethods } from "../SignIn";
 import { formatVoiceSize, voiceModelDescription, voiceModelLabel, voiceProgressLabel } from "../chat/VoiceButton";
-import { Markdown } from "../chat/Markdown";
 import { limitBarTone, limitTone, rateLimitSource, resetLabel, shortLimitLabel, shownPercent, snapshotAge } from "../chat/RateLimits";
 import { QrCodeSvg } from "../QrCode";
-import { MobileSidebarButton } from "../Shell";
-import { useHeaderChromeClass, useWindowDragProps } from "../WindowChrome";
+import { isShownAgent } from "~/lib/primaryAgent";
+import { TitleBar } from "../TitleBar";
 import { ThemeGallery } from "./ThemeStudio";
 import { FontPicker } from "./FontPicker";
 import { useNow } from "../hooks";
@@ -178,19 +174,15 @@ function HostRowLabel({ children }: { children: ReactNode }) {
 
 export function SettingsView({ section }: { section: SettingsSection }) {
   const t = useT();
-  const drag = useWindowDragProps();
-  const chromeClass = useHeaderChromeClass("main-full");
-  const updateAvailable = useUpdates((s) => !!offeredUpdate(s));
   const host = useHostName();
   const owner = SECTION_OWNER[section];
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 px-(--workspace-gutter)", chromeClass)}>
-        <MobileSidebarButton />
-        <h1 className="text-sm font-medium">{t("settings.title")}</h1>
-      </header>
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav className="flex shrink-0 gap-1 overflow-x-auto border-b px-(--workspace-gutter) pb-2 [scrollbar-width:none] md:w-52 md:flex-col md:border-b-0 md:px-3 md:pb-0">
+      <TitleBar>
+        <h1 className="text-sm">{t("settings.title")}</h1>
+      </TitleBar>
+      <div className="sheet flex min-h-0 flex-1 flex-col md:flex-row">
+        <nav className="flex shrink-0 gap-1 overflow-x-auto border-b px-(--workspace-gutter) pb-2 [scrollbar-width:none] md:w-56 md:flex-col md:border-e md:border-b-0 md:px-3 md:pt-3 md:pb-3">
           {SECTIONS.map(({ id, icon: Icon }) => (
             <button
               key={id}
@@ -204,14 +196,11 @@ export function SettingsView({ section }: { section: SettingsSection }) {
             >
               <Icon className="size-4 text-muted-foreground" />
               <span className="truncate">{t(`settings.${id}`)}</span>
-              {id === "about" && updateAvailable ? (
-                <span className="ms-auto size-2 shrink-0 rounded-full bg-primary" />
-              ) : null}
             </button>
           ))}
         </nav>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-2xl px-(--workspace-gutter) pt-2 pb-16 md:pt-0">
+          <div className="mx-auto w-full max-w-2xl px-(--workspace-gutter) pt-2 pb-16 md:pt-6">
             {host && owner ? (
               <p className="mb-4 rounded-lg bg-info/8 px-3 py-2 text-xs text-info-foreground">
                 {t(owner === "host" ? "host.settingsHost" : "host.settingsDevice", { host })}
@@ -296,17 +285,9 @@ function AgentsSection() {
   const agents = useStore((s) => s.agents);
   const { settings, update } = useSettings();
   const [refreshing, setRefreshing] = useState(false);
-  const [showMoreAgents, setShowMoreAgents] = useState(false);
   const remoteClient = useStore((s) => s.app?.remoteClient ?? false);
   const canManage = useCanManageHost();
-  const builtinIds = useStore((s) => s.app?.builtinAgentIds) ?? [];
-  const isCustom = (id: string) => !builtinIds.includes(id) && (settings?.customAcpAgents.some((c) => c.id === id) ?? false);
-  const listed = agents.filter((agent, index) => agents.findIndex((other) => other.id === agent.id) === index);
-  const isPrimaryAgent = (agent: AgentInfo) =>
-    agent.installed || isCustom(agent.id) || Boolean(settings?.agents[agent.id]?.binaryPath);
-  const installedAgents = listed.filter(isPrimaryAgent);
-  const uninstalledAgents = listed.filter((agent) => !isPrimaryAgent(agent));
-  const expandedMore = showMoreAgents || installedAgents.length === 0;
+  const agent = agents.find((entry) => isShownAgent(entry.id));
   return (
     <section>
       <SectionTitle
@@ -330,44 +311,7 @@ function AgentsSection() {
         }
       />
       {!canManage ? <p className="mb-3 text-xs text-muted-foreground">{t("settings.remoteReadOnly")}</p> : null}
-      <div className="flex flex-col gap-3">
-        {installedAgents.map((agent) => (
-          <AgentCard key={agent.id} agent={agent} settings={settings?.agents[agent.id]} custom={isCustom(agent.id)} onSave={update} readOnly={remoteClient} />
-        ))}
-      </div>
-      {uninstalledAgents.length > 0 ? (
-        <div className="mt-4">
-          <button
-            type="button"
-            aria-expanded={expandedMore}
-            onClick={() => setShowMoreAgents((open) => !open)}
-            className="flex cursor-pointer items-center gap-2 rounded-md py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-          >
-            <ChevronDownIcon className={cn("size-3.5 transition-transform", !expandedMore && "-rotate-90")} />
-            {t("settings.moreAgents", { n: uninstalledAgents.length })}
-          </button>
-          {expandedMore ? (
-            <div className="mt-2 flex flex-col gap-3">
-              {uninstalledAgents.map((agent) => (
-                <AgentCard key={agent.id} agent={agent} settings={settings?.agents[agent.id]} custom={isCustom(agent.id)} onSave={update} readOnly={remoteClient} />
-              ))}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      <CustomAgents
-        settings={settings}
-        readOnly={remoteClient}
-        reservedIds={[...new Set([...builtinIds, ...listed.filter((agent) => !isCustom(agent.id)).map((agent) => agent.id)])]}
-        onSave={async (patch) => {
-          const next = await update(patch);
-          if (next) {
-            const refreshed = await client().request("agents.refresh", {}).catch(() => null);
-            if (refreshed) useStore.setState({ agents: refreshed.agents });
-          }
-          return next;
-        }}
-      />
+      {agent ? <AgentCard key={agent.id} agent={agent} settings={settings?.agents[agent.id]} onSave={update} readOnly={remoteClient} /> : null}
     </section>
   );
 }
@@ -375,19 +319,16 @@ function AgentsSection() {
 function AgentCard({
   agent,
   settings,
-  custom,
   onSave,
   readOnly,
 }: {
   agent: AgentInfo;
   settings: AgentSettings | undefined;
-  custom: boolean;
   onSave: (patch: unknown) => Promise<Settings | null>;
   readOnly: boolean;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const canManage = useCanManageHost();
   const current: AgentSettings = settings ?? { enabled: true, binaryPath: null, extraArgs: [], env: {} };
   const { binary, setBinary, args, setArgs, env, setEnv } = useAgentDraft(current);
 
@@ -407,7 +348,7 @@ function AgentCard({
     void onSave({
       agents: {
         [agent.id]: {
-          enabled: current.enabled,
+          enabled: true,
           binaryPath: binary.trim() || null,
           extraArgs: args.split("\n").map((a) => a.trim()).filter(Boolean),
           env: parseEnv(env),
@@ -419,13 +360,11 @@ function AgentCard({
   return (
     <Group>
       <div className="flex items-center gap-3 px-4 py-3">
-        <AgentIcon agentId={agent.id} className="size-6" />
+        <VerreMark className="size-6" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">{agent.name}</span>
             {agent.version ? <span className="text-xs tabular-nums text-muted-foreground" title={agent.version}>{shortVersion(agent.version)}</span> : null}
-            {custom ? <Badge variant="outline">{t("settings.customAgent")}</Badge> : null}
-            {!current.enabled ? <Badge variant="secondary">{t("settings.disabled")}</Badge> : null}
             {agent.installed ? authBadge : <Badge variant="error">{t("settings.notInstalled")}</Badge>}
           </div>
           {provider ? (
@@ -440,7 +379,6 @@ function AgentCard({
           </div>
           {agent.error ? <div className="mt-0.5 text-xs text-destructive-foreground">{agent.error}</div> : null}
         </div>
-        <Switch checked={current.enabled} disabled={!canManage} aria-label={t("settings.enabled")} onCheckedChange={(enabled) => void onSave({ agents: { [agent.id]: { enabled } } })} />
       </div>
       {agent.installed && agent.rateLimits && agent.rateLimits.length > 0 ? <AgentRateLimits agent={agent} /> : null}
       {agent.installed && (agent.auth.state === "required" || (agent.auth.state !== "ok" && agent.auth.methods.length > 0)) ? (
@@ -2843,7 +2781,6 @@ function AboutSection() {
         <Row label={t("settings.version")}>
           <span className="font-mono text-xs text-muted-foreground">{app?.version}</span>
         </Row>
-        <MachineUpdates machine="device" info={app} />
         <Row label={t("settings.host")}>
           <span className="font-mono text-xs text-muted-foreground">
             {app?.hostname} · {app?.platform}
@@ -2860,115 +2797,8 @@ function AboutSection() {
               {shown.version} · {shown.hostname} · {shown.platform}
             </span>
           </Row>
-          <MachineUpdates machine="host" info={shown} />
         </Group>
       ) : null}
     </section>
-  );
-}
-
-function MachineUpdates({ machine, info }: { machine: Machine; info: AppInfo | null }) {
-  const t = useT();
-  const { check, checking, installing, confirm, progress, automatic } = useUpdates((s) => s[machine]);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => void loadAutomatic(machine), [machine]);
-
-  const manages = managesUpdates(info);
-  const newVersion = check?.available ? check.latestVersion : null;
-  // Only this computer can open the release page for the user; another machine has to replace itself.
-  const installable = !!newVersion && manages && (!!check?.canAutoInstall || !info?.remoteClient);
-  const percent = progress?.totalBytes ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100)) : 0;
-
-  const status = () => {
-    if (progress?.error) return progress.error;
-    if (progress?.stage === "restarting") return t("update.restarting");
-    if (progress?.stage === "installing") return t("update.installing");
-    if (installing) return t("update.downloading", { percent });
-    if (!check) return t("update.notChecked");
-    if (!newVersion) return t("update.upToDate");
-    const available = t("update.available", { version: newVersion });
-    return installable ? available : `${available} · ${t(manages ? "update.installThere" : "update.needsManage")}`;
-  };
-
-  return (
-    <>
-      <Row label={t("update.title")} hint={status()}>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button size="sm" variant="outline" disabled={checking || installing} onClick={() => void checkUpdate(machine)}>
-            {checking ? <Spinner className="size-3.5" /> : <RefreshCwIcon className="size-3.5" />}
-            {checking ? t("update.checking") : t("update.check")}
-          </Button>
-          {installable ? (
-            <Button size="sm" disabled={installing} onClick={() => void installUpdate(machine)}>
-              {installing ? <Spinner className="size-3.5" /> : <DownloadIcon className="size-3.5" />}
-              {check?.canAutoInstall ? t("update.installRestart") : t("update.downloadPage")}
-            </Button>
-          ) : null}
-        </div>
-      </Row>
-      {installing && progress?.stage === "downloading" ? (
-        <div className="px-4 py-2.5">
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            <div className="h-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
-          </div>
-        </div>
-      ) : null}
-      {newVersion && check && (check.notes || check.releaseUrl) ? (
-        <div className="px-4 py-3">
-          <div className="flex items-baseline justify-between gap-3">
-            <div className="text-sm font-medium text-foreground">{t("update.whatsNew", { version: `v${newVersion}` })}</div>
-            {check.releaseUrl ? (
-              <a
-                href={check.releaseUrl}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-              >
-                {t("update.viewRelease")}
-                <ExternalLinkIcon aria-hidden className="size-3" />
-              </a>
-            ) : null}
-          </div>
-          {check.notes ? (
-            <div className="mt-2 max-h-72 overflow-y-auto pe-1">
-              <Markdown text={check.notes} fileRefs={false} className="text-sm leading-relaxed text-foreground/90" />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      {info?.selfUpdate && manages ? (
-        <Row label={t("update.automatic")} hint={t("update.automaticHint")}>
-          <Switch
-            aria-label={t("update.automatic")}
-            checked={automatic ?? false}
-            disabled={automatic === null || saving}
-            onCheckedChange={(on) => {
-              setSaving(true);
-              void setAutomatic(machine, on).finally(() => setSaving(false));
-            }}
-          />
-        </Row>
-      ) : null}
-      {confirm ? (
-        <Dialog open onOpenChange={(open) => !open && dismissUpdateConfirm(machine)}>
-          <DialogPopup className="max-w-md">
-            <div className="flex flex-col gap-4 p-5">
-              <div className="flex flex-col gap-1.5 pe-8">
-                <DialogTitle>{t("update.activeWorkTitle")}</DialogTitle>
-                <DialogDescription>{t("update.activeWorkBody")}</DialogDescription>
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button variant="ghost" onClick={() => dismissUpdateConfirm(machine)}>
-                  {t("common.cancel")}
-                </Button>
-                <Button variant="destructive" onClick={() => void installUpdate(machine, true)}>
-                  {t("update.activeWorkConfirm")}
-                </Button>
-              </div>
-            </div>
-          </DialogPopup>
-        </Dialog>
-      ) : null}
-    </>
   );
 }

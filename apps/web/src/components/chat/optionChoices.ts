@@ -48,6 +48,9 @@ const KNOWN = new Map(
   (Object.keys(en) as MessageKey[]).filter((key) => key.startsWith("option.")).map((key) => [plain(en[key]), key]),
 );
 
+// Agents shorten the highest regular effort level in different ways.
+KNOWN.set("xhigh", "option.xhigh").set("extra", "option.xhigh");
+
 /** Settings arrive named in English, whichever agent they come from. Common wording is shown in the
  * user's language and everything else as the agent wrote it. */
 export function optionText(t: Translate, text: string): string {

@@ -10,12 +10,18 @@ export type CommandId =
   | "sidebar"
   | "find"
   | "quoteSelection"
+  | "askSelection"
   | "previousTurn"
   | "nextTurn"
   | "previousThread"
   | "nextThread"
   | "navBack"
   | "navForward"
+  | "overview"
+  | "panel"
+  | "swarm"
+  | "previousPanelTab"
+  | "nextPanelTab"
   | "changes"
   | "rawLog"
   | "focusComposer"
@@ -37,8 +43,14 @@ export const COMMANDS: readonly Command[] = [
   { id: "navForward", label: "keys.navForward", group: "app" },
   { id: "find", label: "keys.find", group: "thread" },
   { id: "quoteSelection", label: "keys.quoteSelection", group: "thread" },
+  { id: "askSelection", label: "keys.askSelection", group: "thread" },
   { id: "previousTurn", label: "keys.previousTurn", group: "thread" },
   { id: "nextTurn", label: "keys.nextTurn", group: "thread" },
+  { id: "overview", label: "overview.toggle", group: "thread" },
+  { id: "panel", label: "panel.toggle", group: "thread" },
+  { id: "swarm", label: "command.swarm", group: "thread" },
+  { id: "previousPanelTab", label: "keys.previousPanelTab", group: "thread" },
+  { id: "nextPanelTab", label: "keys.nextPanelTab", group: "thread" },
   { id: "changes", label: "keys.changes", group: "thread" },
   { id: "rawLog", label: "keys.rawLog", group: "thread" },
   { id: "focusComposer", label: "keys.focusComposer", group: "composer" },
@@ -58,7 +70,9 @@ export function defaultBinding(id: CommandId): string {
     case "find":
       return "mod+f";
     case "quoteSelection":
-      return "mod+shift+q";
+      return "mod+l";
+    case "askSelection":
+      return "mod+e";
     case "previousTurn":
       return "alt+shift+arrowup";
     case "nextTurn":
@@ -71,6 +85,16 @@ export function defaultBinding(id: CommandId): string {
       return "alt+arrowleft";
     case "navForward":
       return "alt+arrowright";
+    case "overview":
+      return "mod+alt+o";
+    case "panel":
+      return "mod+alt+b";
+    case "swarm":
+      return "alt+s";
+    case "previousPanelTab":
+      return "mod+alt+arrowleft";
+    case "nextPanelTab":
+      return "mod+alt+arrowright";
     case "changes":
       return "mod+shift+d";
     case "rawLog":

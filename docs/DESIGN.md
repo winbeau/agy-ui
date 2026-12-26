@@ -13,7 +13,7 @@ When two goals pull in opposite directions, resolve them in this strict order:
 ## Scope guardrails & priority
 
 - **Core experience always wins over side features.** Polishing conversation flow, composer ergonomics, approval interactions, history reliability, and agent stability always takes priority over adding peripheral features.
-- **Explicit non-goals:** Verre does not become a code editor, built-in terminal emulator, embedded browser, or multi-agent workflow/schedule orchestrator. Keep editing and shell work delegated to the user's external tools.
+- **Explicit non-goals:** Verre does not become a code editor, embedded browser, or multi-agent workflow/schedule orchestrator. File previews are read-only, and the terminal is one plain tab in the side panel; keep editing and longer shell work delegated to the user's external tools.
 - **T3 Code is a UI reference, not a feature checklist.** T3 Code ships 25+ settings pages and harness features (scheduled tasks, workflows, secrets, cloud, labs, MCP). Adopt its visual restraint and layout grammar; reject its harness scope creep.
 
 ## Using the T3 Code reference

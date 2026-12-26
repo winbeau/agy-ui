@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isQuickChatFolder } from "./quickChats";
+import { isQuickChatFolder, isScratchOrTempPath } from "./quickChats";
 
 describe("isQuickChatFolder", () => {
   it.each([
@@ -15,4 +15,11 @@ describe("isQuickChatFolder", () => {
   it.each(["/home/a/Claude/app", "/home/a/dev/scratch-workspaces/app", "/home/a/myclaude/scratch-workspaces/app"])("keeps %s a project", (path) => {
     expect(isQuickChatFolder(path, [])).toBe(false);
   });
+});
+
+it("knows temporary folders under every name macOS gives them", () => {
+  for (const path of ["/var/folders/1y/x/T/work", "/private/var/folders/1y/x/T/work", "/private/tmp/work", "/tmp/work", "/Users/me/.agy-ui/scratch/a"]) {
+    expect(isScratchOrTempPath(path), path).toBe(true);
+  }
+  expect(isScratchOrTempPath("/Users/me/private/var/folders/work")).toBe(false);
 });

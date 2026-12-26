@@ -90,6 +90,25 @@ export function MenuItem({ className, destructive, ...props }: MenuPrimitive.Ite
   );
 }
 
+export const MenuSub = MenuPrimitive.SubmenuRoot;
+
+export function MenuSubTrigger({ className, ...props }: MenuPrimitive.SubmenuTrigger.Props) {
+  return <MenuPrimitive.SubmenuTrigger openOnHover delay={60} className={cn(itemClass, "data-popup-open:bg-accent", className)} {...props} />;
+}
+
+/** A submenu beside its row, lined up with the row's bottom so it stays over the menu it belongs to. */
+export function MenuSubPopup({ children, className, align = "end" }: { children: React.ReactNode; className?: string; align?: MenuPrimitive.Positioner.Props["align"] }) {
+  return (
+    <MenuPrimitive.Portal>
+      <MenuPrimitive.Positioner side="inline-end" align={align} sideOffset={4} collisionPadding={8} className="z-[131]">
+        <MenuPrimitive.Popup className={cn(popupClass, "min-w-44 max-w-[calc(100vw-2rem)]", className)}>
+          <div className="max-h-(--available-height) w-full overflow-y-auto p-1">{children}</div>
+        </MenuPrimitive.Popup>
+      </MenuPrimitive.Positioner>
+    </MenuPrimitive.Portal>
+  );
+}
+
 export function MenuRadioItem({ className, children, closeOnClick = true, ...props }: MenuPrimitive.RadioItem.Props) {
   return (
     <MenuPrimitive.RadioItem closeOnClick={closeOnClick} className={cn(itemClass, "pe-7 relative", className)} {...props}>

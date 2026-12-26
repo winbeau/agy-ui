@@ -1,15 +1,15 @@
 import type { ItemOf } from "~/api/types";
 import { useT } from "~/i18n";
+import { expandQuotes } from "~/lib/quote";
 import { type Outgoing, useStore } from "~/state/store";
 import { useNow } from "../hooks";
-import { Spinner } from "../ui/primitives";
 import { UserMessage } from "./Items";
 import { WorkLogRow } from "./WorkLog";
 
 const SLOW_MS = 10_000;
 
 /** The message just sent, with what it is waiting for, until the thread itself shows it. */
-export function OutgoingMessage({ message, agentName }: { message: Outgoing; agentName: string }) {
+export function OutgoingMessage({ message, agentName, threadId = "" }: { message: Outgoing; agentName: string; threadId?: string }) {
   const t = useT();
   const now = useNow(1000);
   const connected = useStore((s) => s.connection === "open");
@@ -21,7 +21,7 @@ export function OutgoingMessage({ message, agentName }: { message: Outgoing; age
     turnId: null,
     type: "user_message",
     content: [
-      ...(draft.text.trim() ? [{ type: "text" as const, text: draft.text }] : []),
+      ...(draft.text.trim() ? [{ type: "text" as const, text: expandQuotes(draft.text, draft.quotes) }] : []),
       ...draft.attachments.map(({ mimeType, url }) => ({ type: "image" as const, mimeType, data: "", uri: url })),
     ],
   };
@@ -29,11 +29,11 @@ export function OutgoingMessage({ message, agentName }: { message: Outgoing; age
   const label = !connected ? t("composer.waitingConnection") : starting ? t("composer.starting", { agent: agentName }) : t("composer.sending");
   return (
     <div data-outgoing className="mt-6 first:mt-0">
-      <UserMessage item={item} />
-      <div className="mt-2" role="status">
-        <WorkLogRow icon={<Spinner className="size-3.5" />} label={<span className="live-tool-shine">{label}</span>} />
+      <UserMessage item={item} threadId={threadId} />
+      <div className="mt-3" role="status">
+        <WorkLogRow label={<span className="live-tool-shine">{label}</span>} />
         {starting && now - since >= SLOW_MS ? (
-          <p className="ps-6 text-xs text-muted-foreground">{t("composer.startingSlow", { agent: agentName })}</p>
+          <p className="ps-0.5 text-xs text-muted-foreground">{t("composer.startingSlow", { agent: agentName })}</p>
         ) : null}
       </div>
     </div>

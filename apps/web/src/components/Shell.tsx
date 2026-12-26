@@ -1,63 +1,30 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { CircleAlertIcon, CircleCheckIcon, InfoIcon, PanelLeftIcon, PanelLeftOpenIcon, WifiOffIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, CircleCheckIcon, InfoIcon, WifiOffIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { hostId } from "~/api/hosts";
 import { useT } from "~/i18n";
 import { getDesktopChrome } from "~/lib/desktopChrome";
 import { samePath } from "~/lib/format";
-import { binding, type CommandId, formatShortcut, isBareShortcut, matchesShortcut, useBinding } from "~/lib/keyboard";
+import { binding, type CommandId, isBareShortcut, matchesShortcut } from "~/lib/keyboard";
 import { cn, isMac, overlayOpen } from "~/lib/utils";
 import { clampSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, setSidebarCollapsed, setSidebarWidth, setUiZoom, usePrefs } from "~/state/prefs";
 import { useHostName, useHosts } from "~/state/hosts";
 import { actions, switchHost, useStore } from "~/state/store";
+import { useSwarmList } from "~/state/swarm";
 import { dismiss, toast, useToasts } from "~/state/toast";
 import { CommandPalette } from "./CommandPalette";
-import { EmptyState } from "./EmptyState";
-import { HostProblem, HostTag } from "./HostSwitcher";
+import { HostProblem } from "./HostSwitcher";
 import { ImageLightbox } from "./ImageLightbox";
 import { SettingsView } from "./settings/SettingsView";
 import { NewThread } from "./chat/NewThread";
-import { quoteActiveSelection } from "./chat/SelectionActions";
+import { hasQuotableSelection, runOnSelection } from "./chat/SelectionActions";
 import { ThreadView } from "./chat/ThreadView";
 import { stepTurn } from "./chat/TurnRail";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
 import { SidebarContent } from "./sidebar/Sidebar";
 import { Button } from "./ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle, Tip } from "./ui/overlay";
+import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "./ui/overlay";
 import { WindowControls } from "./WindowChrome";
-
-/** Whether page headers need to show on desktop to hold the expand-sidebar button. */
-export function useSidebarCollapsed() {
-  return usePrefs((s) => s.sidebarCollapsed);
-}
-
-/** Opens the drawer sidebar on small screens and, when the desktop sidebar is collapsed, expands it. */
-export function MobileSidebarButton({ className }: { className?: string }) {
-  const t = useT();
-  const collapsed = useSidebarCollapsed();
-  const shortcut = formatShortcut(useBinding("sidebar"));
-  return (
-    <>
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        className={cn("-ms-1.5 md:hidden", className)}
-        aria-label={t("sidebar.toggle")}
-        onClick={() => useStore.setState({ mobileSidebarOpen: true })}
-      >
-        <PanelLeftIcon />
-      </Button>
-      {collapsed ? (
-        <Tip label={shortcut ? `${t("sidebar.expand")} · ${shortcut}` : t("sidebar.expand")} side="bottom">
-          <Button size="icon-sm" variant="ghost" className={cn("-ms-1.5 max-md:hidden", className)} aria-label={t("sidebar.expand")} onClick={actions.toggleSidebar}>
-            <PanelLeftOpenIcon />
-          </Button>
-        </Tip>
-      ) : null}
-      <HostTag className={collapsed ? undefined : "md:hidden"} />
-    </>
-  );
-}
 
 function MobileSidebar() {
   const open = useStore((s) => s.mobileSidebarOpen);
@@ -165,7 +132,8 @@ export function Shell() {
   const route = useStore((s) => s.route);
   const host = useHostName();
   const refused = useHosts((s) => s.check?.state === "unpaired" || s.check?.state === "incompatible");
-  const collapsed = useSidebarCollapsed();
+  const collapsed = usePrefs((s) => s.sidebarCollapsed);
+  useSwarmList(useStore((s) => s.connection));
   const savedWidth = usePrefs((s) => s.sidebarWidth);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [previewCollapse, setPreviewCollapse] = useState(false);
@@ -173,7 +141,7 @@ export function Shell() {
   const shellRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (host) document.title = `${host} · Verre`;
+    if (host) document.title = `${host} · AgyUI`;
   }, [host]);
 
   useEffect(() => {
@@ -224,9 +192,8 @@ export function Shell() {
           const selected = window.getSelection()?.toString().trim();
           actions.openFind(threadId!, selected && selected.length <= 200 && !/[\r\n]/.test(selected) ? selected : undefined);
         }, !!threadId && !state.paletteOpen) ||
-        run("quoteSelection", () => {
-          quoteActiveSelection(threadId!);
-        }, !!threadId && quiet) ||
+        run("quoteSelection", () => runOnSelection(threadId!, "quote"), !!threadId && quiet && hasQuotableSelection(threadId)) ||
+        run("askSelection", () => runOnSelection(threadId!, "ask"), !!threadId && quiet && hasQuotableSelection(threadId)) ||
         run("sidebar", () => actions.toggleSidebar()) ||
         run("newThread", () => {
           const rawCwd = summary?.cwd?.trim() ? summary.cwd : null;
@@ -237,6 +204,11 @@ export function Shell() {
               : null;
           actions.navigate({ view: "new", projectPath: cwd, agentId: null });
         }) ||
+        run("overview", () => actions.toggleOverview(), !!threadId) ||
+        run("panel", () => actions.togglePanel(), !!threadId) ||
+        run("swarm", () => (state.rightDrawer?.kind === "swarm" ? actions.closeDrawer() : actions.openPanel({ kind: "swarm" })), !!threadId) ||
+        run("previousPanelTab", () => actions.stepPanelTab(-1), !!state.rightDrawer) ||
+        run("nextPanelTab", () => actions.stepPanelTab(1), !!state.rightDrawer) ||
         run("changes", () => actions.toggleChangesDrawer(), !!threadId) ||
         run("rawLog", () => actions.toggleRawDrawer(), !!threadId) ||
         run("previousTurn", () => stepTurn(-1), !!threadId && quiet) ||
@@ -276,8 +248,9 @@ export function Shell() {
           return;
         }
       }
-      if (event.key === "Escape" && state.rightDrawer && !state.paletteOpen && !state.mobileSidebarOpen && !state.lightbox && !overlayOpen()) {
-        actions.closeDrawer();
+      if (event.key === "Escape" && state.rightDrawer && (state.panelMaximized || !matchMedia("(min-width: 48rem)").matches) && !state.paletteOpen && !state.mobileSidebarOpen && !state.lightbox && !overlayOpen()) {
+        if (state.panelMaximized) actions.togglePanelMaximized();
+        else actions.closeDrawer();
       }
     };
     const onMouseNav = (event: MouseEvent) => {
@@ -333,8 +306,9 @@ export function Shell() {
   return (
     <div
       ref={shellRef}
+      data-sidebar-closed={effectiveCollapsed || undefined}
       className={cn(
-        "relative top-[var(--verre-viewport-top,0px)] flex h-[calc(var(--verre-viewport-height,100dvh)-env(safe-area-inset-top))] min-h-0 w-full",
+        "relative top-[var(--verre-viewport-top,0px)] flex bg-sidebar h-[calc(var(--verre-viewport-height,100dvh)-env(safe-area-inset-top))] min-h-0 w-full",
         dragWidth !== null && "select-none",
       )}
     >
@@ -344,9 +318,9 @@ export function Shell() {
         inert={effectiveCollapsed}
         style={effectiveCollapsed ? undefined : { width: sidebarWidth }}
         className={cn(
-          "relative hidden h-full shrink-0 overflow-hidden border-sidebar-border bg-sidebar text-sidebar-foreground md:block",
-          dragWidth === null && "transition-[width,border-color] duration-200 ease-out",
-          effectiveCollapsed ? "w-0 border-r-0" : "border-r",
+          "relative hidden h-full shrink-0 overflow-hidden text-sidebar-foreground md:block",
+          dragWidth === null && "transition-[width] duration-300 ease-(--ease-expo)",
+          effectiveCollapsed && "w-0",
         )}
       >
         <div className="h-full" style={{ width: sidebarWidth }}>
@@ -363,24 +337,24 @@ export function Shell() {
             onPointerCancel={onSidebarPointerUp}
             onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT)}
             className={cn(
-              "absolute inset-y-0 -right-0.5 z-20 hidden w-1.5 cursor-col-resize transition-colors hover:bg-ring/40 md:block",
+              "absolute top-(--workspace-topbar-height) right-0 bottom-(--sheet-gap) z-20 hidden w-1 cursor-col-resize rounded-full transition-colors hover:bg-ring/40 md:block",
               dragWidth !== null && "bg-ring/50",
             )}
           />
         ) : null}
       </aside>
       <MobileSidebar />
-      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {refused && route.view !== "settings" ? (
           <HostProblem />
         ) : route.view === "thread" ? (
           <ThreadView key={route.threadId} threadId={route.threadId} />
         ) : route.view === "new" ? (
-          <NewThread projectPath={route.projectPath} agentId={route.agentId} />
+          <NewThread projectPath={route.projectPath} />
         ) : route.view === "settings" ? (
           <SettingsView section={route.section} />
         ) : (
-          <EmptyState />
+          <NewThread projectPath={null} />
         )}
       </main>
       <CommandPalette />

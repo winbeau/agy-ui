@@ -5,7 +5,7 @@ import type { Translate } from "~/i18n";
 import { en } from "~/i18n/en";
 import { zh } from "~/i18n/zh";
 import { isDangerChoice, optionText, prepare, recordedLabel } from "./optionChoices";
-import { turnMeta } from "./turnMeta";
+import { agoText, elapsed, followingTimes, turnMeta } from "./turnMeta";
 
 let ordinal = 0;
 const base = (ts: number | null) => ({ id: String(++ordinal), ordinal, ts, turnId: null });
@@ -37,6 +37,48 @@ describe("turnMeta", () => {
   });
 });
 
+describe("followingTimes", () => {
+  const thought = (ts: number | null, turnId: string | null = null): Item => ({ ...base(ts), turnId, type: "reasoning", text: "x", streaming: false });
+  const endsOf = (items: Item[]) => {
+    const times = followingTimes(items);
+    return items.map((item) => times.get(item.id));
+  };
+
+  it("ends a step where the next one of its turn begins", () => {
+    expect(endsOf([user(1), thought(2), thought(5), end(null, null, 9), user(20), thought(21)])).toEqual([2, 5, 9, undefined, 21, undefined]);
+  });
+
+  it("knows no end across turns or without a time", () => {
+    expect(endsOf([thought(1), user(2)])).toEqual([undefined, undefined]);
+    expect(endsOf([thought(1), thought(null), thought(3)])).toEqual([undefined, 3, undefined]);
+    expect(endsOf([thought(1, "a"), thought(2, "b")])).toEqual([undefined, undefined]);
+  });
+
+  it("counts a message that steers the running turn", () => {
+    const steer = (ts: number): Item => ({ ...user(ts), turnId: "a" });
+    expect(endsOf([steer(1), thought(2, "a"), steer(4), thought(6, "a")])).toEqual([2, 4, 6, undefined]);
+  });
+
+  it("invents no duration", () => {
+    expect([elapsed(1000, 39_000), elapsed(1000, 1200), elapsed(1000, 1000), elapsed(1000, 5), elapsed(null, 5), elapsed(1, undefined)]).toEqual([
+      38_000, 1000, null, null, null, null,
+    ]);
+  });
+});
+
+describe("agoText", () => {
+  const inEnglish: Translate = (key, vars) => en[key].replace(/\{(\w+)\}/g, (_, name: string) => String(vars?.[name]));
+  const now = new Date(2026, 11, 23, 18, 0).getTime();
+  const ago = (ms: number) => agoText(now - ms, inEnglish, now, "en");
+
+  it("leaves now and dates alone", () => {
+    expect(ago(1000)).toBe("just now");
+    expect(ago(5 * 60_000)).toBe("5m ago");
+    expect(ago(29 * 86_400_000)).toBe("4w ago");
+    expect(ago(60 * 86_400_000)).toBe("Oct 24");
+  });
+});
+
 describe("recordedLabel", () => {
   const option = (category: ConfigOption["category"], name: string, value: string): ConfigOption => ({
     id: category, name: category, description: null, category, currentValue: value,
@@ -51,7 +93,7 @@ describe("recordedLabel", () => {
     expect(recordedLabel(undefined, "gpt-6.3-astra", inEnglish)).toBe("gpt-6.3-astra");
     expect(recordedLabel(option("model", "Default", "default"), "claude-opus-5-6", inEnglish)).toBe("Opus 5.6");
     expect(recordedLabel(undefined, "claude-haiku-4-5-20251001", inEnglish)).toBe("Haiku 4.5");
-    expect(recordedLabel(option("thought_level", "low", "low"), "xhigh", inEnglish)).toBe("Xhigh");
+    expect(recordedLabel(option("thought_level", "low", "low"), "xhigh", inEnglish)).toBe("Extra high");
     expect(recordedLabel(undefined, "xhigh", inChinese)).toBe("超高");
   });
 

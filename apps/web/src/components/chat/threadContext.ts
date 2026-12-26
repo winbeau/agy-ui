@@ -10,3 +10,16 @@ export const useThreadCwd = () => useContext(ThreadCwdContext);
 export const UnobservedCallsContext = createContext(-1);
 
 export const useUnobservedBefore = () => useContext(UnobservedCallsContext);
+
+export interface Mentions {
+  names: ReadonlySet<string>;
+  onSelect?: (name: string) => void;
+}
+
+/** Names that Markdown below this point shows as mentions, such as the members of a swarm. */
+export const MentionsContext = createContext<Mentions | null>(null);
+
+/** The minute the timeline shows relative times against; one clock ticks for all of its rows. */
+export const NowContext = createContext(0);
+
+export const useTimelineNow = () => useContext(NowContext);

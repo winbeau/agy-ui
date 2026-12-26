@@ -1,5 +1,31 @@
-import { AlertTriangleIcon, AppWindowIcon, InfoIcon, FileIcon, ImagePlusIcon, PlusIcon, PuzzleIcon, SlashIcon, SlidersHorizontalIcon, SparklesIcon, XIcon } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangleIcon,
+  AppWindowIcon,
+  ArrowRightIcon,
+  AtSignIcon,
+  ChevronsDownUpIcon,
+  ClockIcon,
+  FileIcon,
+  FolderIcon,
+  GitForkIcon,
+  InfoIcon,
+  LightbulbIcon,
+  ListTodoIcon,
+  type LucideIcon,
+  MessageCirclePlusIcon,
+  MessageSquareIcon,
+  MessagesSquareIcon,
+  NetworkIcon,
+  PaperclipIcon,
+  PlusIcon,
+  PuzzleIcon,
+  SlidersHorizontalIcon,
+  SparklesIcon,
+  SquareSlashIcon,
+  TimerIcon,
+  XIcon,
+} from "lucide-react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
 import { hostId } from "~/api/hosts";
 import { useHostName } from "~/state/hosts";
@@ -9,26 +35,26 @@ import { extractContextTerms } from "~/lib/audioRecorder";
 import { basename, type ContextLevel, contextLevel, formatTokens } from "~/lib/format";
 import { getDesktopChrome, listenFileDrops, pickSystemFiles } from "~/lib/desktopChrome";
 import { sendsMessage } from "~/lib/keyboard";
-import { insertBlock } from "~/lib/quote";
+import { expandQuotes, insertQuote, quoteRanges, repairQuoteEdit } from "~/lib/quote";
 import { cn } from "~/lib/utils";
 import { usePrefs } from "~/state/prefs";
 import type { DraftAttachment } from "~/state/draftStorage";
 import { actions, emptyDraft, isSending, nextAttachmentId, shownOutgoing, useStore } from "~/state/store";
 import { addAttachment, AttachmentError, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGE_BYTES, removeAttachment } from "~/api/attachments";
 import { toast } from "~/state/toast";
-import { Menu, MenuItem, MenuItemHint, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
+import { FolderBrowser } from "../FolderBrowser";
+import { Menu, MenuGroupLabel, MenuItem, MenuItemHint, MenuPopup, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { OptionPicker, composerControlClass } from "./OptionPicker";
 import { isDangerChoice, optionText } from "./optionChoices";
-import { RateLimitBadge, type UsageTone, rateLimitSource, usageChipClass, usageValueClass } from "./RateLimits";
+import { RateLimitBadge, type UsageTone, rateLimitSource } from "./RateLimits";
 import { type TranscriptSpan, VoiceButton } from "./VoiceButton";
-import { useComposerFit } from "./composerFit";
+import { type LocalCommand, localCommandOf, offeredCommands } from "./localCommands";
+import { type ConversationHit, folderHits, transcriptPath, useConversationHits } from "./mentionSources";
+import { ComposerInput } from "./ComposerInput";
+import { useModelEfforts } from "./modelEfforts";
+import { ModelPicker } from "./ModelPicker";
 import { threadLeavingCommand, unlistedCommand } from "./slashCommand";
-
-/** The question behind `/btw`, or null for any other message. */
-function sideQuestionOf(text: string) {
-  return /^\/btw(?=\s|$)\s*([\s\S]*)$/.exec(text.trim())?.[1] ?? null;
-}
 
 /** `@` offers files and the agent's own mention targets, such as Codex skills. */
 type Trigger = { kind: "mention" | "command"; query: string; start: number; end: number };
@@ -54,7 +80,15 @@ function stillMatches(path: string, query: string) {
   return true;
 }
 
-type Suggestion = { key: string; kind: "command" | "file" | MentionKind; label: string; detail: string; insert: string; path?: string };
+type Suggestion = {
+  key: string;
+  kind: "command" | "file" | "folder" | "conversation" | MentionKind;
+  label: string;
+  detail: string;
+  insert: string;
+  path?: string;
+  conversation?: ConversationHit;
+};
 
 const targetCache = new Map<string, { at: number; targets: Promise<MentionTarget[]> }>();
 
@@ -93,58 +127,62 @@ function isImageFile(file: File) {
   return file.type.startsWith("image/") || (file.type === "" && IMAGE_NAME.test(file.name));
 }
 
-/** Orders composer options into fixed canonical slots across every agent:
- * model -> thinking level -> primary mode -> approval policy -> active danger. Remaining options go to overflow. */
 function dangerActive(option: ConfigOption) {
   return option.choices.some((choice) => choice.value === option.currentValue && isDangerChoice(option, choice));
 }
 
-export function partitionOptions(options: ConfigOption[]) {
+/** Sorts an agent's options into the composer's fixed places: the model with its effort on the left,
+ * the permission mode on the right, the rest in the overflow menu. An option that currently skips
+ * safeguards always stays in sight. */
+export function composerSlots(options: ConfigOption[]) {
   const selectable = options.filter((option) => option.choices.length > 0);
-  const primary: ConfigOption[] = [];
-  const seen = new Set<string>();
-  const push = (option: ConfigOption | undefined) => {
-    if (!option || seen.has(option.id)) return;
-    seen.add(option.id);
-    primary.push(option);
-  };
+  const model = selectable.find((option) => option.category === "model");
+  const effort = selectable.find((option) => option.category === "thought_level");
   const modes = selectable.filter((option) => option.category === "mode");
-  const primaryMode = modes.find((option) => /permission|sandbox/i.test(option.id)) ?? modes[0];
-  const approvalMode = modes.find((option) => option.id === "approvalPolicy" && option.id !== primaryMode?.id);
-
-  push(selectable.find((option) => option.category === "model"));
-  push(selectable.find((option) => option.category === "thought_level"));
-  push(primaryMode);
-  push(approvalMode);
-  for (const option of selectable) {
-    if (dangerActive(option)) push(option);
-  }
-
-  const remaining = selectable.filter((option) => !seen.has(option.id));
-  return {
-    primary,
-    extra: [
-      ...remaining.filter((option) => option.category === "mode"),
-      ...remaining.filter((option) => option.category !== "mode"),
-    ],
-  };
+  const primary = modes.find((option) => /permission|sandbox/i.test(option.id)) ?? modes[0];
+  const shown = selectable.filter((option) => option === primary || (option !== model && option !== effort && dangerActive(option)));
+  const placed = new Set([model, model ? effort : undefined, ...shown]);
+  const rest = selectable.filter((option) => !placed.has(option));
+  return { model, effort: model ? effort : undefined, modes: shown, extra: [...rest.filter((option) => option.category === "mode"), ...rest.filter((option) => option.category !== "mode")] };
 }
 
-/** Mounted composers by draft key; the newest one for a key takes inserted blocks. */
-const blockInserters = new Map<string, ((block: string) => void)[]>();
+const COMMAND_ICONS: Record<string, LucideIcon> = {
+  btw: MessageCirclePlusIcon,
+  compact: ChevronsDownUpIcon,
+  fork: GitForkIcon,
+  goal: TimerIcon,
+  "grill-me": MessagesSquareIcon,
+  learn: LightbulbIcon,
+  plan: ListTodoIcon,
+  schedule: ClockIcon,
+  swarm: NetworkIcon,
+  teamwork: NetworkIcon,
+};
 
-/** Puts a block such as a quote into a composer at its caret and focuses it, or at the end of the
- * stored draft when that composer is not on screen. */
-export function insertComposerBlock(draftKey: string, block: string) {
-  const insert = blockInserters.get(draftKey)?.at(-1);
-  if (insert) {
-    insert(block);
+const SUGGESTION_ICONS: Record<Exclude<Suggestion["kind"], "command">, LucideIcon> = {
+  app: AppWindowIcon,
+  conversation: MessageSquareIcon,
+  file: FileIcon,
+  folder: FolderIcon,
+  plugin: PuzzleIcon,
+  skill: SparklesIcon,
+};
+
+/** Mounted composers by draft key; the newest one for a key takes quotes. */
+const quoteTakers = new Map<string, ((text: string) => void)[]>();
+
+/** Puts a quote into a composer at its caret and focuses it, or at the end of the stored draft when
+ * that composer is not on screen. */
+export function insertComposerQuote(draftKey: string, selected: string) {
+  const take = quoteTakers.get(draftKey)?.at(-1);
+  if (take) {
+    take(selected);
     return;
   }
-  actions.updateDraft(draftKey, (current) => ({
-    ...current,
-    text: insertBlock(current.text, current.text.length, current.text.length, block).text,
-  }));
+  actions.updateDraft(draftKey, (current) => {
+    const { text, quotes } = insertQuote(current, current.text.length, current.text.length, selected);
+    return { ...current, text, quotes };
+  });
 }
 
 const PENDING_FOCUS_TTL_MS = 5_000;
@@ -182,12 +220,16 @@ export interface ComposerProps {
   agentName: string;
   cwd: string | null;
   options: ConfigOption[];
-  defaultOptions?: Record<string, string>;
+  /** Set when the options are not known to be the conversation's own, and says so. */
+  optionsHint?: string;
   commands: SlashCommand[];
-  onOptionChange: (optionId: string, value: string) => void;
+  /** `level` comes with a model whose effort was chosen in the same step. */
+  onOptionChange: (optionId: string, value: string, level?: { optionId: string; value: string }) => void;
+  /** Reads the models again. */
+  onRefreshOptions?: () => void;
   onSubmit: (content: ContentBlock[]) => Promise<void>;
-  /** Takes `/btw` messages, which never become part of the conversation. */
-  onSideQuestion?: (question: string) => void;
+  /** Commands AgyUI carries out itself. They never become part of the conversation. */
+  localCommands?: LocalCommand[];
   onStop?: () => void;
   queue?: QueuedMessage[];
   onCancelQueued?: (queueId: string) => void;
@@ -198,17 +240,20 @@ export interface ComposerProps {
   sendBlocked?: string | null;
   placeholder: string;
   leading?: ReactNode;
-  below?: ReactNode;
+  /** Controls inside the frame, over the message box. */
+  above?: ReactNode;
   usage?: ThreadUsage | null;
   /** Supplies the stored rate-limit snapshot and routing provider when the thread has no live data. */
   agent?: AgentInfo | null;
   autoFocus?: boolean;
 }
 
+const NO_COMMANDS: LocalCommand[] = [];
+
 export function Composer(props: ComposerProps) {
   const t = useT();
   const host = useHostName();
-  const { text: draft, attachments } = useStore((s) => s.drafts[props.draftKey] ?? emptyDraft);
+  const { text: draft, attachments, quotes, mentioned } = useStore((s) => s.drafts[props.draftKey] ?? emptyDraft);
   const [trigger, setTrigger] = useState<Trigger | null>(null);
   const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const [files, setFiles] = useState<{ cwd: string; paths: string[] }>({ cwd: "", paths: [] });
@@ -217,8 +262,11 @@ export function Composer(props: ComposerProps) {
   const sending = useStore((s) => isSending(s, props.draftKey));
   const cancellable = useStore((s) => s.connection === "open" && isSending(s, props.draftKey) && !!shownOutgoing(s, props.draftKey));
   const [dragging, setDragging] = useState(false);
+  const [choosingFolder, setChoosingFolder] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const localCommands = props.localCommands ?? NO_COMMANDS;
+  const commands = useMemo(() => offeredCommands(props.commands, localCommands), [props.commands, localCommands]);
   const caretRef = useRef<{ draftKey: string; start: number; end: number } | null>(null);
 
   const setDraft = (text: string) => actions.updateDraft(props.draftKey, (current) => ({ ...current, text }));
@@ -260,11 +308,11 @@ export function Composer(props: ComposerProps) {
     return { start, end: Math.min(current.length, Math.max(start, remembered?.end ?? start)) };
   };
 
-  const insertBlockAtCaret = (block: string) => {
-    const current = useStore.getState().drafts[props.draftKey]?.text ?? "";
-    const { start, end } = caretIn(current);
-    const { text, caret } = insertBlock(current, start, end, block);
-    setDraft(text);
+  const quoteAtCaret = (selected: string) => {
+    const current = useStore.getState().drafts[props.draftKey] ?? emptyDraft;
+    const { start, end } = caretIn(current.text);
+    const { text, quotes: kept, caret } = insertQuote(current, start, end, selected);
+    actions.updateDraft(props.draftKey, (draft) => ({ ...draft, text, quotes: kept }));
     caretRef.current = { draftKey: props.draftKey, start: caret, end: caret };
     const area = textareaRef.current;
     if (!area || area.disabled) return;
@@ -273,17 +321,17 @@ export function Composer(props: ComposerProps) {
       if (document.activeElement === area) area.setSelectionRange(caret, caret);
     });
   };
-  const insertBlockRef = useRef(insertBlockAtCaret);
-  insertBlockRef.current = insertBlockAtCaret;
+  const quoteRef = useRef(quoteAtCaret);
+  quoteRef.current = quoteAtCaret;
 
   useEffect(() => {
     const key = props.draftKey;
-    const insert = (block: string) => insertBlockRef.current(block);
-    blockInserters.set(key, [...(blockInserters.get(key) ?? []), insert]);
+    const take = (text: string) => quoteRef.current(text);
+    quoteTakers.set(key, [...(quoteTakers.get(key) ?? []), take]);
     return () => {
-      const rest = (blockInserters.get(key) ?? []).filter((entry) => entry !== insert);
-      if (rest.length) blockInserters.set(key, rest);
-      else blockInserters.delete(key);
+      const rest = (quoteTakers.get(key) ?? []).filter((entry) => entry !== take);
+      if (rest.length) quoteTakers.set(key, rest);
+      else quoteTakers.delete(key);
     };
   }, [props.draftKey]);
 
@@ -326,17 +374,6 @@ export function Composer(props: ComposerProps) {
     });
     return { start: start + (needLeadSpace ? 1 : 0), text: spoken };
   };
-
-  useLayoutEffect(() => {
-    const area = textareaRef.current;
-    if (!area) return;
-    const parent = area.parentElement;
-    const prevMin = parent?.style.minHeight ?? "";
-    if (parent && parent.offsetHeight > 0) parent.style.minHeight = `${parent.offsetHeight}px`;
-    area.style.height = "0px";
-    area.style.height = `${area.scrollHeight}px`;
-    if (parent) parent.style.minHeight = prevMin;
-  }, [draft]);
 
   useEffect(() => {
     if (pendingFocus?.key === props.draftKey && !props.readOnly) {
@@ -392,16 +429,18 @@ export function Composer(props: ComposerProps) {
     };
   }, [targetsOpen, agentId, props.cwd]);
 
+  const conversations = useConversationHits(trigger?.kind === "mention" ? trigger.query : null, props.draftKey, agentId);
+
   const suggestions = useMemo((): Suggestion[] => {
     if (!trigger) return [];
     if (trigger.kind === "command") {
       const query = trigger.query.toLowerCase();
-      return props.commands
+      return commands
         .filter((command) => !command.leavesThread && command.name.toLowerCase().includes(query))
         .map((command) => ({
           key: `command:${command.name}`,
           kind: "command",
-          label: `/${command.name}`,
+          label: command.name,
           detail: command.description ?? command.inputHint ?? "",
           insert: `/${command.name} `,
         }));
@@ -420,11 +459,15 @@ export function Composer(props: ComposerProps) {
     const mentionOrder: Record<MentionKind, number> = { skill: 0, plugin: 1, app: 2 };
     return [
       ...skills.sort((a, b) => mentionOrder[a.kind as MentionKind] - mentionOrder[b.kind as MentionKind]),
+      ...(files.cwd === props.cwd ? folderHits(files.paths, query) : []).map(
+        (path): Suggestion => ({ key: `folder:${path}`, kind: "folder", label: basename(path), detail: path, insert: `@${path}/ `, path: `${path}/` }),
+      ),
       ...(files.cwd === props.cwd ? files.paths.filter((path) => stillMatches(path, trigger.query)) : []).map(
         (path): Suggestion => ({ key: `file:${path}`, kind: "file", label: basename(path), detail: path, insert: `@${path} `, path }),
       ),
+      ...conversations.map((hit): Suggestion => ({ key: `conversation:${hit.id}`, kind: "conversation", label: hit.title, detail: hit.project, insert: "", conversation: hit })),
     ];
-  }, [trigger, props.commands, files, props.cwd, targets, targetKey]);
+  }, [trigger, commands, files, props.cwd, targets, targetKey, conversations]);
   const highlight = Math.max(0, suggestions.findIndex((suggestion) => suggestion.key === highlightKey));
 
   const listRef = useRef<HTMLDivElement>(null);
@@ -438,9 +481,29 @@ export function Composer(props: ComposerProps) {
     if (next?.kind !== trigger?.kind || next?.query !== trigger?.query) setHighlightKey(null);
   };
 
+  /** A conversation is mentioned through the transcript its agent keeps, which the agent can read. */
+  const acceptConversation = async (hit: ConversationHit, { start, end }: Trigger) => {
+    const path = await transcriptPath(hit);
+    if (!path) {
+      toast.info(t("composer.noTranscript"));
+      return;
+    }
+    actions.updateDraft(props.draftKey, (current) => ({
+      ...current,
+      text: `${current.text.slice(0, start)}@${path} ${current.text.slice(end)}`,
+      mentioned: [...new Set([...current.mentioned, path])],
+    }));
+    focusComposer(props.draftKey);
+  };
+
   const accept = (index: number) => {
     const choice = suggestions[index];
     if (!trigger || !choice) return;
+    if (choice.conversation) {
+      void acceptConversation(choice.conversation, trigger);
+      setTrigger(null);
+      return;
+    }
     const next = draft.slice(0, trigger.start) + choice.insert + draft.slice(trigger.end);
     const path = choice.path;
     actions.updateDraft(props.draftKey, (current) => ({
@@ -568,53 +631,32 @@ export function Composer(props: ComposerProps) {
   };
 
   const hasContent = draft.trim().length > 0 || attachments.length > 0;
-  const leavingCommand = props.readOnly ? null : threadLeavingCommand(draft, props.commands);
+  const leavingCommand = props.readOnly ? null : threadLeavingCommand(draft, commands);
   const canSend = hasContent && !props.readOnly && !props.sendBlocked && !leavingCommand && !sending;
   const unconfirmed = useStore((s) => !!s.unconfirmedDrafts[props.draftKey]);
   const draftNotice = useStore((s) => s.draftNotices[props.draftKey]);
-  const unknownCommand = props.readOnly ? null : unlistedCommand(draft, props.commands, attachments.length);
+  const unknownCommand = props.readOnly ? null : unlistedCommand(draft, commands, attachments.length);
   const completingCommand = trigger?.kind === "command" && suggestions.length > 0 &&
-    !suggestions.some((item) => item.label.toLowerCase() === "/" + unknownCommand?.toLowerCase());
+    !suggestions.some((item) => item.label.toLowerCase() === unknownCommand?.toLowerCase());
 
   const submit = () => {
     if (!canSend) return;
-    const question = props.onSideQuestion ? sideQuestionOf(draft) : null;
-    if (question !== null && attachments.length > 0) {
+    const local = localCommandOf(expandQuotes(draft, quotes), props.commands, localCommands);
+    if (local && attachments.length > 0) {
       toast.error(t("side.textOnly"));
       return;
     }
     if (caretRef.current?.draftKey === props.draftKey) caretRef.current = { draftKey: props.draftKey, start: 0, end: 0 };
-    if (question === null) {
+    if (!local) {
       void actions.sendDraft(props.draftKey, props.onSubmit);
       return;
     }
     actions.updateDraft(props.draftKey, () => emptyDraft);
-    props.onSideQuestion?.(question);
+    local.command.run(local.text);
   };
 
-  const { primary, extra } = useMemo(() => partitionOptions(props.options), [props.options]);
-  const slotsRef = useRef<HTMLDivElement>(null);
-  const probeRef = useRef<HTMLDivElement>(null);
-  const fit = useComposerFit(
-    slotsRef,
-    probeRef,
-    primary.map((option) => ({ id: option.id, model: option.category === "model", danger: dangerActive(option) })),
-    extra.length > 0,
-  );
-  const overflow = [...primary.filter((_, index) => fit.hidden.has(index)), ...extra];
-  const overflowKey = overflow.map((option) => option.id).join("\n");
-  const [moreOpen, setMoreOpen] = useState(false);
-  useEffect(() => {
-    // A setting that leaves the open menu, such as a mode switched to skip approvals, takes the
-    // keyboard focus with it; the message box takes it over, as it does after the add menu.
-    if (!moreOpen) return;
-    const active = document.activeElement;
-    if (overflow.length > 0 && active && active !== document.body) return;
-    setMoreOpen(false);
-    textareaRef.current?.focus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overflowKey]);
-  const iconProbe = primary.find((option) => option.category !== "model") ?? primary[0];
+  const efforts = useModelEfforts(agentId);
+  const slots = useMemo(() => composerSlots(props.options), [props.options]);
   const stop = cancellable
     ? { label: t("composer.cancelSend"), run: () => void actions.cancelSend(props.draftKey) }
     : props.running && props.onStop
@@ -626,8 +668,7 @@ export function Composer(props: ComposerProps) {
   const limits = useMemo(() => rateLimitSource(props.usage, props.agent), [props.usage, props.agent]);
   const contextVisible = showContext && !!context;
   const limitsVisible = showLimits && limits.limits.length > 0;
-  const canMention = Boolean(props.cwd) && !props.readOnly;
-  const canCommand = props.commands.length > 0 && !props.readOnly;
+  const canCommand = commands.length > 0 && !props.readOnly;
 
   const queuedPreview = (content: ContentBlock[]) => {
     const text = content
@@ -719,8 +760,8 @@ export function Composer(props: ComposerProps) {
       ) : null}
       <div
         className={cn(
-          "@container relative isolate w-full rounded-2xl border border-(--composer-outline) bg-card/90 shadow-composer backdrop-blur-[var(--glass-blur)] transition-colors dark:bg-surface-raised/90 dark:shadow-[inset_0_1px_var(--composer-highlight),0_14px_32px_-18px_rgb(0_0_0/75%)]",
-          dragging && "border-primary/60 ring-2 ring-primary/20",
+          "@container relative rounded-3xl border border-border bg-muted p-[5px] transition-[border-color,background-color] duration-150 focus-within:border-input",
+          dragging && "border-primary/60 bg-primary/8",
         )}
         onDragOver={(event) => {
           if ([...event.dataTransfer.items].some((item) => item.kind === "file")) {
@@ -736,50 +777,43 @@ export function Composer(props: ComposerProps) {
         }}
       >
         {trigger && (suggestions.length > 0 || trigger.kind === "mention") ? (
-          <div className="dropdown-glass absolute inset-x-0 bottom-full z-20 mb-2 overflow-hidden rounded-xl shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)]">
-            <div ref={listRef} className="max-h-64 overflow-y-auto p-1" role="listbox">
+          <div className="dropdown-glass absolute inset-x-[5px] bottom-full z-20 mb-1.5 overflow-hidden rounded-2xl shadow-[0_16px_40px_-18px_rgb(0_0_0/45%)]">
+            <div ref={listRef} className="max-h-72 overflow-y-auto py-1.5" role="listbox" aria-label={trigger.kind === "command" ? t("composer.actions") : t("composer.mentions")}>
               {suggestions.length === 0 ? (
-                <>
-                  <div className="px-2 pt-1 pb-1 text-xs font-medium text-muted-foreground">{t("composer.files")}</div>
-                  <div className="px-2 py-1.5 text-sm text-muted-foreground">{t("composer.noFiles")}</div>
-                </>
+                <div className="px-3.5 py-1.5 text-sm text-muted-foreground">{t("composer.noFiles")}</div>
               ) : (
-                suggestions.map((suggestion, index) => (
-                  <Fragment key={suggestion.key}>
-                    {index === 0 || suggestions[index - 1]!.kind !== suggestion.kind ? (
-                      <div role="presentation" className={cn("px-2 pb-1 text-xs font-medium text-muted-foreground", index === 0 ? "pt-1" : "pt-2")}>
-                        {suggestion.kind === "command" ? t("composer.commands") : suggestion.kind === "skill" ? t("composer.skills") : suggestion.kind === "plugin" ? t("composer.plugins") : suggestion.kind === "app" ? t("composer.apps") : t("composer.files")}
-                      </div>
-                    ) : null}
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={index === highlight}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onMouseEnter={() => setHighlightKey(suggestion.key)}
-                      onClick={() => accept(index)}
-                      className={cn("flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm", index === highlight && "bg-accent")}
-                    >
-                      {suggestion.kind === "command" ? (
-                        <SlashIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : suggestion.kind === "skill" ? (
-                        <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : suggestion.kind === "plugin" ? (
-                        <PuzzleIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : suggestion.kind === "app" ? (
-                        <AppWindowIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      )}
-                      <span className={cn("shrink-0 font-medium", suggestion.kind === "command" && "font-mono text-[13px]")}>{suggestion.label}</span>
-                      <span className="min-w-0 truncate text-xs text-muted-foreground">{suggestion.detail}</span>
-                    </button>
-                  </Fragment>
-                ))
+                suggestions.map((suggestion, index) => {
+                  const Icon = suggestion.kind === "command" ? (COMMAND_ICONS[suggestion.label] ?? SquareSlashIcon) : SUGGESTION_ICONS[suggestion.kind];
+                  return (
+                    <Fragment key={suggestion.key}>
+                      {suggestion.kind !== "command" && (index === 0 || suggestions[index - 1]!.kind !== suggestion.kind) ? (
+                        <div role="presentation" className={cn("px-3.5 pb-1 text-xs font-medium text-muted-foreground", index === 0 ? "pt-0.5" : "pt-2")}>
+                          {suggestion.kind === "folder" ? t("composer.folders") : suggestion.kind === "conversation" ? t("composer.conversations") : suggestion.kind === "skill" ? t("composer.skills") : suggestion.kind === "plugin" ? t("composer.plugins") : suggestion.kind === "app" ? t("composer.apps") : t("composer.files")}
+                        </div>
+                      ) : null}
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={index === highlight}
+                        title={suggestion.detail || undefined}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onMouseEnter={() => setHighlightKey(suggestion.key)}
+                        onClick={() => accept(index)}
+                        className={cn("flex h-7 w-full min-w-0 items-center gap-2.5 px-3.5 text-left text-sm", index === highlight && "bg-secondary")}
+                      >
+                        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className={cn("truncate", suggestion.kind === "conversation" ? "min-w-0" : "max-w-[60%] shrink-0")}>{suggestion.label}</span>
+                        <span className="min-w-0 truncate text-muted-foreground">{suggestion.detail}</span>
+                      </button>
+                    </Fragment>
+                  );
+                })
               )}
             </div>
           </div>
         ) : null}
+        {props.above ? <div className="flex min-w-0 flex-wrap items-center gap-1 px-1.5 pt-0.5 pb-1.5">{props.above}</div> : null}
+        <div className="relative isolate w-full rounded-[19px] border border-card-border bg-card shadow-composer">
         {attachments.length > 0 ? (
           <div className="flex flex-wrap gap-2 px-3 pt-3">
             {attachments.map((attachment) => (
@@ -812,14 +846,25 @@ export function Composer(props: ComposerProps) {
             ))}
           </div>
         ) : null}
-        <textarea
-          ref={textareaRef}
+        <ComposerInput
+          areaRef={textareaRef}
+          quotes={quotes}
+          mentioned={mentioned}
           data-composer={props.draftKey}
           value={draft}
-          rows={1}
           disabled={props.readOnly}
           placeholder={props.placeholder}
           onChange={(event) => {
+            const repaired = repairQuoteEdit(draft, event.target.value, quotes);
+            if (repaired) {
+              const { caret } = repaired;
+              const area = event.target;
+              caretRef.current = { draftKey: props.draftKey, start: caret, end: caret };
+              setDraft(repaired.text);
+              setTrigger(null);
+              requestAnimationFrame(() => area.setSelectionRange(caret, caret));
+              return;
+            }
             caretRef.current = {
               draftKey: props.draftKey,
               start: event.target.selectionStart,
@@ -829,6 +874,14 @@ export function Composer(props: ComposerProps) {
             updateTrigger(event.target.value, event.target.selectionStart);
           }}
           onSelect={(event) => {
+            const { selectionStart: at, selectionEnd, value } = event.currentTarget;
+            const inside = at === selectionEnd ? quoteRanges(value, quotes).find(({ start, end }) => start < at && at < end) : undefined;
+            if (inside) {
+              const from = caretRef.current?.draftKey === props.draftKey ? caretRef.current.start : at;
+              const edge = from <= inside.start ? inside.end : from >= inside.end ? inside.start : at - inside.start < inside.end - at ? inside.start : inside.end;
+              event.currentTarget.setSelectionRange(edge, edge);
+              return;
+            }
             if (document.activeElement === event.currentTarget) {
               caretRef.current = {
                 draftKey: props.draftKey,
@@ -886,97 +939,52 @@ export function Composer(props: ComposerProps) {
               submit();
             }
           }}
-          className="block max-h-[calc(var(--verre-viewport-height,100dvh)*0.4)] min-h-[3.25rem] w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-base leading-relaxed text-foreground outline-none placeholder:text-placeholder disabled:cursor-not-allowed sm:text-sm"
         />
-        <div className="flex items-end gap-1.5 px-2 pt-1 pb-2">
-          <div className="flex min-w-0 flex-1 items-center gap-x-0.5">
+        <div className="flex items-center gap-1 px-1.5 pt-0.5 pb-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5">
             <Menu>
               <Tip label={t("composer.add")}>
                 <MenuTrigger disabled={props.readOnly} className={cn(composerControlClass, "px-1.5")} aria-label={t("composer.add")}>
                   <PlusIcon />
                 </MenuTrigger>
               </Tip>
-              <MenuPopup side="top" align="start" className="w-56" finalFocus={textareaRef}>
-                <MenuItem disabled={props.readOnly} onClick={attach}>
-                  <ImagePlusIcon />
+              <MenuPopup side="top" align="start" sideOffset={8} className="w-52 rounded-xl" finalFocus={textareaRef}>
+                <MenuGroupLabel>{t("composer.addContext")}</MenuGroupLabel>
+                <MenuItem disabled={props.readOnly} title={t("composer.attach")} onClick={attach}>
+                  <PaperclipIcon />
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate">{t("composer.attach")}</span>
+                    <span className="truncate">{t("composer.files")}</span>
                     {!props.imageInput ? <MenuItemHint>{t("composer.noImages", { agent: props.agentName })}</MenuItemHint> : null}
                   </span>
                 </MenuItem>
-                {canMention ? (
-                  <MenuItem onClick={startMention}>
-                    <FileIcon />
-                    <span className="min-w-0 flex-1 truncate">{t("composer.mentionFile")}</span>
-                    <kbd className="font-mono text-xs text-muted-foreground">@</kbd>
-                  </MenuItem>
-                ) : null}
-                {canCommand ? (
-                  <MenuItem onClick={startCommand}>
-                    <SlashIcon />
-                    <span className="min-w-0 flex-1 truncate">{t("composer.slashCommand")}</span>
-                    <kbd className="font-mono text-xs text-muted-foreground">/</kbd>
-                  </MenuItem>
-                ) : null}
+                <MenuItem disabled={props.readOnly} onClick={() => setChoosingFolder(true)}>
+                  <FolderIcon />
+                  {t("composer.folder")}
+                </MenuItem>
+                <MenuItem disabled={props.readOnly || !props.cwd} onClick={startMention}>
+                  <AtSignIcon />
+                  {t("composer.mentions")}
+                </MenuItem>
+                <MenuItem disabled={!canCommand} onClick={startCommand}>
+                  <SquareSlashIcon />
+                  {t("composer.actions")}
+                </MenuItem>
               </MenuPopup>
             </Menu>
             {props.leading}
-            <div ref={slotsRef} className={cn("flex min-w-0 flex-1 items-center gap-x-0.5", fit.wrap && "flex-wrap gap-y-1")}>
-              {primary.map((option, index) =>
-                fit.hidden.has(index) ? null : (
-                  <OptionPicker
-                    key={option.id}
-                    option={option}
-                    defaultValue={props.defaultOptions?.[option.id]}
-                    iconOnly={fit.iconOnly.has(index)}
-                    disabled={props.readOnly}
-                    onChange={(value) => props.onOptionChange(option.id, value)}
-                  />
-                ),
-              )}
-              {overflow.length > 0 ? (
-                <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-                  <Tip label={t("composer.moreOptions")}>
-                    <PopoverTrigger disabled={props.readOnly} className={cn(composerControlClass, "px-1.5")} aria-label={t("composer.moreOptions")}>
-                      <SlidersHorizontalIcon />
-                    </PopoverTrigger>
-                  </Tip>
-                  <PopoverPopup side="top" align="start" className="w-80 max-w-[calc(100vw-2rem)] p-1.5">
-                    {overflow.map((option) => (
-                      <div key={option.id} className="flex min-w-0 flex-wrap items-center gap-x-3 rounded-md ps-2">
-                        <span className="min-w-0 text-sm text-muted-foreground" title={optionText(t, option.description ?? option.name)}>
-                          {optionText(t, option.name)}
-                        </span>
-                        <div className="ms-auto flex min-w-0 max-w-full">
-                          <OptionPicker
-                            option={option}
-                            defaultValue={props.defaultOptions?.[option.id]}
-                            disabled={props.readOnly}
-                            onChange={(value) => props.onOptionChange(option.id, value)}
-                            fullWidth
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </PopoverPopup>
-                </Popover>
-              ) : null}
-            </div>
-            <div ref={probeRef} aria-hidden inert className="pointer-events-none invisible absolute top-0 left-0 flex w-max items-center">
-              {primary.map((option) => (
-                <span key={option.id} data-probe="option" className="flex">
-                  <OptionPicker option={option} defaultValue={props.defaultOptions?.[option.id]} disabled onChange={() => undefined} />
-                </span>
-              ))}
-              {iconProbe ? (
-                <span data-probe="icon" className="flex">
-                  <OptionPicker option={iconProbe} iconOnly disabled onChange={() => undefined} />
-                </span>
-              ) : null}
-              <span data-probe="more" className={cn(composerControlClass, "px-1.5")}>
-                <SlidersHorizontalIcon />
-              </span>
-            </div>
+            {slots.model ? (
+              <ModelPicker
+                agentId={agentId}
+                model={slots.model}
+                effort={slots.effort}
+                efforts={efforts}
+                limits={limits}
+                hint={props.optionsHint}
+                disabled={props.readOnly}
+                onChange={props.onOptionChange}
+                onRefresh={props.onRefreshOptions}
+              />
+            ) : null}
           </div>
           <input
             ref={fileInputRef}
@@ -989,7 +997,42 @@ export function Composer(props: ComposerProps) {
               event.target.value = "";
             }}
           />
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex min-w-0 shrink items-center gap-0.5">
+            {slots.modes.map((option) => (
+              <OptionPicker
+                key={option.id}
+                option={option}
+                disabled={props.readOnly}
+                onChange={(value) => props.onOptionChange(option.id, value)}
+              />
+            ))}
+            {slots.extra.length > 0 ? (
+              <Popover>
+                <Tip label={t("composer.moreOptions")}>
+                  <PopoverTrigger disabled={props.readOnly} className={cn(composerControlClass, "px-1.5")} aria-label={t("composer.moreOptions")}>
+                    <SlidersHorizontalIcon />
+                  </PopoverTrigger>
+                </Tip>
+                <PopoverPopup side="top" align="end" className="w-80 max-w-[calc(100vw-2rem)] p-1.5">
+                  {slots.extra.map((option) => (
+                    <div key={option.id} className="flex min-w-0 flex-wrap items-center gap-x-3 rounded-md ps-2">
+                      <span className="min-w-0 text-sm text-muted-foreground" title={optionText(t, option.description ?? option.name)}>
+                        {optionText(t, option.name)}
+                      </span>
+                      <div className="ms-auto flex min-w-0 max-w-full">
+                        <OptionPicker
+                          option={option}
+                                    disabled={props.readOnly}
+                          onChange={(value) => props.onOptionChange(option.id, value)}
+                          fullWidth
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </PopoverPopup>
+              </Popover>
+            ) : null}
+            {contextVisible ? <ContextMeter {...context} /> : null}
             {!props.readOnly && window.isSecureContext ? (
               <VoiceButton contextTerms={voiceContextTerms} onTranscript={insertTranscript} />
             ) : null}
@@ -999,7 +1042,7 @@ export function Composer(props: ComposerProps) {
                   type="button"
                   aria-label={stop.label}
                   onClick={stop.run}
-                  className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors hover:bg-destructive sm:size-8"
+                  className="ms-0.5 flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-error/12 text-error transition-colors hover:bg-error/20 sm:size-7"
                 >
                   {stopIcon}
                 </button>
@@ -1012,14 +1055,12 @@ export function Composer(props: ComposerProps) {
                   aria-label={t("composer.send")}
                   disabled={!canSend}
                   onClick={() => submit()}
-                  className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs shadow-message-action/24 transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] enabled:hover:scale-105 enabled:hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none sm:size-8"
+                  className="ms-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-message-action-hover disabled:bg-secondary disabled:text-muted-foreground sm:size-7"
                 >
                   {sending ? (
                     <Spinner className="size-3.5" />
                   ) : (
-                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                      <path d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    <ArrowRightIcon className="size-4" />
                   )}
                 </button>
               </Tip>
@@ -1027,17 +1068,13 @@ export function Composer(props: ComposerProps) {
           </div>
         </div>
       </div>
-      {props.below || contextVisible || limitsVisible ? (
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 pt-1.5 text-muted-foreground">
-          <div className="flex min-w-0 items-center gap-1">{props.below}</div>
-          {contextVisible || limitsVisible ? (
-            <div className="ms-auto flex min-w-0 items-center gap-0.5">
-              {contextVisible ? <ContextMeter {...context} /> : null}
-              {limitsVisible ? <RateLimitBadge source={limits} /> : null}
-            </div>
-          ) : null}
+      </div>
+      {limitsVisible ? (
+        <div className="flex justify-end px-2 pt-1.5 text-muted-foreground">
+          <RateLimitBadge source={limits} />
         </div>
       ) : null}
+      <FolderBrowser open={choosingFolder} onOpenChange={setChoosingFolder} onChoose={(path) => mentionPaths([`${path.replace(/[\\/]+$/, "")}/`])} />
     </div>
   );
 }
@@ -1067,8 +1104,8 @@ function ContextMeter({ percent, tokens }: ContextLevel) {
   );
   return (
     <Tip label={details}>
-      <span role="img" tabIndex={0} aria-label={summary} className={usageChipClass}>
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className="shrink-0 -rotate-90">
+      <span role="img" tabIndex={0} aria-label={summary} className="inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="shrink-0 -rotate-90">
           <circle cx="8" cy="8" r={radius} fill="none" strokeWidth="2.25" className="stroke-muted-foreground/30 dark:stroke-muted-foreground/20" />
           {ratio > 0 ? (
             <circle
@@ -1084,8 +1121,6 @@ function ContextMeter({ percent, tokens }: ContextLevel) {
             />
           ) : null}
         </svg>
-        <span className="text-muted-foreground">{t("composer.contextShort")}</span>
-        <span className={usageValueClass(tone)}>{percent}%</span>
       </span>
     </Tip>
   );

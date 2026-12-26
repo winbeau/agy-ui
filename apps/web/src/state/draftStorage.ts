@@ -1,3 +1,5 @@
+import type { Quote } from "~/lib/quote";
+
 export const MAX_LOCAL_DRAFTS = 50;
 export const MAX_LOCAL_DRAFT_BYTES = 262_144;
 export const MAX_LOCAL_DRAFTS_TOTAL_BYTES = 1_048_576;
@@ -26,13 +28,14 @@ export function keepRecentDrafts<T>(entries: [string, T][]): [string, T][] {
 
 /** One draft of two, the first above the second. */
 export function joinDrafts<A>(
-  first: { text: string; mentioned: string[]; attachments: A[] },
-  second: { text: string; mentioned: string[]; attachments: A[] },
+  first: { text: string; mentioned: string[]; quotes: Quote[]; attachments: A[] },
+  second: { text: string; mentioned: string[]; quotes: Quote[]; attachments: A[] },
 ) {
   return {
     text: [first.text, second.text].filter((part) => part.trim()).join("\n\n"),
     attachments: [...first.attachments, ...second.attachments],
     mentioned: [...new Set([...first.mentioned, ...second.mentioned])],
+    quotes: [...first.quotes, ...second.quotes.filter((quote) => !first.quotes.some((entry) => entry.token === quote.token))],
   };
 }
 
@@ -52,6 +55,7 @@ type StoredAttachment = Required<Pick<DraftAttachment, "ref" | "mimeType" | "siz
 export interface StoredDraft<Pending = unknown> {
   text: string;
   mentioned: string[];
+  quotes?: Quote[];
   attachments?: StoredAttachment[];
   /** Images that were not uploaded when the draft was saved, so they cannot come back. */
   images?: number;
@@ -60,7 +64,7 @@ export interface StoredDraft<Pending = unknown> {
 
 /** What of a draft outlives the page, or null when nothing of it would. */
 export function storeDraft<Pending>(
-  draft: { text: string; mentioned: string[]; attachments: DraftAttachment[] } | undefined,
+  draft: { text: string; mentioned: string[]; quotes: Quote[]; attachments: DraftAttachment[] } | undefined,
   pending?: Pending,
 ): StoredDraft<Pending> | null {
   if (!draft) return null;
@@ -70,6 +74,7 @@ export function storeDraft<Pending>(
   return {
     text: draft.text,
     mentioned: draft.mentioned,
+    ...(draft.quotes.length ? { quotes: draft.quotes } : {}),
     ...(pending ? { pending } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(images ? { images } : {}),
@@ -83,9 +88,11 @@ export function readStoredDraft<Pending>(entry: StoredDraft<Pending> | null | un
     ? entry.attachments.filter((item) => typeof item?.ref === "string" && typeof item.mimeType === "string" && typeof item.size === "number")
     : [];
   if (!entry.text && !attachments.length) return null;
+  const quotes = Array.isArray(entry.quotes) ? entry.quotes.filter((quote) => typeof quote?.token === "string" && !!quote.token && typeof quote.text === "string") : [];
   return {
     text: entry.text,
     mentioned: Array.isArray(entry.mentioned) ? entry.mentioned.filter((path) => typeof path === "string") : [],
+    ...(quotes.length ? { quotes } : {}),
     ...(entry.pending ? { pending: entry.pending } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(typeof entry.images === "number" && entry.images > 0 ? { images: entry.images } : {}),

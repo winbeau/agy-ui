@@ -1,26 +1,25 @@
-import { ArrowDownIcon, LayersIcon } from "lucide-react";
-import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDownIcon } from "lucide-react";
+import { Fragment, type ReactNode, memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadTurn } from "~/api/bindings/ThreadTurn";
 import type { ConfigOption, ContentBlock, Item, ItemOf, RewindFilesResult } from "~/api/types";
-import { type MessageKey, type Translate, useT } from "~/i18n";
+import { type Translate, htmlLangTag, useLang, useT } from "~/i18n";
 import { formatDuration, samePath } from "~/lib/format";
-import { cn } from "~/lib/utils";
 import { actions, isCatalogStub, newDraftKey, shownOutgoing, timelineThread, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
 import { useNow } from "../hooks";
 import { isQuickChatFolder } from "~/lib/quickChats";
 import { Button } from "../ui/button";
-import { Dialog, DialogDescription, DialogPopup, DialogTitle } from "../ui/overlay";
+import { Dialog, DialogDescription, DialogPopup, DialogTitle, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { focusComposer } from "./Composer";
 import { isNativeForkTurnId, resolveMessageEditActions } from "./historyEdit";
-import { ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
+import { NowContext, ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
 import { AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage } from "./Items";
 import { OutgoingMessage } from "./OutgoingMessage";
+import { registerQuoteReveal } from "./quoteJump";
 import { SelectionActions } from "./SelectionActions";
 import { answerMarkdown } from "./math";
-import { diffStats } from "./diffLines";
 import {
   MAX_LATEST_PREFILL_PAGES,
   type FollowMode,
@@ -52,7 +51,8 @@ import {
 } from "./TurnRail";
 import { WorkLogRow } from "./WorkLog";
 import { subagentItems } from "./subagent";
-import { type TurnMeta, turnMeta } from "./turnMeta";
+import { type TurnMeta, elapsed, followingTimes, turnMeta } from "./turnMeta";
+import { type SummaryWord, isStep, splitRuns, stepText, summarize } from "./workSteps";
 
 /** The window counts rendered rows, not items: a long run of tool calls folds into one row. */
 const INITIAL_ROWS = 60;
@@ -175,14 +175,22 @@ function isFoldable(item: Item, preambles: Set<string>) {
 
 type Segment = { kind: "item"; item: Item } | { kind: "group"; id: string; items: Item[]; live: boolean };
 
+/** What the agent reports between its steps stays with them; reports without any step stand alone. */
+function standsAlone(segment: Segment) {
+  return segment.kind === "group" && segment.items.every((item) => item.type === "notice" || item.type === "request");
+}
+
 function segment(items: Item[], running: boolean, preambles: Set<string>): Segment[] {
-  const segments: Segment[] = [];
+  let segments: Segment[] = [];
   for (const item of items) {
     const last = segments.at(-1);
     if (!isFoldable(item, preambles)) segments.push({ kind: "item", item });
     else if (last?.kind === "group") last.items.push(item);
     else segments.push({ kind: "group", id: item.id, items: [item], live: false });
   }
+  segments = segments.flatMap((entry) =>
+    entry.kind === "group" && standsAlone(entry) ? entry.items.map((item): Segment => ({ kind: "item", item })) : [entry],
+  );
   if (!running) return segments;
   // The group holding the latest step keeps one shape between steps, so that step stays in view
   // until the next one replaces it. Only a steer in the same turn may follow a live group.
@@ -259,12 +267,15 @@ function spacing(previous: Segment | undefined, current: Segment) {
   if (!previous) return "";
   const before = last(previous);
   const item = first(current);
-  if (item.type === "turn_end") return "mt-1.5";
-  if (before.type === "turn_end") return "mt-6";
+  if (item.type === "turn_end") return "mt-5";
+  // An older turn's footer is invisible until hovered and already leaves most of the gap.
+  if (before.type === "turn_end") return "mt-3";
   if (item.type === "user_message") return "mt-6";
   const prevLog = previous.kind === "group" || isLogRow(before);
   const currLog = current.kind === "group" || isLogRow(item);
-  if (prevLog && currLog) return "";
+  // The message's own row of actions is part of the distance to what follows.
+  if (before.type === "user_message") return currLog ? "mt-3" : "mt-4";
+  if (prevLog && currLog) return "mt-1";
   if (currLog || prevLog) return "mt-2";
   return "mt-4";
 }
@@ -273,6 +284,8 @@ interface RowModel {
   segments: Segment[];
   answers: ReturnType<typeof answersByTurn>;
   lastTurnEndId: string | null;
+  /** The newest row with a footer: a turn's end, or an answer whose turn recorded none. */
+  lastFooterId: string | null;
 }
 
 /** Folds every loaded item into rows once, so a row never depends on where the window starts. */
@@ -293,7 +306,11 @@ function buildRows(items: Item[], running: boolean, dockRequests: boolean): RowM
       break;
     }
   }
-  return { segments, answers: answersByTurn(items, running, preambles), lastTurnEndId };
+  const answers = answersByTurn(items, running, preambles);
+  const lastFooter = segments.findLast(
+    (entry) => entry.kind === "item" && (entry.item.type === "turn_end" || answers.fallbacks.has(entry.item.id)),
+  );
+  return { segments, answers, lastTurnEndId, lastFooterId: lastFooter ? first(lastFooter).id : null };
 }
 
 function rowContaining(segments: Segment[], itemId: string) {
@@ -309,6 +326,8 @@ function isRunningStatus(status: string | undefined) {
 function ItemView({
   item,
   threadId,
+  durationMs = null,
+  nested,
   answerText,
   turn,
   options,
@@ -321,6 +340,8 @@ function ItemView({
 }: {
   item: Item;
   threadId: string;
+  durationMs?: number | null;
+  nested?: boolean;
   answerText?: string;
   turn?: TurnMeta;
   options?: ConfigOption[];
@@ -333,182 +354,221 @@ function ItemView({
 }) {
   switch (item.type) {
     case "user_message":
-      return <UserMessage item={item} onEdit={onEdit} editLabel={editLabel} onRewindFiles={onRewindFiles} />;
+      return <UserMessage item={item} threadId={threadId} onEdit={onEdit} editLabel={editLabel} onRewindFiles={onRewindFiles} />;
     case "agent_message":
       return <AgentMessage item={item} />;
     case "reasoning":
-      return <Reasoning item={item} />;
+      return <Reasoning item={item} durationMs={durationMs} nested={nested} />;
     case "tool_call":
-      return <ToolCallRow item={item} threadId={threadId} />;
+      return <ToolCallRow item={item} threadId={threadId} nested={nested} />;
     case "plan":
       return <PlanCard item={item} />;
     case "request":
-      return <RequestItem item={item} threadId={threadId} />;
+      return <RequestItem item={item} threadId={threadId} nested={nested} />;
     case "notice":
-      return <NoticeRow item={item} />;
+      return <NoticeRow item={item} nested={nested} />;
     case "turn_end":
       return <TurnEnd item={item} turn={turn} options={options} answerText={answerText} isLast={isLastTurn} onFork={onFork} forkLabel={forkLabel} />;
   }
 }
 
-function plural(t: Translate, n: number, one: MessageKey, many: MessageKey) {
-  return n === 1 ? t(one) : t(many, { n });
-}
+type StepTimes = ReadonlyMap<string, number>;
 
-function workSummary(items: Item[], t: Translate): ReactNode[] {
-  const tools = items.filter((item): item is ItemOf<"tool_call"> => item.type === "tool_call");
-  const count = (kinds: string[]) => tools.filter((tool) => kinds.includes(tool.kind)).length;
-  const read = count(["read", "search"]);
-  const edits = tools.filter((tool) => ["edit", "delete", "move"].includes(tool.kind));
-  const commands = count(["execute"]);
-  const web = count(["fetch", "mcp"]);
-  let additions = 0;
-  let deletions = 0;
-  for (const tool of edits) {
-    const stats = diffStats(tool.content);
-    additions += stats.additions;
-    deletions += stats.deletions;
-  }
-  const parts: ReactNode[] = [plural(t, items.length, "group.workedOne", "group.worked")];
-  const failure = failureSummary(items, t);
-  if (failure) parts.push(failure);
-  if (read) parts.push(plural(t, read, "group.readOne", "group.read"));
-  if (edits.length)
-    parts.push(
-      <span key="edits">
-        {plural(t, edits.length, "group.editedOne", "group.edited")}
-        {additions + deletions > 0 ? (
-          <span className="ms-1 font-mono text-xs tabular-nums">
-            (<span className="text-diff-addition-foreground">+{additions}</span>{" "}
-            <span className="text-diff-deletion-foreground">−{deletions}</span>)
-          </span>
-        ) : null}
-      </span>,
-    );
-  if (commands) parts.push(plural(t, commands, "group.ranOne", "group.ran"));
-  if (web) parts.push(plural(t, web, "group.webOne", "group.web"));
-  return parts;
-}
-
-function failedCount(items: Item[]) {
-  return items.filter((item) => item.type === "tool_call" && item.status === "failed").length;
-}
-
-/** The icon keeps a failure visible even where a narrow row truncates the count. */
-function groupIcon(failed: number) {
-  return <LayersIcon className={cn("size-4", failed > 0 && "text-error")} />;
-}
-
-function failureSummary(items: Item[], t: Translate): ReactNode {
-  const failed = failedCount(items);
-  if (!failed) return null;
+function WorkStep({ item, threadId, times }: { item: Item; threadId: string; times: StepTimes }) {
   return (
-    <span key="failed" className="text-destructive-foreground">
-      {plural(t, failed, "group.failedOne", "group.failed")}
-    </span>
-  );
-}
-
-function GroupItems({ items, threadId }: { items: Item[]; threadId: string }) {
-  return (
-    <div className="ms-3 mt-0.5 mb-1 border-l border-border/70 ps-2">
-      {items.map((item) => (
-        <div
-          key={item.id}
-          data-item-id={item.id}
-          className={item.type === "agent_message" ? "py-1 [&_.chat-markdown]:text-xs [&_.chat-markdown]:text-muted-foreground" : undefined}
-        >
-          <ItemView item={item} threadId={threadId} />
-        </div>
-      ))}
+    <div data-item-id={item.id} className={item.type === "agent_message" ? "px-1.5 py-1.5 [&_.chat-markdown]:text-secondary-foreground" : undefined}>
+      <ItemView item={item} threadId={threadId} durationMs={elapsed(item.ts, times.get(item.id))} nested />
     </div>
   );
 }
 
-function WorkGroup({ items, live, threadId }: { items: Item[]; live: boolean; threadId: string }) {
+function SummaryLabel({ words }: { words: SummaryWord[] }) {
+  return words.map((word, index) => (
+    <Fragment key={index}>
+      {index > 0 ? ", " : null}
+      <span className={word.failed ? "text-error-foreground" : undefined}>{word.text}</span>
+    </Fragment>
+  ));
+}
+
+function useSummary(items: Item[]) {
   const t = useT();
+  const lang = useLang();
+  return summarize(items, t, htmlLangTag(lang));
+}
+
+function WorkRun({ items, threadId, times }: { items: Item[]; threadId: string; times: StepTimes }) {
   const [open, setOpen] = useState(false);
-  useFindReveal(
-    (itemId) => items.some((item, index) => item.id === itemId && (!live || index < items.length - 1)),
-    () => setOpen(true),
-  );
-  if (items.length === 1 && items[0]!.type !== "agent_message") {
-    return (
-      <div data-item-id={items[0]!.id}>
-        <ItemView item={items[0]!} threadId={threadId} />
-      </div>
-    );
-  }
-
-  if (live) {
-    const done = items.slice(0, -1);
-    const current = items.at(-1)!;
-    const failure = failureSummary(done, t);
-    return (
-      <div data-work-group="live">
-        <WorkLogRow
-          icon={groupIcon(failedCount(done))}
-          expanded={open}
-          onToggle={() => setOpen(!open)}
-          label={
-            <span className="text-secondary-label">
-              {plural(t, done.length, "group.completedOne", "group.completed")}
-              {failure ? (
-                <>
-                  <span className="text-muted-foreground/60"> · </span>
-                  {failure}
-                </>
-              ) : null}
-            </span>
-          }
-        >
-          {open ? <GroupItems items={done} threadId={threadId} /> : null}
-        </WorkLogRow>
-        <div data-item-id={current.id}>
-          <ItemView item={current} threadId={threadId} />
-        </div>
-      </div>
-    );
-  }
-
-  const parts = workSummary(items, t);
+  const words = useSummary(items);
   return (
-    <div data-work-group="done">
-      <WorkLogRow
-        icon={groupIcon(failedCount(items))}
-        expanded={open}
-        onToggle={() => setOpen(!open)}
-        label={
-          <span className="text-secondary-label">
-            {parts.map((part, index) => (
-              <Fragment key={index}>
-                {index > 0 ? <span className="text-muted-foreground/60"> · </span> : null}
-                {part}
-              </Fragment>
+    <div>
+      <WorkLogRow nested label={<SummaryLabel words={words} />} expanded={open} onToggle={() => setOpen(!open)}>
+        {open ? (
+          <div className="ms-4">
+            {items.map((item) => (
+              <WorkStep key={item.id} item={item} threadId={threadId} times={times} />
             ))}
-          </span>
-        }
-      >
-        {open ? <GroupItems items={items} threadId={threadId} /> : null}
+          </div>
+        ) : null}
       </WorkLogRow>
     </div>
   );
 }
 
-function WorkingRow({ threadId, turnKey, seedTs }: { threadId: string; turnKey: string; seedTs: number | null }) {
-  const t = useT();
+/** What an opened line of work holds: each run of steps, and what the agent said between them. */
+function WorkRuns({ items, threadId, times }: { items: Item[]; threadId: string; times: StepTimes }) {
+  return splitRuns(items).map((part) =>
+    part.kind === "run" ? (
+      <WorkRun key={`run:${part.items[0]!.id}`} items={part.items} threadId={threadId} times={times} />
+    ) : (
+      <WorkStep key={part.item.id} item={part.item} threadId={threadId} times={times} />
+    ),
+  );
+}
+
+const LIVE_STEPS = 50;
+
+/** The newest steps of a running turn one by one; a long turn folds the ones before them, a batch at a time. */
+function LiveSteps({ items, threadId, times }: { items: Item[]; threadId: string; times: StepTimes }) {
+  const folded = Math.max(0, Math.floor(items.length / LIVE_STEPS) - 1) * LIVE_STEPS;
+  return (
+    <>
+      {folded > 0 ? <WorkRuns items={items.slice(0, folded)} threadId={threadId} times={times} /> : null}
+      {items.slice(folded).map((item) => (
+        <WorkStep key={item.id} item={item} threadId={threadId} times={times} />
+      ))}
+    </>
+  );
+}
+
+/** Names the step that runs now; between steps, and while one only reads or thinks, it is just working. */
+function liveStep(items: Item[], t: Translate) {
+  const latest = items.at(-1)!;
+  if (latest.type !== "tool_call") return t("step.working");
+  if (latest.status === "pending") return t("item.pending");
+  if (latest.status !== "in_progress") return t("step.working");
+  const { key, name } = stepText(latest, true);
+  if (key === null) return name;
+  return key === "step.running" ? t(key, { name }) : t("step.working");
+}
+
+interface TurnClock {
+  threadId: string;
+  turnKey: string;
+  seedTs: number | null;
+}
+
+/** The line of a running turn, with the time since it began. Only this line ticks. */
+function LiveLine({ clock, label, expanded, onToggle, children }: { clock: TurnClock; label: string; expanded?: boolean; onToggle?: () => void; children?: ReactNode }) {
   const remote = useStore((s) => !!s.app?.remoteClient);
   const now = useNow(1000);
-  const [startedAt] = useState(() => resolveWorkingStart(threadId, turnKey, seedTs, remote));
-  const elapsed = formatDuration(Math.max(0, now - startedAt));
+  const [startedAt] = useState(() => resolveWorkingStart(clock.threadId, clock.turnKey, clock.seedTs, remote));
   return (
-    <div className="mt-2">
-      <WorkLogRow
-        icon={<Spinner className="size-3.5" />}
-        label={<span className="live-tool-shine">{t("item.working", { duration: elapsed })}</span>}
-      />
+    <WorkLogRow
+      label={<span className="live-tool-shine">{label}</span>}
+      status={<span className="shrink-0 tabular-nums">{formatDuration(Math.max(0, now - startedAt))}</span>}
+      expanded={expanded}
+      onToggle={onToggle}
+    >
+      {children}
+    </WorkLogRow>
+  );
+}
+
+/** Which lines of work the reader opened or closed, by the item they start with. A finished turn
+ * joins its lines into one, which then follows the newest choice made on any of them. */
+type WorkChoices = Map<string, boolean>;
+
+interface WorkGroupProps {
+  items: Item[];
+  live: boolean;
+  times: StepTimes;
+  choices: WorkChoices;
+  clock: TurnClock;
+}
+
+/** Every change of the thread rebuilds the arrays, while the items of a settled group stay the same. */
+function sameWork(before: WorkGroupProps, after: WorkGroupProps) {
+  return (
+    before.live === after.live &&
+    before.clock.threadId === after.clock.threadId &&
+    (!after.live || before.clock.turnKey === after.clock.turnKey) &&
+    before.items.length === after.items.length &&
+    before.items.every((item, index) => item === after.items[index] && before.times.get(item.id) === after.times.get(item.id))
+  );
+}
+
+const WorkGroup = memo(function WorkGroup({ items, live, times, choices, clock }: WorkGroupProps) {
+  const t = useT();
+  const { threadId } = clock;
+  const words = useSummary(items);
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
+  const chosen = items.findLast((item) => choices.has(item.id));
+  const open = chosen ? choices.get(chosen.id)! : live;
+  const setOpen = (next: boolean) => {
+    for (const item of items) choices.delete(item.id);
+    choices.set(items[0]!.id, next);
+    refresh();
+  };
+  useFindReveal((itemId) => items.some((item) => item.id === itemId), () => setOpen(true));
+
+  if (live) {
+    return (
+      <div data-work-group="live">
+        <LiveLine key={clock.turnKey} clock={clock} label={liveStep(items, t)} expanded={open} onToggle={() => setOpen(!open)}>
+          {open ? (
+            <div className="ms-2">
+              <LiveSteps items={items} threadId={threadId} times={times} />
+            </div>
+          ) : null}
+        </LiveLine>
+      </div>
+    );
+  }
+
+  const latest = items.at(-1)!;
+  const workedMs = elapsed(items[0]!.ts, times.get(latest.id));
+  const settledCall = latest.type === "tool_call" && !isUnsettled(latest) && workedMs !== null;
+  if (items.length === 1 && latest.type !== "agent_message" && !settledCall) {
+    return (
+      <div data-item-id={latest.id}>
+        <ItemView item={latest} threadId={threadId} durationMs={workedMs} />
+      </div>
+    );
+  }
+
+  const label =
+    workedMs !== null ? (
+      t("item.workedFor", { duration: formatDuration(workedMs) })
+    ) : words.length > 0 ? (
+      <SummaryLabel words={words} />
+    ) : items.some((item) => item.type === "reasoning") ? (
+      t("item.thought")
+    ) : (
+      t("group.worked", { n: items.length })
+    );
+  // The line already sums up a single run when it has no duration to show.
+  const summedUp = workedMs === null && words.length > 0 && items.every(isStep);
+  return (
+    <div data-work-group="done">
+      <WorkLogRow label={label} expanded={open} onToggle={() => setOpen(!open)}>
+        {open ? (
+          <div className="ms-2">
+            {summedUp ? (
+              items.map((item) => <WorkStep key={item.id} item={item} threadId={threadId} times={times} />)
+            ) : (
+              <WorkRuns items={items} threadId={threadId} times={times} />
+            )}
+          </div>
+        ) : null}
+      </WorkLogRow>
     </div>
   );
+}, sameWork);
+
+/** One clock for every relative time below it; a tick renders only the rows that show one. */
+function TimelineClock({ children }: { children: ReactNode }) {
+  return <NowContext value={useNow(60_000)}>{children}</NowContext>;
 }
 
 function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segment[]; model: RowModel; items: Item[]; threadId: string; isPrimary: boolean }) {
@@ -558,8 +618,9 @@ function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segme
     [items, viewHasMore, canRollback, canBranchEdit, lastUserMessageId],
   );
   const observed = useStore((s) => !!(s.threads[threadId] ?? s.open[threadId]?.summary)?.live) || running;
-  const { answers, lastTurnEndId } = model;
+  const { answers, lastTurnEndId, lastFooterId } = model;
   const turns = useMemo(() => turnMeta(items), [items]);
+  const times = useMemo(() => followingTimes(items), [items]);
   const options = useStore((s) => s.open[threadId]?.options);
   const segments = rows;
 
@@ -594,74 +655,85 @@ function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segme
   }, [items]);
 
   const outgoing = useStore((s) => isPrimary && !!shownOutgoing(s, threadId));
-  const showWorkingRow = working && !outgoing && !hasVisibleLive && rows.at(-1) === model.segments.at(-1);
+  const lastRow = rows.at(-1);
+  // A line of work that still runs says so itself.
+  const showWorkingRow =
+    working && !outgoing && !hasVisibleLive && lastRow === model.segments.at(-1) && !(lastRow?.kind === "group" && lastRow.live);
+  const [choices] = useState<WorkChoices>(() => new Map());
+  const clock: TurnClock = { threadId, turnKey, seedTs };
 
   return (
     <ThreadCwdContext value={cwd}>
       <UnobservedCallsContext value={unobservedBefore}>
-        {segments.map((current, index) => {
-          if (current.kind !== "item") {
+        <TimelineClock>
+          {segments.map((current, index) => {
+            if (current.kind !== "item") {
+              return (
+                <div
+                  key={`group:${current.id}`}
+                  data-row-id={`group:${current.id}`}
+                  data-group-items={current.items.map((entry) => entry.id).join("\n")}
+                  className={spacing(segments[index - 1], current)}
+                >
+                  <WorkGroup items={current.items} live={current.live} times={times} choices={choices} clock={clock} />
+                </div>
+              );
+            }
+            const isLastTurn = current.item.type === "turn_end" && current.item.id === lastTurnEndId;
+            const fork = forkFor(current.item, isLastTurn);
+            const item = current.item;
+            const isUser = item.type === "user_message";
+            const editAction = isUser ? editActions.get(item.id) : undefined;
+            const editLabel = editAction
+              ? editAction.kind === "fork"
+                ? t("history.editInBranch")
+                : editAction.kind === "new_thread"
+                  ? t("history.editInNewChat")
+                  : t("history.rollback")
+              : undefined;
+            const onEdit =
+              isUser && editAction
+                ? () => {
+                    if (editAction.kind === "rollback") {
+                      if (!lastUserMessageId) return;
+                      setHistoryEdit({ kind: "rollback", turnId: editAction.turnId, lastUserMessageId, content: item.content });
+                    } else if (editAction.kind === "fork") {
+                      setHistoryEdit({ kind: "fork", turnId: editAction.turnId, content: item.content });
+                    } else {
+                      setHistoryEdit({ kind: "new_thread", content: item.content });
+                    }
+                  }
+                : undefined;
             return (
-              <div
-                key={`group:${current.id}`}
-                data-row-id={`group:${current.id}`}
-                data-group-items={current.items.map((entry) => entry.id).join("\n")}
-                className={spacing(segments[index - 1], current)}
-              >
-                <WorkGroup items={current.items} live={current.live} threadId={threadId} />
+              <div key={item.id} data-item-id={item.id} data-row-id={item.id} className={spacing(segments[index - 1], current)}>
+                <ItemView
+                  item={item}
+                  threadId={threadId}
+                  answerText={item.type === "turn_end" ? answers.ends.get(item.id) : undefined}
+                  turn={turns.get(item.id)}
+                  options={item.type === "turn_end" ? options : undefined}
+                  isLastTurn={item.id === lastFooterId}
+                  onFork={fork.onFork}
+                  forkLabel={fork.forkLabel}
+                  onEdit={onEdit}
+                  editLabel={editLabel}
+                  onRewindFiles={isUser && canRewind ? () => setHistoryEdit({ kind: "rewind", userMessageId: item.id }) : undefined}
+                />
+                {item.type === "agent_message" && answers.fallbacks.has(item.id) ? (
+                  <div className="mt-5">
+                    <AnswerFooter answerText={answers.fallbacks.get(item.id)!} ts={item.ts} isLast={item.id === lastFooterId} />
+                  </div>
+                ) : null}
               </div>
             );
-          }
-          const isLastTurn = current.item.type === "turn_end" && current.item.id === lastTurnEndId;
-          const fork = forkFor(current.item, isLastTurn);
-          const item = current.item;
-          const isUser = item.type === "user_message";
-          const editAction = isUser ? editActions.get(item.id) : undefined;
-          const editLabel = editAction
-            ? editAction.kind === "fork"
-              ? t("history.editInBranch")
-              : editAction.kind === "new_thread"
-                ? t("history.editInNewChat")
-                : t("history.rollback")
-            : undefined;
-          const onEdit =
-            isUser && editAction
-              ? () => {
-                  if (editAction.kind === "rollback") {
-                    if (!lastUserMessageId) return;
-                    setHistoryEdit({ kind: "rollback", turnId: editAction.turnId, lastUserMessageId, content: item.content });
-                  } else if (editAction.kind === "fork") {
-                    setHistoryEdit({ kind: "fork", turnId: editAction.turnId, content: item.content });
-                  } else {
-                    setHistoryEdit({ kind: "new_thread", content: item.content });
-                  }
-                }
-              : undefined;
-          return (
-            <div key={item.id} data-item-id={item.id} data-row-id={item.id} className={spacing(segments[index - 1], current)}>
-              <ItemView
-                item={item}
-                threadId={threadId}
-                answerText={item.type === "turn_end" ? answers.ends.get(item.id) : undefined}
-                turn={turns.get(item.id)}
-                options={item.type === "turn_end" ? options : undefined}
-                isLastTurn={isLastTurn}
-                onFork={fork.onFork}
-                forkLabel={fork.forkLabel}
-                onEdit={onEdit}
-                editLabel={editLabel}
-                onRewindFiles={isUser && canRewind ? () => setHistoryEdit({ kind: "rewind", userMessageId: item.id }) : undefined}
-              />
-              {item.type === "agent_message" && answers.fallbacks.has(item.id) ? (
-                <div className="mt-1.5">
-                  <AnswerFooter answerText={answers.fallbacks.get(item.id)!} />
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
+          })}
+        </TimelineClock>
       </UnobservedCallsContext>
-      {showWorkingRow ? <WorkingRow key={`${threadId}:${turnKey}`} threadId={threadId} turnKey={turnKey} seedTs={seedTs} /> : null}
+      {showWorkingRow ? (
+        <div className={lastRow && last(lastRow).type === "user_message" ? "mt-3" : "mt-2"}>
+          <LiveLine key={turnKey} clock={clock} label={t("step.working")} />
+        </div>
+      ) : null}
       {historyEdit && historyEdit.kind !== "rewind" ? (
         <EditDialog threadId={threadId} edit={historyEdit} onClose={() => setHistoryEdit(null)} />
       ) : historyEdit?.kind === "rewind" ? (
@@ -1319,7 +1391,11 @@ function ScrollingTimeline({
     setContent(element);
   }, []);
   useFindHighlights(findOpen ? content : null, findQuery, findActive);
-  const revealContext = useMemo(() => (findActive ? { itemId: findActive.itemId, nonce: findActive.nonce } : null), [findActive]);
+  const [quoteTarget, setQuoteTarget] = useState<{ itemId: string; nonce: number } | null>(null);
+  const revealContext = useMemo(
+    () => (findActive ? { itemId: findActive.itemId, nonce: findActive.nonce } : quoteTarget),
+    [findActive, quoteTarget],
+  );
 
   useEffect(() => {
     if (findOpen) return;
@@ -1363,10 +1439,23 @@ function ScrollingTimeline({
 
   const revealFind = useCallback(
     (occurrence: FindOccurrence | null) => {
+      setQuoteTarget(null);
       void revealItem(occurrence, (nonce) => setFindTarget(occurrence ? { ...occurrence, nonce } : null));
     },
     [revealItem],
   );
+
+  /** A quote scrolls to its source by itself; the timeline only has to render the source and open what hides it. */
+  useEffect(() => {
+    if (!isPrimary) return;
+    return registerQuoteReveal(threadId, {
+      release: () => {
+        if (scrollerRef.current) commitRelease(scrollerRef.current);
+      },
+      reveal: ({ itemId, ordinal }) =>
+        revealItem({ itemId, ordinal }, (nonce) => flushSync(() => setQuoteTarget({ itemId, nonce }))),
+    });
+  }, [isPrimary, threadId, commitRelease, revealItem]);
 
   useLayoutEffect(() => {
     if (!findActive) return;
@@ -1832,6 +1921,7 @@ function ScrollingTimeline({
       ) : null}
       <div
         ref={scrollerRef}
+        data-quote-root={isPrimary ? threadId : undefined}
         tabIndex={-1}
         onScroll={(event) => {
           const el = event.currentTarget;
@@ -1920,7 +2010,7 @@ function ScrollingTimeline({
             </div>
           ) : rows.length === 0 ? (
             thread.summary.status === "running" ? (
-              <WorkingRow key={`${threadId}:empty`} threadId={threadId} turnKey="empty" seedTs={null} />
+              <LiveLine clock={{ threadId, turnKey: "empty", seedTs: null }} label={t("step.working")} />
             ) : (
               <div className="mx-auto max-w-md py-16 text-center text-sm text-muted-foreground">
                 {isCatalogStub(thread.summary) ? (
@@ -1942,7 +2032,7 @@ function ScrollingTimeline({
               </FindRevealContext>
             </Fragment>
           )}
-          {outgoing ? <OutgoingMessage key={outgoing.id} message={outgoing} agentName={agentName} /> : null}
+          {outgoing ? <OutgoingMessage key={outgoing.id} message={outgoing} agentName={agentName} threadId={threadId} /> : null}
           {pageEnd && thread?.history ? (
             <div className="mt-4 flex justify-center">
               <Button
@@ -1965,19 +2055,23 @@ function ScrollingTimeline({
       ) : null}
       {loaded && (!atBottom || hasNewer) ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-          <Button
-            size="xs"
-            variant="outline"
-            className="pointer-events-auto rounded-full shadow-md"
-            onClick={() => {
-              revealSeqRef.current += 1;
-              latestPrefillPagesRef.current = MAX_LATEST_PREFILL_PAGES;
-              enterFollow(true);
-            }}
-          >
-            <ArrowDownIcon />
-            {t("thread.jumpLatest")}
-          </Button>
+          <div className="pointer-events-auto rounded-full bg-card shadow-raised">
+            <Tip label={t("thread.jumpLatest")}>
+              <Button
+                size="icon"
+                variant="ghost-muted"
+                className="size-8 rounded-full border-card-border"
+                onClick={() => {
+                  revealSeqRef.current += 1;
+                  latestPrefillPagesRef.current = MAX_LATEST_PREFILL_PAGES;
+                  enterFollow(true);
+                }}
+              >
+                <ArrowDownIcon className="size-4" />
+                <span className="sr-only">{t("thread.jumpLatest")}</span>
+              </Button>
+            </Tip>
+          </div>
         </div>
       ) : null}
     </div>

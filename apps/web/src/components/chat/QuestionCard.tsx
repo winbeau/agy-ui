@@ -204,17 +204,17 @@ export const QuestionCard = memo(function QuestionCard({
       tabIndex={-1}
       data-question-card
       onKeyDown={handleShortcut}
-      className="group/question-card overflow-hidden rounded-2xl border border-(--composer-outline) bg-card/90 shadow-composer outline-none backdrop-blur-[var(--glass-blur)] dark:bg-surface-raised/90 dark:shadow-[inset_0_1px_var(--composer-highlight),0_14px_32px_-18px_rgb(0_0_0/75%)]"
+      className="group/question-card overflow-hidden rounded-xl border border-card-border bg-card text-card-foreground shadow-raised outline-none"
     >
-      <div className="flex items-center gap-1 px-2 py-1.5">
+      <div className="flex items-center gap-1 px-1.5 pt-1.5 pb-1">
         <button
           type="button"
           onClick={() => setCollapsed((open) => !open)}
           aria-expanded={!collapsed}
           title={collapsed ? t("request.showQuestion") : t("request.hideQuestion")}
-          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2 py-1 text-left text-xs transition-colors hover:bg-foreground/[0.05] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1.5 py-1 text-left text-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
-          <span className={cn("min-w-0 font-medium text-muted-foreground", collapsed ? "max-w-1/2 truncate" : "wrap-anywhere")}>
+          <span className={cn("min-w-0 font-medium", collapsed ? "max-w-1/2 truncate" : "wrap-anywhere")}>
             {headerLabel}
           </span>
           {collapsed && activeQuestion ? (
@@ -222,11 +222,11 @@ export const QuestionCard = memo(function QuestionCard({
               <span aria-hidden className="shrink-0 text-muted-foreground/40">
                 ·
               </span>
-              <span className="min-w-0 flex-1 truncate text-secondary-label">{activeQuestion.text}</span>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">{activeQuestion.text}</span>
             </>
           ) : null}
           {questions.length > 1 ? (
-            <span className="ms-auto shrink-0 ps-1.5 font-medium text-muted-foreground tabular-nums">
+            <span className="ms-auto shrink-0 ps-1.5 text-xs text-muted-foreground tabular-nums">
               {safeIndex + 1}/{questions.length}
             </span>
           ) : null}
@@ -248,7 +248,7 @@ export const QuestionCard = memo(function QuestionCard({
 
       {!collapsed ? (
         <>
-          <div className="max-h-[min(22rem,36dvh)] overflow-y-auto px-4 pt-0.5 pb-3">
+          <div className="max-h-[min(22rem,36dvh)] overflow-y-auto px-3 pb-3">
             {activeQuestion ? (
               <>
                 {showDetail ? (
@@ -258,7 +258,7 @@ export const QuestionCard = memo(function QuestionCard({
                 ) : null}
                 <Markdown
                   text={activeQuestion.text}
-                  className="[--chat-font-size:0.875rem] text-sm leading-relaxed text-foreground/90"
+                  className="[--chat-font-size:0.875rem] text-sm leading-relaxed"
                 />
                 {activeQuestion.choices.length > 0 ? (
                   <div className="-mx-1.5 mt-2 flex flex-col gap-0.5">
@@ -275,8 +275,8 @@ export const QuestionCard = memo(function QuestionCard({
                           className={cn(
                             "group flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                             selected
-                              ? "bg-accent/55 text-foreground"
-                              : "text-foreground/75 hover:bg-muted/60 dark:hover:bg-accent/40",
+                              ? "bg-secondary text-foreground"
+                              : "text-secondary-foreground hover:bg-muted",
                             submitting && "cursor-not-allowed opacity-50",
                           )}
                         >
@@ -295,7 +295,7 @@ export const QuestionCard = memo(function QuestionCard({
                           </span>
                           {index < 9 ? (
                             <span className="hidden h-5 shrink-0 items-center group-focus-within/question-card:sm:inline-flex group-has-[input:focus]/question-card:sm:hidden">
-                              <Kbd className="h-4.5 min-w-4.5 px-1 text-[11px]">{index + 1}</Kbd>
+                              <Kbd className="h-4 min-w-4 text-2xs">{index + 1}</Kbd>
                             </span>
                           ) : null}
                         </button>
@@ -320,18 +320,18 @@ export const QuestionCard = memo(function QuestionCard({
                           ? t("request.customAnswerPlaceholder")
                           : t("request.otherPlaceholder")
                       }
-                      className="h-9 w-full rounded-lg border border-input/80 bg-background/70 px-3 text-sm text-foreground outline-none transition-colors placeholder:text-placeholder focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:opacity-50 dark:bg-input/24 sm:h-8"
+                      className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors placeholder:text-placeholder focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:opacity-50 sm:h-8"
                     />
                   </div>
                 ) : null}
               </>
             ) : item.detail && item.detail !== headerLabel ? (
-              <p className="max-h-24 overflow-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">
+              <p className="max-h-24 overflow-auto whitespace-pre-wrap break-words text-sm leading-relaxed">
                 {item.detail}
               </p>
             ) : null}
           </div>
-          <div className="flex items-center justify-between gap-2 border-t border-border/50 px-3.5 py-2">
+          <div className="flex items-center justify-between gap-2 border-t px-3 py-2">
             {activeQuestion && !isQuestionRequired(activeQuestion) ? (
               <span className="text-xs text-muted-foreground">{t("request.optional")}</span>
             ) : null}
@@ -341,18 +341,9 @@ export const QuestionCard = memo(function QuestionCard({
                   {t("request.previous")}
                 </Button>
               ) : null}
-              <button
-                type="button"
-                disabled={primaryDisabled}
-                onClick={handlePrimaryAction}
-                className="inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-message-action px-4 text-sm font-medium text-message-action-foreground shadow-xs shadow-message-action/24 outline-none transition-colors hover:bg-message-action-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none sm:h-7"
-              >
-                {submitting
-                  ? t("request.submitting")
-                  : isLastQuestion
-                    ? t("request.submit")
-                    : t("request.next")}
-              </button>
+              <Button size="sm" disabled={primaryDisabled} onClick={handlePrimaryAction}>
+                {submitting ? t("request.submitting") : isLastQuestion ? t("request.submit") : t("request.next")}
+              </Button>
             </div>
           </div>
         </>

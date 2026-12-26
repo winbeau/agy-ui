@@ -39,6 +39,7 @@ import {
   remote as remoteFixture,
   settings as settingsFixture,
 } from "./fixtures";
+import { buildSwarms, postNext, readArtifact, readBoard, summaryOf } from "./swarm";
 
 const MOCK_GIT_FILES = [
   { path: "apps/web/src/components/RawLogPanel.tsx", status: "modified", additions: 14, deletions: 3 },
@@ -75,6 +76,8 @@ const MOCK_VOICE_MODELS: Omit<VoiceModelInfo, "installed" | "installedBytes" | "
   { id: "funasr-nano", name: "Fun-ASR-Nano (int8)", description: "", downloadBytes: 841_730_611, nativePunctuation: true, gpuAccelerated: false },
   { id: "sense-voice", name: "SenseVoice-Small + Punctuation", description: "", downloadBytes: 227_720_639, nativePunctuation: false, gpuAccelerated: false },
 ];
+
+const SWARM_POST_MS = 5000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -165,6 +168,9 @@ export class MockTransport implements Transport {
   private diagnosticsCleared = false;
   private prepared = new Set<string>();
   private prefs: unknown = null;
+  private swarms = buildSwarms();
+  private terminals = new Set<string>();
+  private swarmTimer: ReturnType<typeof setInterval> | undefined;
   private hosts: SavedHost[] =
     hostsParam === null
       ? []
@@ -179,6 +185,7 @@ export class MockTransport implements Transport {
 
   stop() {
     this.current = "closed";
+    clearInterval(this.swarmTimer);
   }
 
   start() {
@@ -218,7 +225,8 @@ export class MockTransport implements Transport {
 
   async request<M extends Method>(method: M, params: Params<M>, options?: { signal?: AbortSignal }): Promise<Result<M>> {
     if (options?.signal?.aborted) throw new DOMException("Request aborted", "AbortError");
-    await sleep(10 + Math.random() * 40);
+    // Leaving one board and opening the next must arrive in that order, as over one socket.
+    await sleep(method === "swarm.watch" ? 10 : 10 + Math.random() * 40);
     if (options?.signal?.aborted) throw new DOMException("Request aborted", "AbortError");
     const handler = this.handlers[method] as unknown as ((params: Params<M>) => Result<M> | Promise<Result<M>>) | undefined;
     if (!handler) throw new RpcFailure("bad_request", `Unknown method ${method}`);
@@ -240,6 +248,10 @@ export class MockTransport implements Transport {
     const thread = this.threads.get(threadId);
     if (!thread) throw new RpcFailure("not_found", `No thread ${threadId}`);
     return thread;
+  }
+
+  private swarm(sessionId: string) {
+    return this.swarms.find(({ board }) => board.sessionId === sessionId.replace(/^antigravity:/, ""));
   }
 
   private refreshProjectCounts() {
@@ -489,13 +501,13 @@ export class MockTransport implements Transport {
   }
 
   private quickChatDirs() {
-    const fallback = `${HOME}\\.verre\\scratch`;
+    const fallback = `${HOME}\\.agy-ui\\scratch`;
     return [...new Set([this.storage.quickChats ?? fallback, ...[...this.storage.earlier].reverse(), fallback])];
   }
 
   private storageStatus(): Result<"storage.status"> {
     const [current, ...earlier] = this.quickChatDirs();
-    const fallback = `${HOME}\\.verre\\scratch`;
+    const fallback = `${HOME}\\.agy-ui\\scratch`;
     const folder = (path: string, custom: boolean, bytes: number) => ({ path, custom, bytes });
     const quickBytes = (path: string) => (path === fallback ? 1_754_000_000 : 0);
     const parts = [
@@ -506,11 +518,11 @@ export class MockTransport implements Transport {
       { kind: "other" as const, bytes: 1_100_000 },
     ];
     return {
-      data: folder(`${HOME}\\.verre`, false, parts.reduce((total, part) => total + part.bytes, 0)),
+      data: folder(`${HOME}\\.agy-ui`, false, parts.reduce((total, part) => total + part.bytes, 0)),
       dataParts: parts,
       quickChats: folder(current!, current !== fallback, quickBytes(current!)),
       earlierQuickChats: earlier.map((path) => folder(path, path !== fallback, quickBytes(path))),
-      voice: folder(this.storage.voice ?? `${HOME}\\.verre\\voice`, this.storage.voice !== null, this.voiceStatus().installedBytes),
+      voice: folder(this.storage.voice ?? `${HOME}\\.agy-ui\\voice`, this.storage.voice !== null, this.voiceStatus().installedBytes),
     };
   }
 
@@ -519,7 +531,7 @@ export class MockTransport implements Transport {
     const path = params.path?.trim() || null;
     const known = params.kind === "quick_chats" && path !== null && this.storage.earlier.includes(path);
     const listed = path === null ? [] : (Object.entries(fileTree).find(([key]) => key.toLowerCase() === path.toLowerCase())?.[1] ?? []);
-    if (path && !known && (listed.length > 0 || path.toLowerCase().startsWith(`${HOME}\\.verre`.toLowerCase())))
+    if (path && !known && (listed.length > 0 || path.toLowerCase().startsWith(`${HOME}\\.agy-ui`.toLowerCase())))
       throw new RpcFailure("bad_request", `${path} is not empty. Choose an empty or new folder.`);
     if (params.kind === "quick_chats") {
       const previous = this.storage.quickChats;
@@ -717,7 +729,7 @@ export class MockTransport implements Transport {
       platform: "windows",
       hostname: (this.hostId && HOST_NAMES[this.hostId]) ?? "CHRIS-DESK",
       homeDir: HOME,
-      dataDir: `${HOME}\\.verre`,
+      dataDir: `${HOME}\\.agy-ui`,
       manageHost: !this.remoteClient || this.hostId !== null || remoteParam === "manage",
       builtinAgentIds: this.agents.map((agent) => agent.id),
       quickChatDirs: this.quickChatDirs(),
@@ -736,12 +748,12 @@ export class MockTransport implements Transport {
       if (!agent) throw new RpcFailure("not_found", "Unknown agent");
       if (params.methodId === "device-code") {
         setTimeout(() => {
-          agent.auth = { ...agent.auth, state: "ok", account: "Google AI Pro" };
+          agent.auth = { ...agent.auth, state: "ok", account: "alex@example.com" };
           this.emit({ event: "agents.updated", data: { agents: this.agents } });
         }, 6000);
         return { message: "Open the link on any device and enter the code.", url: "https://accounts.example.com/device", code: "WDJB-MJHT" };
       }
-      agent.auth = { ...agent.auth, state: "ok", account: "Google AI Pro" };
+      agent.auth = { ...agent.auth, state: "ok", account: "alex@example.com" };
       this.emit({ event: "agents.updated", data: { agents: this.agents } });
       return { message: null, url: null, code: null };
     },
@@ -752,10 +764,10 @@ export class MockTransport implements Transport {
         throw new RpcFailure("agent_unavailable", "Codex did not report all of its settings: config/read timed out");
       }
       if (SESSION_OPTIONS.has(params.agentId) && !this.prepared.has(params.agentId)) {
-        if (!params.prepare) return { options: [], commands: [], needsSession: true };
+        if (!params.prepare) return { options: [], commands: [], needsSession: true, modelEfforts: {} };
         this.prepared.add(params.agentId);
       }
-      return { ...withSelection(options, params.selected ?? {}), needsSession: false };
+      return { ...withSelection(options, params.selected ?? {}), needsSession: false, modelEfforts: {} };
     },
     "agents.mentions": (params) => {
       const agent = this.agents.find((entry) => entry.id === params.agentId);
@@ -985,32 +997,74 @@ export class MockTransport implements Transport {
       this.threadEvent(threadId, { type: "side_answers", answers: [] });
       return {};
     },
-    "swarm.list": () => ({ swarms: [] }),
-    "swarm.get": ({ sessionId }) => ({
-      exists: false,
-      sessionId,
-      swarmId: null,
-      title: null,
-      backend: null,
-      createdAt: null,
-      updatedAt: 0,
-      goal: null,
-      groups: [],
-      rawPlan: null,
-      members: [],
-      messages: [],
-      lastSeq: 0,
-      totalMessages: 0,
-      artifacts: [],
-    }),
-    "swarm.readArtifact": ({ relPath }) => ({
-      relPath,
-      mime: "text/plain",
-      text: "",
-      base64: null,
-      sizeBytes: 0,
-    }),
-    "swarm.watch": () => ({}),
+    "swarm.list": () => ({ swarms: this.swarms.map(summaryOf).sort((a, b) => b.updatedAt - a.updatedAt) }),
+    "swarm.get": ({ sessionId, afterSeq, limit }) => {
+      const swarm = this.swarm(sessionId);
+      if (swarm) return readBoard(swarm, afterSeq, limit);
+      return {
+        exists: false,
+        sessionId,
+        swarmId: null,
+        title: null,
+        backend: null,
+        createdAt: null,
+        updatedAt: 0,
+        goal: null,
+        groups: [],
+        rawPlan: null,
+        members: [],
+        messages: [],
+        lastSeq: 0,
+        totalMessages: 0,
+        artifacts: [],
+      };
+    },
+    "swarm.readArtifact": ({ sessionId, relPath }) => {
+      const swarm = this.swarm(sessionId);
+      const found = swarm && readArtifact(swarm, relPath);
+      if (!found) throw new RpcFailure("not_found", "Artifact not found");
+      return found;
+    },
+    "swarm.watch": ({ sessionId }) => {
+      clearInterval(this.swarmTimer);
+      const swarm = sessionId ? this.swarm(sessionId) : undefined;
+      if (swarm?.upcoming.length) {
+        this.swarmTimer = setInterval(() => {
+          if (!postNext(swarm)) return;
+          const { board } = swarm;
+          this.emit({ event: "swarm.updated", data: { sessionId: board.sessionId, lastSeq: board.lastSeq, updatedAt: board.updatedAt } });
+        }, SWARM_POST_MS);
+      }
+      return {};
+    },
+    "threads.backgroundTasks": ({ threadId }) => {
+      const { summary } = this.thread(threadId);
+      if (summary.agentId !== "antigravity" || summary.status !== "running") return { tasks: [] };
+      const now = Date.now();
+      return {
+        tasks: [
+          { id: "task-2", title: "Watch the tests", kind: "command", status: "running", command: "pnpm test --watch", startedAt: now - 9 * 60_000, endedAt: null, output: "Tests  249 passed (249)\nWaiting for file changes..." },
+          { id: "task-1", title: "pnpm install", kind: "command", status: "done", command: "pnpm install", startedAt: now - 14 * 60_000, endedAt: now - 13 * 60_000, output: "Done in 41.2s" },
+        ],
+      };
+    },
+    "terminal.open": ({ cwd }) => {
+      this.desktopOnly();
+      const id = `terminal-${++this.counter}`;
+      this.terminals.add(id);
+      setTimeout(() => this.emit({ event: "terminal.output", data: { id, data: `${cwd} $ ` } }), 50);
+      return { id, shell: "zsh" };
+    },
+    "terminal.write": ({ id, data }) => {
+      if (!this.terminals.has(id)) throw new RpcFailure("not_found", "No such terminal");
+      this.emit({ event: "terminal.output", data: { id, data: data.replace(/\r/g, "\r\n$ ") } });
+      return {};
+    },
+    "terminal.resize": () => ({}),
+    "terminal.close": ({ id }) => {
+      if (this.terminals.delete(id)) this.emit({ event: "terminal.exit", data: { id, code: 0 } });
+      return {};
+    },
     "threads.rewindFiles": (params) => {
       const thread = this.thread(params.threadId);
       if (!thread.items.some((item) => item.id === params.userMessageId && item.type === "user_message"))
@@ -1088,27 +1142,15 @@ export class MockTransport implements Transport {
     "push.status": () => ({ available: false, publicKey: null, subscribed: false }),
     "push.subscribe": () => ({ available: false, publicKey: null, subscribed: false }),
     "push.unsubscribe": () => ({ available: false, publicKey: null, subscribed: false }),
-    "app.checkUpdate": () =>
-      new URLSearchParams(location.search).has("update")
-        ? {
-            currentVersion: "0.4.3",
-            latestVersion: "0.4.4",
-            available: true,
-            canAutoInstall: true,
-            releaseUrl: "https://github.com/EveningStudy/verre/releases/tag/v0.4.4",
-            notes:
-              "- **Find in thread:** Ctrl+F opens a find bar that counts matches across the whole thread, including history not loaded yet, and opens folded tool groups to show them.\n- **Search:** Ctrl+K matches every word as you type it and jumps to the matching message.\n- **Links and files:** links open in your browser on click; file paths open a preview, Ctrl+click opens them in your editor.\n- Fixed the scroll bar jumping at the bottom of long agent runs.\n- The search index in `~/.verre/index.db` rebuilds in the background after this update.",
-            publishedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
-          }
-        : {
-            currentVersion: "0.4.3",
-            latestVersion: "0.4.3",
-            available: false,
-            canAutoInstall: false,
-            releaseUrl: "https://github.com/EveningStudy/verre/releases/latest",
-            notes: null,
-            publishedAt: null,
-          },
+    "app.checkUpdate": () => ({
+      currentVersion: "0.4.3",
+      latestVersion: null,
+      available: false,
+      canAutoInstall: false,
+      releaseUrl: null,
+      notes: null,
+      publishedAt: null,
+    }),
     "app.installUpdate": () => ({ restarting: false, openedExternal: true }),
     "settings.get": () => this.settings,
     "settings.update": (params) => {

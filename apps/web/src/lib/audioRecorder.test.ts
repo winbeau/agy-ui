@@ -107,7 +107,7 @@ describe("stitchTranscript", () => {
 describe("extractContextTerms", () => {
   it("keeps visible project and agent names while ignoring scratch folders", () => {
     expect(extractContextTerms("D:\\Dev\\Projects\\verre", "Claude Code")).toEqual(["verre", "Claude Code"]);
-    expect(extractContextTerms("C:\\Users\\Chris\\.verre\\scratch\\2026-12-15-foo-a1b2c3", "Codex")).toEqual(["Codex"]);
+    expect(extractContextTerms("C:\\Users\\Chris\\.agy-ui\\scratch\\2026-12-15-foo-a1b2c3", "Codex")).toEqual(["Codex"]);
     expect(extractContextTerms(null, "Antigravity")).toEqual(["Antigravity"]);
   });
 });

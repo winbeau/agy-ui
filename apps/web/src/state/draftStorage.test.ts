@@ -45,15 +45,15 @@ describe("stored images", () => {
   const uploading = { id: 2, mimeType: "image/png", size: 3, url: "blob:2" };
 
   it("keeps references to uploaded images and counts the others", () => {
-    const stored = storeDraft({ text: "hi", mentioned: [], attachments: [uploaded, uploading] });
+    const stored = storeDraft({ text: "hi", mentioned: [], quotes: [], attachments: [uploaded, uploading] });
     expect(stored).toEqual({ text: "hi", mentioned: [], attachments: [{ ref: "a", mimeType: "image/png", size: 3 }], images: 1 });
     expect(readStoredDraft(stored)).toEqual(stored);
   });
 
   it("keeps a draft that is only an uploaded image", () => {
-    expect(storeDraft({ text: "", mentioned: [], attachments: [uploaded] })).not.toBeNull();
-    expect(storeDraft({ text: "", mentioned: [], attachments: [uploading] })).toBeNull();
-    expect(storeDraft({ text: "", mentioned: ["a"], attachments: [] })).toBeNull();
+    expect(storeDraft({ text: "", mentioned: [], quotes: [], attachments: [uploaded] })).not.toBeNull();
+    expect(storeDraft({ text: "", mentioned: [], quotes: [], attachments: [uploading] })).toBeNull();
+    expect(storeDraft({ text: "", mentioned: ["a"], quotes: [], attachments: [] })).toBeNull();
     expect(storeDraft(undefined)).toBeNull();
   });
 
@@ -68,9 +68,9 @@ describe("stored images", () => {
 
 describe("joinDrafts", () => {
   it("puts a returned message above what was typed since", () => {
-    const sent = { text: "First", mentioned: ["a.ts"], attachments: [1] };
-    const typed = { text: "Second", mentioned: ["a.ts", "b.ts"], attachments: [2] };
-    expect(joinDrafts(sent, typed)).toEqual({ text: "First\n\nSecond", mentioned: ["a.ts", "b.ts"], attachments: [1, 2] });
-    expect(joinDrafts(sent, { text: " ", mentioned: [], attachments: [] }).text).toBe("First");
+    const sent = { text: "First", mentioned: ["a.ts"], quotes: [], attachments: [1] };
+    const typed = { text: "Second", mentioned: ["a.ts", "b.ts"], quotes: [], attachments: [2] };
+    expect(joinDrafts(sent, typed)).toEqual({ text: "First\n\nSecond", mentioned: ["a.ts", "b.ts"], quotes: [], attachments: [1, 2] });
+    expect(joinDrafts(sent, { text: " ", mentioned: [], quotes: [], attachments: [] }).text).toBe("First");
   });
 });

@@ -145,6 +145,8 @@ export interface PrefsData {
   bypassMemoryScope?: BypassMemoryScope;
   /** Show the agent's rate-limit windows in the composer footer. */
   composerShowLimits?: boolean;
+  /** The overview card beside a conversation. */
+  overviewOpen?: boolean;
   /** Show the context-window ring in the composer footer. */
   composerShowContext?: boolean;
   /** Whether rate limits read as percent remaining (default) or percent used. */
@@ -310,9 +312,9 @@ function pick<T extends string>(value: string | undefined, allowed: readonly T[]
   return allowed.includes(chosen as T) ? (chosen as T) : fallback;
 }
 
-export const SIDEBAR_MIN = 200;
+export const SIDEBAR_MIN = 220;
 export const SIDEBAR_MAX = 420;
-export const SIDEBAR_DEFAULT = 256;
+export const SIDEBAR_DEFAULT = 280;
 
 export function clampSidebarWidth(width: number) {
   return Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, width)));
@@ -395,6 +397,7 @@ interface UiPrefs {
   paperGrain: boolean;
   bypassMemoryScope: BypassMemoryScope;
   composerShowLimits: boolean;
+  overviewOpen: boolean;
   composerShowContext: boolean;
   usageDisplay: UsageDisplay;
   keybindings: Record<string, string>;
@@ -423,7 +426,7 @@ function derived(prefs: PrefsData): UiPrefs {
     sidebarOrder: prefs.sidebarOrder === "quickChats" ? "quickChats" : "projects",
     sidebarGroupsOpen: prefs.sidebarGroupsOpen && typeof prefs.sidebarGroupsOpen === "object" ? prefs.sidebarGroupsOpen : {},
     sidebarWidth: clampSidebarWidth(typeof prefs.sidebarWidth === "number" ? prefs.sidebarWidth : SIDEBAR_DEFAULT),
-    drawerWidth: clampDrawerWidth(typeof prefs.drawerWidth === "number" ? prefs.drawerWidth : 480),
+    drawerWidth: clampDrawerWidth(typeof prefs.drawerWidth === "number" ? prefs.drawerWidth : 560),
     uiZoom: clampUiZoom(typeof prefs.uiZoom === "number" ? prefs.uiZoom : 1),
     themeId: paletteOverride(prefs) ?? (typeof prefs.themeId === "string" && prefs.themeId ? prefs.themeId : DEFAULT_THEME_ID),
     customThemes: customThemes(prefs.customThemes),
@@ -436,7 +439,8 @@ function derived(prefs: PrefsData): UiPrefs {
     chatWidth: pick(prefs.chatWidth, CHAT_WIDTHS, "standard", null),
     paperGrain: prefs.paperGrain === true,
     bypassMemoryScope: prefs.bypassMemoryScope === "global" ? "global" : "project",
-    composerShowLimits: prefs.composerShowLimits !== false,
+    composerShowLimits: prefs.composerShowLimits === true,
+    overviewOpen: prefs.overviewOpen !== false,
     composerShowContext: prefs.composerShowContext !== false,
     usageDisplay: prefs.usageDisplay === "used" ? "used" : "remaining",
     keybindings: keybindings(prefs.keybindings),
@@ -449,7 +453,7 @@ function derived(prefs: PrefsData): UiPrefs {
 export const usePrefs = create<UiPrefs>(() => derived(data));
 
 const FONT_FAMILIES: Record<FontStyle, string> = { sans: "var(--font-sans)", serif: "var(--font-serif)", mono: "var(--font-mono)" };
-const CHAT_MAX_WIDTHS: Record<ChatWidth, string> = { standard: "46rem", wide: "60rem", full: "100%" };
+const CHAT_MAX_WIDTHS: Record<ChatWidth, string> = { standard: "820px", wide: "1100px", full: "100%" };
 const BOOT_BG_KEY = "verre:boot-bg";
 const BOOT_MODE_KEY = "verre:boot-mode";
 
@@ -730,6 +734,11 @@ export function setDrawerWidth(width: number) {
 export function setBypassMemoryScope(bypassMemoryScope: BypassMemoryScope) {
   savePrefs({ bypassMemoryScope });
   usePrefs.setState({ bypassMemoryScope });
+}
+
+export function setOverviewOpen(overviewOpen: boolean) {
+  savePrefs({ overviewOpen });
+  usePrefs.setState({ overviewOpen });
 }
 
 export function setComposerShowLimits(composerShowLimits: boolean) {

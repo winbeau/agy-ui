@@ -1,45 +1,37 @@
-import { ChevronDownIcon, FolderGit2Icon, FolderXIcon, KeyRoundIcon, RefreshCwIcon, SettingsIcon, SlidersHorizontalIcon } from "lucide-react";
+import { ChevronDownIcon, KeyRoundIcon, LaptopIcon, RefreshCwIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client } from "~/api/client";
-import type { AgentInfo, ConfigOption, SlashCommand, WorktreeInfo } from "~/api/types";
+import type { AgentInfo, ConfigOption, ContentBlock, SlashCommand, WorktreeInfo } from "~/api/types";
 import { useT } from "~/i18n";
-import { basename, samePath, shortVersion, tildePath } from "~/lib/format";
+import { basename, samePath, tildePath } from "~/lib/format";
+import { PRIMARY_AGENT } from "~/lib/primaryAgent";
 import { cn } from "~/lib/utils";
 import { getPrefs, rememberAgentOption, resolveSavedAgentOptions, savePrefs, usePrefs } from "~/state/prefs";
 import { actions, newDraftKey, useStore, shownOutgoing } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
-import { AgentIcon } from "../AgentIcon";
 import { HostTag } from "../HostSwitcher";
-import { ProjectMonogram } from "../ProjectMonogram";
+import { VerreMark } from "../VerreMark";
 import { SignInMethods } from "../SignIn";
 import { FolderBrowser } from "../FolderBrowser";
-import { MobileSidebarButton, useSidebarCollapsed } from "../Shell";
+import { TitleBar } from "../TitleBar";
 import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
-import { Menu, MenuGroupLabel, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "../ui/overlay";
+import { Menu, MenuGroupLabel, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
-import { useHeaderChromeClass, useIntegratedTitleBar, useWindowDragProps } from "../WindowChrome";
 import { Composer } from "./Composer";
+import { useKnownCommands } from "./knownCommands";
+import type { LocalCommand } from "./localCommands";
 import { OutgoingMessage } from "./OutgoingMessage";
 import { ProjectPicker, projectActivityAt } from "./ProjectPicker";
 import { composerControlClass } from "./OptionPicker";
 
 
-function usable(agent: AgentInfo) {
-  return agent.installed && !agent.error;
-}
-
-export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: string | null; agentId: string | null }) {
+export function NewThread({ projectPath }: { projectPath: string | null }) {
   const t = useT();
   const agents = useStore((s) => s.agents);
   const agentsLoading = useStore((s) => s.agentsLoading);
-  const settings = useStore((s) => s.settings);
   const projects = useStore((s) => s.projects);
   const home = useStore((s) => s.app?.homeDir);
   const app = useStore((s) => s.app);
-  const [agentId, setAgentId] = useState<string | null>(routeAgent ?? getPrefs().lastAgent ?? null);
-  const isEnabled = (id: string) => settings?.agents[id]?.enabled !== false;
-  const enabledInstalled = agents.filter((a) => isEnabled(a.id) && a.installed);
-  const pickerAgents = enabledInstalled.length > 0 ? enabledInstalled : agents.filter((a) => isEnabled(a.id));
   const [baseOptions, setBaseOptions] = useState<ConfigOption[]>([]);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
@@ -57,19 +49,11 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
 
   const selectCwd = (next: string | null) => {
     actions.retargetNewDraft(projectPath, next);
-    actions.navigate({ view: "new", projectPath: next, agentId: routeAgent }, true);
+    actions.navigate({ view: "new", projectPath: next, agentId: null }, true);
   };
-  useEffect(() => {
-    if (routeAgent) setAgentId(routeAgent);
-  }, [routeAgent]);
-
-  const agent =
-    agents.find((a) => a.id === agentId && isEnabled(a.id) && usable(a)) ??
-    agents.find((a) => isEnabled(a.id) && usable(a) && a.auth.state !== "required") ??
-    agents.find((a) => isEnabled(a.id) && usable(a)) ??
-    agents.find((a) => a.id === agentId && usable(a)) ??
-    agents.find((a) => usable(a) && a.auth.state !== "required") ??
-    agents.find(usable);
+  const found = agents.find((entry) => entry.id === PRIMARY_AGENT);
+  const agent = found?.installed && !found.error ? found : undefined;
+  const missingAgent = !agentsLoading && !agent ? found : undefined;
   const canPrepare = agent && (agent.kind !== "acp" || agent.capabilities.sessionManagement.delete);
   const optionsRevision = useStore((s) => (agent ? (s.optionsRevision[agent.id] ?? 0) : 0));
   const visibleProjects = useMemo(() => {
@@ -132,13 +116,15 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
     const savedModel = modelOption ? saved[modelOption.id] : undefined;
     if (!modelOption || !savedModel || savedModel === modelOption.currentValue) return;
 
-    return client()
-      .request("agents.options", {
+    const readModel = (prepare: boolean) =>
+      client().request("agents.options", {
         agentId: targetAgentId,
         ...(targetCwd ? { cwd: targetCwd } : {}),
         selected: { [modelOption.id]: savedModel },
-        ...(prepareModel ? { prepare: true } : {}),
-      })
+        ...(prepare ? { prepare: true } : {}),
+      });
+    return readModel(prepareModel)
+      .then((known) => (known.needsSession && canPrepare && !prepareModel && reqSeqRef.current === seq ? readModel(true) : known))
       .then((modelResult) => {
         if (reqSeqRef.current !== seq) return;
         if (modelResult.needsSession) {
@@ -211,6 +197,15 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
       .request("agents.options", { agentId: agent.id, ...(effectiveCwd ? { cwd: effectiveCwd } : {}) })
       .then((result) => {
         if (reqSeqRef.current !== seq) return;
+        // The controls are always there. Reading them for the first time starts a session that the core
+        // removes again.
+        if (result.needsSession && canPrepare) {
+          return client()
+            .request("agents.options", { agentId: agent.id, ...(effectiveCwd ? { cwd: effectiveCwd } : {}), prepare: true })
+            .then((prepared) => {
+              if (reqSeqRef.current === seq) return hydrateLoadedOptions(agent.id, effectiveCwd, realProjectCwd, prepared, seq, true);
+            });
+        }
         return hydrateLoadedOptions(agent.id, effectiveCwd, realProjectCwd, result, seq);
       })
       .catch((error) => {
@@ -258,13 +253,18 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
       });
   };
 
-  const changeOption = (optionId: string, value: string) => {
+  const changeOption = (optionId: string, value: string, level?: { optionId: string; value: string }) => {
     const changed = baseOptions.find((option) => option.id === optionId);
     if (!agent || !changed) return;
     if (changed.category !== "model") {
       setOverrides((current) => ({ ...current, [optionId]: value }));
       rememberAgentOption(agent.id, realProjectCwd, changed, value, defaults[optionId], model?.currentValue, bypassMemoryScope);
       return;
+    }
+    // The new model's options are read next and come back with the effort remembered for it.
+    if (level) {
+      const effort = { id: level.optionId, category: "thought_level", choices: [] };
+      rememberAgentOption(agent.id, realProjectCwd, effort, level.value, undefined, value, bypassMemoryScope);
     }
     const seq = ++reqSeqRef.current;
     setLoadingOptions(true);
@@ -352,47 +352,57 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
           : missingModel ? missingModelMessage : null;
   const agentName = agent?.name ?? "";
   const outgoing = useStore((s) => shownOutgoing(s, draftKey));
-  const sidebarCollapsed = useSidebarCollapsed();
-  const integratedTitleBar = useIntegratedTitleBar();
-  const drag = useWindowDragProps();
-  const chromeClass = useHeaderChromeClass("main-full");
+  const offered = useKnownCommands(agent?.id, commands);
+
+  const start = async (content: ContentBlock[]) => {
+    if (!agent) return;
+    const changed: Record<string, string> = {};
+    for (const [id, value] of Object.entries(overrides)) {
+      const option = options.find((o) => o.id === id);
+      if (option?.currentValue === value && value !== defaults[id]) changed[id] = value;
+    }
+    savePrefs({ lastAgent: agent.id, ...(realProjectCwd ? { lastProject: realProjectCwd } : {}) });
+    await actions.start(agent.id, effectiveCwd ?? "", content, changed);
+  };
+  // `/plan` changes the mode first and sends with the render that has it.
+  const run = useRef({ changeOption, start });
+  run.current = { changeOption, start };
+  const planOptionId = options.find((option) => option.category === "mode" && option.choices.some((choice) => choice.value === "plan"))?.id;
+  const localCommands = useMemo((): LocalCommand[] => {
+    if (!planOptionId) return [];
+    return [
+      {
+        name: "plan",
+        description: t("command.plan"),
+        takesText: true,
+        run: (text) => {
+          run.current.changeOption(planOptionId, "plan");
+          if (!text) return;
+          actions.updateDraft(draftKey, (current) => ({ ...current, text }));
+          requestAnimationFrame(() => void actions.sendDraft(draftKey, (content) => run.current.start(content)));
+        },
+      },
+    ];
+  }, [planOptionId, draftKey, t]);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header
-        {...drag}
-        className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 px-(--workspace-gutter)", !sidebarCollapsed && !integratedTitleBar && "md:hidden", chromeClass)}
-      >
-        <MobileSidebarButton />
-      </header>
-      <div className={cn("flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-(--workspace-gutter) pb-[calc(1rem+env(safe-area-inset-bottom))] max-sm:justify-end", outgoing && "justify-end")}>
+      <TitleBar />
+      <div className="sheet flex min-h-0 flex-1 flex-col px-(--workspace-gutter) pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
         {outgoing ? (
-          <div className="mx-auto min-h-0 w-full max-w-(--chat-content-max-width) flex-1 overflow-y-auto px-(--workspace-gutter) pt-4 pb-8">
+          <div className="mx-auto min-h-0 w-full max-w-(--chat-content-max-width) flex-1 overflow-y-auto pt-6 pb-8">
             <OutgoingMessage key={outgoing.id} message={outgoing} agentName={agentName} />
           </div>
-        ) : null}
-        <div className={cn("mx-auto mb-6 w-full max-w-(--chat-content-max-width) text-center max-sm:mb-4 max-sm:text-left", outgoing && "hidden")}>
-          {effectiveCwd && selectedName ? (
-            <>
-              <h1
-                title={tildePath(effectiveCwd, home)}
-                className="inline-flex max-w-full items-center justify-center gap-2.5 text-2xl font-semibold tracking-tight text-foreground max-sm:justify-start max-sm:text-xl"
-              >
-                {selectedProject && !selectedProject.exists ? (
-                  <FolderXIcon className="size-7 shrink-0 text-muted-foreground/70 max-sm:size-6" />
-                ) : (
-                  <ProjectMonogram name={selectedName} className="size-7 shrink-0 max-sm:size-6" />
-                )}
-                <span className="min-w-0 truncate">{selectedName}</span>
-              </h1>
-              {duplicateProjectName ? (
-                <p className="mt-1 truncate font-mono text-xs text-muted-foreground/75">{tildePath(effectiveCwd, home)}</p>
-              ) : null}
-            </>
-          ) : (
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground max-sm:text-xl">{t("new.title")}</h1>
-          )}
-        </div>
+        ) : (
+          <div className="mx-auto flex min-h-0 w-full max-w-(--chat-content-max-width) flex-1 flex-col items-center justify-center gap-6 overflow-y-auto py-6 text-center">
+            <VerreMark className="size-14" />
+            <h1 title={effectiveCwd ? tildePath(effectiveCwd, home) : undefined} className="max-w-full text-2xl tracking-tight wrap-anywhere text-foreground">
+              {selectedName ? t("new.greetingProject", { name: selectedName }) : t("new.greeting")}
+            </h1>
+            {effectiveCwd && duplicateProjectName ? <p className="-mt-4 max-w-full truncate font-mono text-xs text-muted-foreground">{tildePath(effectiveCwd, home)}</p> : null}
+            {missingAgent ? <p className="-mt-3 max-w-md text-sm text-muted-foreground">{missingAgent.error ?? t("new.agentMissing", { agent: missingAgent.name })}</p> : null}
+          </div>
+        )}
         {needsSignIn && agent ? <SignInCard key={agent.id} agent={agent} /> : null}
         <Composer
           key={draftKey}
@@ -400,34 +410,19 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
           agentName={agentName}
           cwd={effectiveCwd}
           options={options}
-          defaultOptions={defaults}
-          commands={commands}
+          commands={offered}
+          localCommands={localCommands}
           onOptionChange={changeOption}
-          onSubmit={async (content) => {
-            if (!agent) return;
-            const changed: Record<string, string> = {};
-            for (const [id, value] of Object.entries(overrides)) {
-              const option = options.find((o) => o.id === id);
-              if (option?.currentValue === value && value !== defaults[id]) changed[id] = value;
-            }
-            savePrefs({ lastAgent: agent.id, ...(realProjectCwd ? { lastProject: realProjectCwd } : {}) });
-            await actions.start(agent.id, effectiveCwd ?? "", content, changed);
-          }}
+          onRefreshOptions={!loadingOptions && !needsSignIn && !missingFolder && canPrepare ? prepareOptions : undefined}
+          onSubmit={start}
           imageInput={agent?.capabilities.imageInput ?? false}
           agent={agent}
           readOnly={!agent}
           sendBlocked={sendBlocked}
-          placeholder={t("composer.placeholderNew", { agent: agentName || t("composer.agent") })}
+          placeholder={t("composer.placeholderNew")}
           autoFocus
           leading={
             <>
-              <AgentPicker
-                agents={pickerAgents.length > 0 ? pickerAgents : agents}
-                current={agent}
-                loading={agentsLoading}
-                onChange={setAgentId}
-                onRefresh={!loadingOptions && !needsSignIn && !missingFolder && !needsSession && canPrepare ? prepareOptions : undefined}
-              />
               {loadingOptions ? <Spinner className="mx-1.5 size-3.5 text-muted-foreground" /> : null}
               {optionsError && !loadingOptions && agent ? (
                 <button
@@ -465,8 +460,8 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
               ) : null}
             </>
           }
-          below={
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
+          above={
+            <>
               <HostTag />
               <ProjectPicker
                 projects={visibleProjects}
@@ -477,100 +472,15 @@ export function NewThread({ projectPath, agentId: routeAgent }: { projectPath: s
                 onChange={selectCwd}
                 onAddFolder={() => setBrowsing(true)}
               />
-              {effectiveCwd && !missingFolder && worktrees.length > 1 ? (
+              {effectiveCwd && !missingFolder && worktreesResult?.isRepo ? (
                 <WorktreePicker list={worktrees} cwd={effectiveCwd} home={home} onChange={selectCwd} />
               ) : null}
-            </div>
+            </>
           }
         />
       </div>
       <FolderBrowser open={browsing} onOpenChange={setBrowsing} onChoose={(path) => void chooseProject(path)} />
     </div>
-  );
-}
-
-function AgentPicker({
-  agents,
-  current,
-  loading,
-  onRefresh,
-  onChange,
-}: {
-  agents: AgentInfo[];
-  current: AgentInfo | undefined;
-  onRefresh?: () => void;
-  loading: boolean;
-  onChange: (id: string) => void;
-}) {
-  const t = useT();
-  return (
-    <Menu>
-      <MenuTrigger
-        className={cn(composerControlClass, "max-w-[min(8rem,31vw)] max-[360px]:max-w-[28vw] max-sm:gap-1 max-sm:px-1 sm:max-w-[11rem]")}
-        aria-label={t("composer.agent")}
-        title={current?.name}
-      >
-        {current ? <AgentIcon agentId={current.id} className="size-4 shrink-0" /> : loading ? <Spinner className="size-3.5 shrink-0" /> : null}
-        <span className="min-w-0 truncate">{current?.name ?? (loading ? t("composer.detectingAgents") : t("composer.agent"))}</span>
-        <ChevronDownIcon className="-me-1 size-3 opacity-70 max-[360px]:hidden" />
-      </MenuTrigger>
-      <MenuPopup side="top" align="start" className="w-72">
-        <MenuGroupLabel>{t("composer.agent")}</MenuGroupLabel>
-        {agents.length === 0 ? (
-          <div className="flex items-center gap-2 px-2.5 py-2 text-xs text-muted-foreground">
-            {loading ? <Spinner className="size-3.5 shrink-0" /> : null}
-            <span>{t(loading ? "composer.detectingAgents" : "composer.noAgentsFound")}</span>
-          </div>
-        ) : (
-          <MenuRadioGroup value={current?.id ?? ""} onValueChange={(value) => onChange(String(value))}>
-            {agents.map((agent) => {
-              const unavailable = !agent.installed || !!agent.error;
-              return (
-                <MenuRadioItem key={agent.id} value={agent.id} disabled={unavailable} className="items-start py-1.5">
-                  <AgentIcon agentId={agent.id} className="mt-0.5" />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="flex items-center gap-1.5">
-                      <span className="truncate">{agent.name}</span>
-                      {agent.version ? <span className="truncate text-xs text-muted-foreground tabular-nums" title={agent.version}>{shortVersion(agent.version)}</span> : null}
-                    </span>
-                    {unavailable ? (
-                      <span className="line-clamp-2 text-xs text-muted-foreground">{agent.error ?? t("composer.unavailable")}</span>
-                    ) : agent.auth.state === "required" ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-warning-foreground">
-                        <KeyRoundIcon className="size-3" />
-                        {t("composer.needsSignIn")}
-                      </span>
-                    ) : agent.auth.provider ? (
-                      <span className="truncate text-xs text-muted-foreground">
-                        {t("settings.via", { provider: agent.auth.provider })}
-                        {agent.auth.endpoint ? <span className="font-mono text-[11px]"> · {agent.auth.endpoint}</span> : null}
-                      </span>
-                    ) : agent.auth.account ? (
-                      <span className="text-xs text-muted-foreground">{agent.auth.account}</span>
-                    ) : null}
-                  </span>
-                </MenuRadioItem>
-              );
-            })}
-          </MenuRadioGroup>
-        )}
-        <MenuSeparator />
-        {onRefresh ? <MenuItem onClick={onRefresh}><RefreshCwIcon />{t("composer.refreshOptions")}</MenuItem> : null}
-        <MenuItem
-          disabled={loading}
-          onClick={() => {
-            void actions.refreshAgents().catch((error) => toast.error(errorMessage(error)));
-          }}
-        >
-          {loading ? <Spinner className="size-3.5" /> : <RefreshCwIcon />}
-          {t("settings.refreshAgents")}
-        </MenuItem>
-        <MenuItem onClick={() => actions.navigate({ view: "settings", section: "agents" })}>
-          <SettingsIcon />
-          {t("composer.manageAgents")}
-        </MenuItem>
-      </MenuPopup>
-    </Menu>
   );
 }
 
@@ -590,10 +500,9 @@ function WorktreePicker({
   const label = (wt: WorktreeInfo) => wt.branch ?? (wt.detached && wt.head ? wt.head.slice(0, 7) : basename(wt.path));
   return (
     <Menu>
-      <MenuTrigger className={cn(composerControlClass, "min-w-0 max-w-[12rem] shrink")} aria-label={t("worktree.switch")}>
-        <FolderGit2Icon className="shrink-0" />
-        <span className="min-w-0 truncate">{current ? label(current) : t("worktree.badge")}</span>
-        {current && !current.isMain ? <span className="shrink-0 text-2xs text-muted-foreground">{t("worktree.badge")}</span> : null}
+      <MenuTrigger className={cn(composerControlClass, "min-w-0 max-w-[14rem] shrink")} aria-label={t("worktree.switch")} title={current ? label(current) : undefined}>
+        <LaptopIcon className="shrink-0" />
+        <span className="min-w-0 truncate">{current && !current.isMain ? label(current) : t("new.localCheckout")}</span>
         <ChevronDownIcon className="-me-1 size-3 opacity-70" />
       </MenuTrigger>
       <MenuPopup side="top" align="start" className="w-80">
@@ -630,7 +539,7 @@ export function SignInCard({ agent, onDone }: { agent: AgentInfo; onDone?: () =>
   return (
     <div className="mx-auto mb-3 w-full max-w-(--chat-content-max-width) rounded-xl border border-warning/40 bg-warning-surface/60 px-4 py-3">
       <div className="flex items-start gap-3">
-        <AgentIcon agentId={agent.id} className="mt-0.5 size-5" />
+        <KeyRoundIcon className="mt-0.5 size-5 shrink-0 text-warning" />
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium">{t("composer.needsSignIn")}</div>
           <p className="mt-0.5 text-xs text-muted-foreground">{t("composer.signInHint", { agent: agent.name })}</p>

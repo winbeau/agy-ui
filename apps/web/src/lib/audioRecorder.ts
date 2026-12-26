@@ -487,7 +487,7 @@ export function extractContextTerms(cwd?: string | null, agentName?: string | nu
   if (cwd) {
     const normalized = cwd.replace(/[\\/]+$/, "");
     const base = normalized.split(/[\\/]/).pop();
-    if (base && !SCRATCH_DIR_NAME.test(base) && base !== "scratch" && base !== ".verre") {
+    if (base && !SCRATCH_DIR_NAME.test(base) && base !== "scratch" && base !== ".agy-ui") {
       push(base);
     }
   }

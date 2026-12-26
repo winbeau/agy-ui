@@ -10,6 +10,7 @@ import {
   DownloadIcon,
   FileDiffIcon,
   FolderOpenIcon,
+  MessageSquareIcon,
   MonitorIcon,
   MoonIcon,
   PaletteIcon,
@@ -35,13 +36,13 @@ import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { canAttach, copyThreadMarkdown } from "./ThreadMenuActions";
 import { relativeTime, samePath } from "~/lib/format";
 import { binding, formatShortcut } from "~/lib/keyboard";
+import { isShownAgent } from "~/lib/primaryAgent";
 import { cn } from "~/lib/utils";
 import { setTheme, setThemeId, usePrefs } from "~/state/prefs";
 import { BUILT_IN_THEMES, type BuiltInTheme, type CustomTheme, resolveTheme } from "~/styles/themes";
 import { useHosts } from "~/state/hosts";
 import { actions, hiddenProjectKeys, isCatalogStub, isExcludedCodexThread, switchHost, useHiddenFilter, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
-import { AgentIcon } from "./AgentIcon";
 import { ThemeSwatchDot, themeDisplayName, usePreviewMode } from "./settings/ThemeStudio";
 import { isQuickChatFolder } from "~/lib/quickChats";
 import { Kbd, Spinner } from "./ui/primitives";
@@ -192,17 +193,16 @@ export function CommandPalette() {
 
   const sections = useMemo(() => {
     const where = (thread: ThreadSummary) => {
-      const agent = agents.find((a) => a.id === thread.agentId)?.name ?? thread.agentId;
       const matched = thread.cwd ? projects.find((p) => samePath(p.path, thread.cwd)) : undefined;
       const place =
         isQuickChatFolder(thread.cwd, projects, app)
           ? t("sidebar.quickChats")
           : (matched?.name ?? thread.cwd?.split(/[\\/]/).filter(Boolean).at(-1));
-      return [agent, place, thread.archived ? t("sidebar.archived") : null].filter(Boolean).join(" · ");
+      return [place, thread.archived ? t("sidebar.archived") : null].filter(Boolean).join(" · ");
     };
     const threadEntry = (thread: ThreadSummary, detail?: ReactNode, itemId?: string): Entry => ({
       key: thread.id,
-      icon: <AgentIcon agentId={thread.agentId} />,
+      icon: <MessageSquareIcon className="size-4 text-muted-foreground" />,
       title: thread.title,
       detail,
       context: where(thread),
@@ -215,7 +215,7 @@ export function CommandPalette() {
           label: t("palette.results"),
           entries: (hits ?? []).flatMap((hit) => {
             const thread = threads[hit.thread.id] ?? hit.thread;
-            return visible(thread) ? [threadEntry(thread, <Snippet html={hit.snippet} />, hit.itemId)] : [];
+            return visible(thread) && isShownAgent(thread.agentId) ? [threadEntry(thread, <Snippet html={hit.snippet} />, hit.itemId)] : [];
           }),
         },
       ];

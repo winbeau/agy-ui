@@ -4,17 +4,18 @@ import {
   ChevronRightIcon,
   CodeIcon,
   CopyIcon,
-  CornerDownRightIcon,
   CornerLeftUpIcon,
   DownloadIcon,
-  FileDiffIcon,
+  FolderIcon,
   FolderGit2Icon,
   FolderOpenIcon,
   GitBranchIcon,
   GitForkIcon,
+  HashIcon,
   LockIcon,
-  MessageCircleQuestionMarkIcon,
-  MoreHorizontalIcon,
+  NotebookTextIcon,
+  EllipsisVerticalIcon,
+  PanelRightIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -22,33 +23,30 @@ import {
   SquareArrowOutUpRightIcon,
   SquareTerminalIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ThreadSummary } from "~/api/types";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "~/i18n";
 import { basename, tildePath } from "~/lib/format";
 import { exportThreadAsMarkdown } from "~/lib/exportThread";
 import { formatShortcut, useBinding } from "~/lib/keyboard";
 import { cn, copyText } from "~/lib/utils";
-import { type OpenThread, actions, canAskSide, useIsLocalDesktop, useStore } from "~/state/store";
-import { rememberAgentOption, usePrefs } from "~/state/prefs";
+import { usePrefs } from "~/state/prefs";
+import { type OpenThread, actions, useIsLocalDesktop, useStore } from "~/state/store";
 import { errorMessage, toast } from "~/state/toast";
-import { AgentIcon } from "../AgentIcon";
 import { DeleteThreadDialog } from "../DeleteThreadDialog";
-import { useEditedFiles } from "../drawer/ChangesPanel";
+import { OverviewCard } from "../OverviewCard";
 import { RightDrawer } from "../RightDrawer";
-import { MobileSidebarButton } from "../Shell";
-import { isQuickChatFolder, isScratchOrTempPath } from "~/lib/quickChats";
+import { TitleBar } from "../TitleBar";
+import { isQuickChatFolder } from "~/lib/quickChats";
 import { ThreadConnectionMenuItem, ThreadCopyMarkdownMenuItem, ThreadDeleteMenuItem, ThreadResumeMenuItem, ThreadUnreadMenuItem, toggleThreadArchive } from "../ThreadMenuActions";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Tip } from "../ui/overlay";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuSub, MenuSubPopup, MenuSubTrigger, MenuTrigger, Tip } from "../ui/overlay";
 import { Badge, Spinner } from "../ui/primitives";
-import { useHeaderChromeClass, useIntegratedTitleBar, useWindowDragProps } from "../WindowChrome";
 import { RpcFailure } from "~/api/protocol";
-import { Composer } from "./Composer";
 import { RequestItem } from "./Items";
 import { SignInCard } from "./NewThread";
 import { prepare, recordedLabel } from "./optionChoices";
 import { sourceLabel } from "./sourceLabel";
+import { needsAuth, ThreadComposer } from "./ThreadComposer";
 import { Timeline, isPendingRequest } from "./Timeline";
 
 let expandChildrenOnLoad = new URLSearchParams(location.search).get("expand") === "children";
@@ -123,10 +121,16 @@ export function ThreadView({ threadId }: { threadId: string }) {
     }
   };
 
+  const docked = useStore((s) => !!s.rightDrawer);
+  const maximized = useStore((s) => s.panelMaximized);
+  const sheetRef = useRef<HTMLDivElement>(null);
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {summary ? <ThreadHeader thread={thread} threadId={threadId} /> : <BareHeader loading={!failure} />}
+      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", docked && "md:min-w-[23rem]", maximized && "md:hidden")}>
+        {summary ? <ThreadHeader thread={thread} threadId={threadId} /> : <TitleBar slot="main">{!failure ? <Spinner className="size-3.5 text-muted-foreground" /> : null}</TitleBar>}
+        <div ref={sheetRef} className="sheet flex min-h-0 flex-1" data-dock={docked ? "start" : undefined}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {failure && !thread ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-(--workspace-gutter) text-center text-sm text-muted-foreground">
             {needsAuth(failure) && agent ? (
@@ -176,6 +180,9 @@ export function ThreadView({ threadId }: { threadId: string }) {
             </div>
           </>
         )}
+        </div>
+        {thread ? <OverviewSlot threadId={threadId} sheetRef={sheetRef} /> : null}
+        </div>
       </div>
       <RightDrawer threadId={threadId} />
     </div>
@@ -197,17 +204,6 @@ function DockedRequests({ thread }: { thread: OpenThread }) {
         </div>
       ))}
     </div>
-  );
-}
-
-function BareHeader({ loading }: { loading: boolean }) {
-  const drag = useWindowDragProps();
-  const chromeClass = useHeaderChromeClass("main");
-  return (
-    <header {...drag} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 px-(--workspace-gutter)", chromeClass)}>
-      <MobileSidebarButton />
-      {loading ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
-    </header>
   );
 }
 
@@ -259,92 +255,47 @@ function InlineTitle({ threadId, title, editing, onEditingChange }: { threadId: 
   );
 }
 
-function useChildren(threadId: string) {
-  const threads = useStore((s) => s.threads);
-  return useMemo(() => Object.values(threads).filter((thread) => thread.parent?.threadId === threadId), [threads, threadId]);
-}
+/** Narrower than this, the conversation keeps the whole sheet and the card floats over it. */
+const OVERVIEW_ROOM_PX = 860;
 
-function SubSessionsPill({ summary }: { summary: ThreadSummary }) {
-  const t = useT();
-  const children = useChildren(summary.id);
-  const drawer = useStore((s) => s.rightDrawer);
-  const count = Math.max(summary.childCount, children.length);
-  if (count === 0) return null;
-  const active =
-    (drawer?.kind === "children" && drawer.parentId === summary.id) ||
-    (drawer?.kind === "child" && children.some((child) => child.id === drawer.threadId));
-  const running = children.some((child) => child.status === "running" || child.status === "awaiting_input");
+/** The overview card at the top right of the sheet. The conversation gives way to it while there is room. */
+function OverviewSlot({ threadId, sheetRef }: { threadId: string; sheetRef: RefObject<HTMLDivElement | null> }) {
+  const fits = useStore((s) => s.overviewFits);
+  const floating = useStore((s) => s.overviewFloating);
+  const wanted = usePrefs((s) => s.overviewOpen);
+  const docked = useStore((s) => !!s.rightDrawer);
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const measure = () => {
+      const room = sheet.clientWidth >= OVERVIEW_ROOM_PX;
+      if (room !== useStore.getState().overviewFits) useStore.setState({ overviewFits: room, overviewFloating: false });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(sheet);
+    return () => observer.disconnect();
+  }, [sheetRef]);
+  if (docked || !(fits ? wanted : floating)) return null;
   return (
-    <Tip label={t("thread.subSessions", { n: count })}>
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        aria-pressed={active}
-        className={cn("tabular-nums", active && "bg-accent text-foreground")}
-        onClick={() => {
-          if (active) actions.closeDrawer();
-          else if (count === 1 && children.length === 1) actions.openChildDrawer(children[0]!.id, summary.id);
-          else actions.openChildrenDrawer(summary.id);
-        }}
-      >
-        {running ? <Spinner className="size-3 text-info-foreground" /> : <CornerDownRightIcon />}
-        {count}
-      </Button>
-    </Tip>
+    <>
+      {fits ? null : <div aria-hidden className="absolute inset-0 z-20" onClick={() => useStore.setState({ overviewFloating: false })} />}
+      <div className={cn("w-[322px] shrink-0 p-3 ps-0", fits ? "min-h-0" : "absolute inset-y-0 right-0 z-20 max-w-full")}>
+        <OverviewCard threadId={threadId} />
+      </div>
+    </>
   );
 }
 
-function SidePill({ threadId }: { threadId: string }) {
+function OverviewToggle() {
   const t = useT();
-  const count = useStore((s) => (s.open[threadId]?.sideAnswers.length ?? 0) + (s.sideQuestions[threadId]?.length ?? 0));
-  const pending = useStore((s) => !!s.sideQuestions[threadId]?.some((entry) => entry.error === null));
-  const active = useStore((s) => s.rightDrawer?.kind === "side");
-  if (count === 0) return null;
+  const shortcut = formatShortcut(useBinding("overview"));
+  const wanted = usePrefs((s) => s.overviewOpen);
+  const open = useStore((s) => !s.rightDrawer && (s.overviewFits ? wanted : s.overviewFloating));
   return (
-    <Tip label={t("side.pill", { n: count })}>
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        aria-pressed={active}
-        aria-label={t("side.pill", { n: count })}
-        className={cn("tabular-nums", active && "bg-accent text-foreground")}
-        onClick={() => (active ? actions.closeDrawer() : actions.openSideDrawer())}
-      >
-        {pending ? <Spinner className="size-3 text-info-foreground" /> : <MessageCircleQuestionMarkIcon />}
-        {count}
-      </Button>
-    </Tip>
-  );
-}
-
-function ChangesPill({ threadId, cwd }: { threadId: string; cwd: string | null }) {
-  const t = useT();
-  const changesShortcut = formatShortcut(useBinding("changes"));
-  const status = useStore((s) => (cwd ? s.gitStatus[cwd] : undefined));
-  const edited = useEditedFiles(threadId);
-  const active = useStore((s) => s.rightDrawer?.kind === "changes");
-  const git = status?.isRepo ? status.files : [];
-  const fromGit = git.length > 0;
-  const count = fromGit ? git.length : edited.length;
-  if (count === 0) return null;
-  const additions = fromGit ? git.reduce((sum, file) => sum + (file.additions ?? 0), 0) : edited.reduce((sum, file) => sum + file.additions, 0);
-  const deletions = fromGit ? git.reduce((sum, file) => sum + (file.deletions ?? 0), 0) : edited.reduce((sum, file) => sum + file.deletions, 0);
-  return (
-    <Tip label={changesShortcut ? `${t("changes.pill", { n: count })} · ${changesShortcut}` : t("changes.pill", { n: count })}>
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        aria-pressed={active}
-        className={cn("tabular-nums", active && "bg-accent text-foreground")}
-        onClick={actions.toggleChangesDrawer}
-      >
-        <FileDiffIcon />
-        <span>{count}</span>
-        {additions + deletions > 0 ? (
-          <span className="font-mono text-[11px] max-sm:hidden">
-            <span className="text-diff-addition-foreground">+{additions}</span> <span className="text-diff-deletion-foreground">−{deletions}</span>
-          </span>
-        ) : null}
+    <Tip label={shortcut ? `${t("overview.toggle")} · ${shortcut}` : t("overview.toggle")} side="bottom">
+      <Button size="icon-sm" variant="ghost-muted" aria-label={t("overview.toggle")} aria-pressed={open} className={cn(open && "bg-accent text-foreground")} onClick={actions.toggleOverview}>
+        <NotebookTextIcon />
       </Button>
     </Tip>
   );
@@ -353,13 +304,13 @@ function ChangesPill({ threadId, cwd }: { threadId: string; cwd: string | null }
 function OpenMenu({ cwd }: { cwd: string }) {
   const t = useT();
   return (
-    <Menu>
-      <Tip label={t("open.menu")}>
-        <MenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("open.menu")} />}>
-          <SquareArrowOutUpRightIcon />
-        </MenuTrigger>
-      </Tip>
-      <MenuPopup align="end" className="w-52">
+    <MenuSub>
+      <MenuSubTrigger>
+        <SquareArrowOutUpRightIcon />
+        <span className="flex-1">{t("open.menu")}</span>
+        <ChevronRightIcon className="size-3.5" />
+      </MenuSubTrigger>
+      <MenuSubPopup align="start" className="w-52">
         <MenuItem onClick={() => void actions.openExternal(cwd, "editor")}>
           <CodeIcon />
           {t("open.editor")}
@@ -372,8 +323,8 @@ function OpenMenu({ cwd }: { cwd: string }) {
           <FolderOpenIcon />
           {t("open.folder")}
         </MenuItem>
-      </MenuPopup>
-    </Menu>
+      </MenuSubPopup>
+    </MenuSub>
   );
 }
 
@@ -394,12 +345,8 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
   const attaching = useStore((s) => !!s.attaching[threadId]);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const drag = useWindowDragProps();
-  const integrated = useIntegratedTitleBar();
-  const drawerOpen = useStore((s) => Boolean(s.rightDrawer));
-  // Keeps part of the bar draggable beside a long title; an open drawer's header does that itself.
-  const grip = integrated && !drawerOpen;
-  const chromeClass = useHeaderChromeClass("main");
+  const docked = useStore((s) => !!s.rightDrawer);
+  const panelShortcut = formatShortcut(useBinding("panel"));
   const cwd = summary.cwd?.trim() ? summary.cwd : null;
   const quickChat = isQuickChatFolder(cwd, projects, app);
   const branch = useStore((s) => (cwd && !quickChat ? s.gitStatus[cwd]?.branch : null));
@@ -445,46 +392,40 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
   );
 
   return (
-    <header {...(editing ? undefined : drag)} className={cn("flex h-(--workspace-topbar-height) shrink-0 items-center gap-2 px-(--workspace-gutter)", chromeClass)}>
-      <MobileSidebarButton />
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <Tip label={where}>
-          <button
-            type="button"
-            aria-label={agent?.name ?? summary.agentId}
-            className="inline-flex min-w-0 shrink cursor-default items-center gap-1.5 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <AgentIcon agentId={summary.agentId} className="size-3.5 shrink-0" />
-            {attaching && !editing ? (
-              <Spinner className="size-3 shrink-0" aria-label={t("thread.attaching")} />
-            ) : summary.live && !editing ? (
-              <span className="size-1.5 shrink-0 rounded-full bg-success" aria-label={t("thread.live")} />
-            ) : null}
-            {projectLabel ? <span className="max-w-36 truncate">{projectLabel}</span> : null}
-          </button>
-        </Tip>
-        {projectLabel ? <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/45" /> : null}
+    <TitleBar slot="main" drag={!editing}>
+      <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+        {projectLabel ? (
+          <>
+            <Tip label={where} side="bottom">
+              <button
+                type="button"
+                onClick={() => actions.navigate({ view: "new", projectPath: quickChat ? null : cwd, agentId: null })}
+                className="min-w-0 max-w-48 shrink truncate rounded-sm text-secondary-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {projectLabel}
+              </button>
+            </Tip>
+            <span aria-hidden className="shrink-0 text-muted-foreground/60">/</span>
+          </>
+        ) : null}
         {summary.parent ? (
           <>
             <button
               type="button"
               onClick={() => actions.navigate({ view: "thread", threadId: summary.parent!.threadId })}
-              className="inline-flex min-w-0 max-w-44 shrink cursor-pointer items-center gap-1 rounded-sm text-sm text-muted-foreground hover:text-foreground"
+              className="min-w-0 max-w-44 shrink truncate rounded-sm text-secondary-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               title={t("thread.openParent")}
             >
-              {parent ? <AgentIcon agentId={parent.agentId} className="size-3.5 shrink-0" /> : <CornerLeftUpIcon className="size-3.5 shrink-0" />}
-              <span className="truncate">{parent?.title ?? t("thread.parent")}</span>
+              {parent?.title ?? t("thread.parent")}
             </button>
-            <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/45" />
+            <span aria-hidden className="shrink-0 text-muted-foreground/60">/</span>
           </>
         ) : null}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <InlineTitle threadId={threadId} title={summary.title} editing={editing} onEditingChange={setEditing} />
-          {summary.pinned && !editing ? <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-label={t("thread.pinned")} /> : null}
-        </div>
+        <InlineTitle threadId={threadId} title={summary.title} editing={editing} onEditingChange={setEditing} />
+        {attaching && !editing ? <Spinner className="size-3 shrink-0 text-muted-foreground" aria-label={t("thread.attaching")} /> : null}
+        {summary.pinned && !editing ? <PinIcon className="size-3 shrink-0 text-muted-foreground/70" aria-label={t("thread.pinned")} /> : null}
       </div>
-      {grip ? <div aria-hidden className="w-16 min-w-0 shrink self-stretch" /> : null}
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-0.5">
         {!summary.resumable ? (
           <Tip label={t("thread.readOnlyHint", { agent: agent?.name ?? summary.agentId })}>
             <Badge variant="warning" data-no-drag>
@@ -494,13 +435,9 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
           </Tip>
         ) : null}
         {summary.archived ? <Badge variant="secondary">{t("sidebar.archived")}</Badge> : null}
-        <SidePill threadId={threadId} />
-        <SubSessionsPill summary={summary} />
-        <ChangesPill threadId={threadId} cwd={cwd} />
-        {local && cwd ? <OpenMenu cwd={cwd} /> : null}
         <Menu>
-          <MenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("thread.more")} />}>
-            <MoreHorizontalIcon />
+          <MenuTrigger render={<Button size="icon-sm" variant="ghost-muted" aria-label={t("thread.more")} />}>
+            <EllipsisVerticalIcon />
           </MenuTrigger>
           <MenuPopup align="end" className="w-64">
             <MenuItem onClick={() => setEditing(true)}>
@@ -517,12 +454,44 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
               {summary.archived ? t("thread.unarchive") : t("thread.archive")}
             </MenuItem>
             <ThreadResumeMenuItem thread={summary} cwd={cwd} />
+            <MenuSeparator />
+            <MenuSub>
+              <MenuSubTrigger>
+                <CopyIcon />
+                <span className="flex-1">{t("common.copy")}</span>
+                <ChevronRightIcon className="size-3.5" />
+              </MenuSubTrigger>
+              <MenuSubPopup align="start" className="w-56">
+                {thread && thread.items.length > 0 ? <ThreadCopyMarkdownMenuItem thread={summary} /> : null}
+                <MenuItem onClick={() => void copyText(summary.nativeId).then(() => toast.success(t("common.copied")))}>
+                  <HashIcon />
+                  {t("thread.copyId")}
+                </MenuItem>
+                {cwd ? (
+                  <MenuItem onClick={() => void copyText(cwd).then(() => toast.success(t("common.copied")))}>
+                    <FolderIcon />
+                    {t("open.copyPath")}
+                  </MenuItem>
+                ) : null}
+                {thread && thread.items.length > 0 ? (
+                  <MenuItem
+                    onClick={() => {
+                      void exportThreadAsMarkdown(summary, agent?.name ?? summary.agentId).catch((error) => toast.error(errorMessage(error)));
+                    }}
+                  >
+                    <DownloadIcon />
+                    {t("thread.exportMarkdown")}
+                  </MenuItem>
+                ) : null}
+              </MenuSubPopup>
+            </MenuSub>
             {agent?.capabilities.fork.whole && summary.resumable ? (
               <MenuItem disabled={!idle} onClick={() => void actions.forkThread(threadId)}>
                 <GitForkIcon />
                 {t("thread.fork")}
               </MenuItem>
             ) : null}
+            {local && cwd ? <OpenMenu cwd={cwd} /> : null}
             <MenuItem onClick={actions.openRawDrawer}>
               <ScrollTextIcon />
               {t("thread.rawLog")}
@@ -535,30 +504,6 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
               </MenuItem>
             ) : null}
             <MenuSeparator />
-            {thread && thread.items.length > 0 ? (
-              <>
-                <ThreadCopyMarkdownMenuItem thread={summary} />
-                <MenuItem
-                  onClick={() => {
-                    void exportThreadAsMarkdown(summary, agent?.name ?? summary.agentId).catch((error) => toast.error(errorMessage(error)));
-                  }}
-                >
-                  <DownloadIcon />
-                  {t("thread.exportMarkdown")}
-                </MenuItem>
-                <MenuSeparator />
-              </>
-            ) : null}
-            <MenuItem onClick={() => void copyText(summary.nativeId).then(() => toast.success(t("common.copied")))}>
-              <CopyIcon />
-              {t("thread.copyId")}
-            </MenuItem>
-            {cwd ? (
-              <MenuItem onClick={() => void copyText(cwd).then(() => toast.success(t("common.copied")))}>
-                <CopyIcon />
-                {t("open.copyPath")}
-              </MenuItem>
-            ) : null}
             <ThreadConnectionMenuItem thread={summary} />
             <ThreadDeleteMenuItem thread={summary} onDelete={() => setDeleting(true)} />
             {cwd || source ? (
@@ -572,74 +517,16 @@ function ThreadHeader({ thread, threadId }: { thread: OpenThread | undefined; th
             ) : null}
           </MenuPopup>
         </Menu>
+        {docked ? null : <OverviewToggle />}
       </div>
+      {docked ? null : (
+        <Tip label={panelShortcut ? `${t("panel.toggle")} · ${panelShortcut}` : t("panel.toggle")} side="bottom">
+          <Button size="icon-sm" variant="ghost-muted" aria-label={t("panel.toggle")} aria-pressed={false} onClick={actions.togglePanel}>
+            <PanelRightIcon />
+          </Button>
+        </Tip>
+      )}
       {deleting ? <DeleteThreadDialog thread={summary} onOpenChange={setDeleting} /> : null}
-    </header>
+    </TitleBar>
   );
-}
-
-function ThreadComposer({ thread }: { thread: OpenThread }) {
-  const t = useT();
-  const summary = useStore((s) => s.threads[thread.summary.id] ?? thread.summary);
-  const agent = useStore((s) => s.agents.find((a) => a.id === summary.agentId));
-  const app = useStore((s) => s.app);
-  const projects = useStore((s) => s.projects);
-  const bypassMemoryScope = usePrefs((s) => s.bypassMemoryScope);
-  const agentName = agent?.name ?? summary.agentId;
-  const running = summary.status === "running" || summary.status === "awaiting_input";
-  const [signIn, setSignIn] = useState(false);
-  const sideQuestion = useStore((s) => canAskSide(s, thread.summary.id)) && !thread.commands.some((command) => command.name === "btw");
-  const commands = useMemo(
-    () => (sideQuestion ? [...thread.commands, { name: "btw", description: t("side.command"), inputHint: null }] : thread.commands),
-    [sideQuestion, thread.commands, t],
-  );
-  const needsSignIn = agent && (signIn || agent.auth.state === "required");
-  const realProjectCwd =
-    summary.cwd && !isScratchOrTempPath(summary.cwd) && !isQuickChatFolder(summary.cwd, projects, app) ? summary.cwd : null;
-  return (
-    <>
-    {needsSignIn ? <SignInCard agent={agent} onDone={() => setSignIn(false)} /> : null}
-    <Composer
-      draftKey={summary.id}
-      agentName={agentName}
-      cwd={summary.cwd}
-      options={thread.options}
-      commands={commands}
-      queue={thread.queue}
-      onCancelQueued={(queueId) => void actions.cancelQueued(summary.id, queueId)}
-      onOptionChange={(optionId, value) => {
-        const option = thread.options.find((entry) => entry.id === optionId);
-        void actions.setOption(summary.id, optionId, value).then((applied) => {
-          if (!option || !applied) return;
-          const activeModel =
-            option.category === "model" ? value : thread.options.find((entry) => entry.category === "model")?.currentValue;
-          rememberAgentOption(summary.agentId, realProjectCwd, option, value, undefined, activeModel, bypassMemoryScope);
-        });
-      }}
-      onSideQuestion={sideQuestion ? (question) => {
-        actions.openSideDrawer();
-        if (question) actions.askSide(summary.id, question);
-      } : undefined}
-      onSubmit={(content) =>
-        actions.send(summary.id, content).catch((error: unknown) => {
-          if (needsAuth(error)) setSignIn(true);
-          throw error;
-        })
-      }
-      onStop={() => void actions.interrupt(summary.id)}
-      running={running}
-      midTurnInput={agent?.capabilities.midTurnInput}
-      imageInput={agent?.capabilities.imageInput ?? false}
-      readOnly={!summary.resumable}
-      placeholder={summary.resumable ? t("composer.placeholder", { agent: agentName }) : t("composer.readOnly")}
-      usage={thread.usage}
-      agent={agent}
-      autoFocus
-    />
-    </>
-  );
-}
-
-function needsAuth(error: unknown) {
-  return error instanceof RpcFailure && (error.code === "auth_required" || /authenticat/i.test(error.message));
 }

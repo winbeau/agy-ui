@@ -80,8 +80,6 @@ const shots = [
   ["host-incompatible", `/?theme=light&hosts=incompatible&host=${HOST}`, app, [{ type: "wait", ms: 600 }]],
   ["settings-general-app-zh", `/settings/general?theme=light&lang=zh`, app],
   ["settings-remote-lan-zh", `/settings/remote?theme=light&setup=1&lang=zh`, desktop, [{ type: "click", text: "启动" }, { type: "wait", ms: 400 }]],
-  ["host-settings-about-update-zh", `/settings/about?theme=light&lang=zh&update&hosts&host=${HOST}`, { ...app, height: 1500 }, [{ type: "wait", ms: 5200 }]],
-  ["phone-settings-about-update", `/settings/about?theme=dark&update&remote=manage`, phone, [{ type: "click", text: "Check for updates" }, { type: "wait", ms: 500 }]],
   ["settings-about-zh", `/settings/about?theme=dark&lang=zh`, desktop],
   ["settings-notification-sound-zh", `/settings/notifications?theme=light&lang=zh`, desktop, [
     { type: "click", text: "系统弹窗" },

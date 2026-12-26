@@ -33,8 +33,10 @@ import type {
 import { translate } from "~/i18n";
 import { getDesktopChrome, subscribeDesktopChrome } from "~/lib/desktopChrome";
 import { basename, normalizePathKey } from "~/lib/format";
+import { isShownAgent, PRIMARY_AGENT } from "~/lib/primaryAgent";
 import { syncPush } from "~/lib/push";
-import { insertBlock } from "~/lib/quote";
+import { adoptSideChats } from "~/lib/sideChats";
+import { draftOfMessage, expandQuotes, insertQuote, type Quote } from "~/lib/quote";
 import { randomId } from "~/lib/utils";
 import {
   type NotificationKind,
@@ -47,7 +49,7 @@ import {
   setBrowserBadge,
   unlockNotificationAudio,
 } from "~/lib/notifications";
-import { connectPrefs, type Filters, flushPrefs, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, splitPrefs, setSidebarCollapsed, usePrefs } from "./prefs";
+import { connectPrefs, type Filters, flushPrefs, getPrefs, getStoredUnreadCompleted, type PrefsData, resolvedLanguage, sanitizeFilters, savePrefs, saveUnreadCompleted, splitPrefs, setOverviewOpen, setSidebarCollapsed, usePrefs } from "./prefs";
 import { type DraftAttachment, joinDrafts, keepRecentDrafts, MAX_LOCAL_DRAFT_BYTES, MAX_LOCAL_DRAFTS, MAX_LOCAL_DRAFTS_TOTAL_BYTES, readStoredDraft, storeDraft, type StoredDraft as DraftRecord, storedEntryBytes } from "./draftStorage";
 import { corePrefs, corePrefsSettled } from "./corePrefs";
 import { checkShownHost, hostName, setHosts, shownHostAnswers, useHosts, watchHosts } from "./hosts";
@@ -55,7 +57,7 @@ import { completionCounts, hasUnseenFailure, isBusy, isExcludedCodexThread, need
 import { forgetQuestionProgress } from "~/components/chat/questionProgress";
 import { omittedBody } from "~/components/chat/subagent";
 import { errorMessage, toast } from "./toast";
-import { machineReady, updateProgressed } from "./updates";
+import { parentLookup, swarmOfThread, swarmUpdated } from "./swarm";
 
 export { hasUnseenFailure, isExcludedCodexThread, needsThreadAttention, threadAttention };
 
@@ -84,6 +86,8 @@ interface Draft {
   text: string;
   attachments: DraftAttachment[];
   mentioned: string[];
+  /** What the quote pills in `text` stand for. Kept while a pill is cut, so pasting it back works. */
+  quotes: Quote[];
 }
 
 /** A message that left the composer and has not reached its agent yet. */
@@ -110,7 +114,7 @@ type StoredDraft = DraftRecord<SendAttempt>;
 /** Why the composer warns about a draft: it will not survive a restart, or some images did not. */
 export type DraftNotice = "notKept" | "imagesLost";
 
-export const emptyDraft: Draft = { text: "", attachments: [], mentioned: [] };
+export const emptyDraft: Draft = { text: "", attachments: [], mentioned: [], quotes: [] };
 
 export function newDraftKey(cwd: string | null) {
   const path = normalizePathKey(cwd);
@@ -141,13 +145,43 @@ export type SettingsSection = "general" | "threads" | "appearance" | "notificati
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["general", "threads", "appearance", "notifications", "keyboard", "agents", "voice", "remote", "storage", "about"];
 
+/** One tab of the side panel. `home` is the page a new tab starts on. */
 export type RightDrawer =
-  | { kind: "raw" }
+  | { kind: "home" }
+  | { kind: "swarm" }
+  | { kind: "side"; id?: string }
   | { kind: "changes" }
+  | { kind: "artifacts" }
+  | { kind: "artifact"; path: string }
+  | { kind: "files"; view: "tree" | "raw" }
+  | { kind: "file"; cwd: string; path: string; line?: number }
+  | { kind: "terminal"; id: string; cwd: string }
   | { kind: "children"; parentId: string }
-  | { kind: "child"; threadId: string; fromParentId?: string }
-  | { kind: "preview"; cwd: string; path: string; line?: number }
-  | { kind: "side" };
+  | { kind: "child"; threadId: string; fromParentId?: string };
+
+/** Tabs a thread's side panel has open. They stay with the thread while the window lives. */
+export interface PanelTabs {
+  tabs: RightDrawer[];
+  active: string | null;
+  open: boolean;
+}
+
+export function drawerKey(drawer: RightDrawer) {
+  switch (drawer.kind) {
+    case "child":
+      return `child:${drawer.threadId}`;
+    case "artifact":
+      return `artifact:${drawer.path}`;
+    case "file":
+      return `file:${drawer.cwd}\n${drawer.path}`;
+    case "side":
+      return `side:${drawer.id}`;
+    case "terminal":
+      return `terminal:${drawer.id}`;
+    default:
+      return drawer.kind;
+  }
+}
 
 /** Find within the primary thread view. Opened by Ctrl+F or a search result. */
 export interface ThreadFind {
@@ -162,6 +196,8 @@ export interface ThreadFind {
 /** A side question without an answer. The core keeps the answered ones. */
 export interface SideQuestion {
   id: number;
+  /** The side panel tab it was asked in. */
+  chat: string;
   question: string;
   /** Null while the agent is answering. */
   error: string | null;
@@ -200,7 +236,15 @@ interface State {
   route: Route;
   filters: Filters;
   projectExpanded: Record<string, boolean>;
+  /** The side panel tab on screen, or null while the panel is closed. */
   rightDrawer: RightDrawer | null;
+  panels: Record<string, PanelTabs>;
+  /** The side panel covers the conversation. */
+  panelMaximized: boolean;
+  /** Whether the window has room for the overview card beside the conversation. */
+  overviewFits: boolean;
+  /** Without that room, the card is opened over the conversation and closes again by itself. */
+  overviewFloating: boolean;
   lightbox: LightboxImage | null;
   paletteOpen: boolean;
   find: ThreadFind | null;
@@ -210,8 +254,8 @@ interface State {
   unconfirmedDrafts: Record<string, boolean>;
   draftNotices: Record<string, DraftNotice>;
   sideQuestions: Record<string, SideQuestion[]>;
-  /** Unsent text in each thread's side question box. */
-  sideDrafts: Record<string, string>;
+  /** The side panel tab each side answer belongs to, for those asked since the page opened. */
+  sideChats: Record<string, string>;
   authLost: boolean;
   /** Cursor of the newest-first list; null when everything is loaded. */
   threadsCursor: string | null;
@@ -419,8 +463,9 @@ function abandonResume(threadId: string, error: unknown) {
 }
 
 function initialDrawer(panel: string | null): RightDrawer | null {
-  if (panel === "raw") return { kind: "raw" };
-  if (panel === "changes") return { kind: "changes" };
+  if (panel === "raw") return { kind: "files", view: "raw" };
+  if (panel === "files") return { kind: "files", view: "tree" };
+  if (panel === "changes" || panel === "swarm" || panel === "side" || panel === "artifacts" || panel === "home") return { kind: panel };
   return null;
 }
 
@@ -445,6 +490,11 @@ export const useStore = create<State>(() => ({
   filters: sanitizeFilters(getPrefs().filters),
   projectExpanded: getPrefs().projectExpanded ?? {},
   rightDrawer: initialDrawer(new URLSearchParams(location.search).get("panel")),
+  panels: {},
+  panelMaximized: false,
+  // A guess for the first frame; the thread view measures the sheet right after.
+  overviewFits: typeof window !== "undefined" && window.innerWidth >= 1180,
+  overviewFloating: false,
   lightbox: null,
   paletteOpen: new URLSearchParams(location.search).get("palette") === "1",
   find: null,
@@ -454,7 +504,7 @@ export const useStore = create<State>(() => ({
   unconfirmedDrafts: {},
   draftNotices: {},
   sideQuestions: {},
-  sideDrafts: {},
+  sideChats: {},
   authLost: false,
   threadsCursor: null,
   projectCursors: {},
@@ -644,9 +694,12 @@ function applyThreadEvent(threadId: string, event: ThreadEvent) {
     case "queue":
       patchOpen(threadId, () => ({ queue: event.messages }));
       break;
-    case "side_answers":
+    case "side_answers": {
+      const sideChats = adoptSideChats(get().open[threadId]?.sideAnswers ?? [], event.answers, get().sideChats);
+      if (sideChats !== get().sideChats) set({ sideChats });
       patchOpen(threadId, () => ({ sideAnswers: event.answers }));
       break;
+    }
   }
 }
 
@@ -676,7 +729,6 @@ function handleEvent(event: ServerEvent) {
       const version = ++summaryVersion;
       const threads = { ...get().threads };
       const unreadCompleted = { ...get().unreadCompleted };
-      const sideDrafts = { ...get().sideDrafts };
       const sideQuestions = { ...get().sideQuestions };
       const drafts = { ...get().drafts };
       const outgoing = { ...get().outgoing };
@@ -686,7 +738,6 @@ function handleEvent(event: ServerEvent) {
       let unreadChanged = false;
       for (const id of event.data.threadIds) {
         delete threads[id];
-        delete sideDrafts[id];
         delete sideQuestions[id];
         delete open[id];
         delete drafts[id];
@@ -701,7 +752,7 @@ function handleEvent(event: ServerEvent) {
           unreadChanged = true;
         }
       }
-      set({ threads, sideDrafts, sideQuestions, drafts, outgoing, draftNotices, unconfirmedDrafts, open, ...(unreadChanged ? { unreadCompleted } : {}) });
+      set({ threads, sideQuestions, drafts, outgoing, draftNotices, unconfirmedDrafts, open, ...(unreadChanged ? { unreadCompleted } : {}) });
       const removed = new Set(event.data.threadIds);
       const key = event.data.threadIds[0];
       if (key) persistDrafts(key, undefined, removed);
@@ -748,11 +799,10 @@ function handleEvent(event: ServerEvent) {
       set({ voiceProgress: event.data });
       if (event.data.done) void actions.refreshVoice();
       break;
-    case "update.progress":
-      updateProgressed("device", event.data);
+    case "swarm.updated":
+      swarmUpdated(event.data);
       break;
     case "index.progress":
-    case "swarm.updated":
       break;
     case "app.resync":
       void loadLists().catch((error) => toast.error(errorMessage(error)));
@@ -917,6 +967,7 @@ export function isActiveRootThread(
 ) {
   return (
     !thread.parent &&
+    isShownAgent(thread.agentId) &&
     (needsThreadAttention(thread) || !!unreadCompleted[thread.id]) &&
     !isCatalogStub(thread) &&
     (isBusy(thread) || filters.showArchived || !thread.archived) &&
@@ -935,6 +986,7 @@ function rootListParams() {
     includeArchived: true,
     includeChildren: false,
     includeInternal: showInternal,
+    agentIds: [PRIMARY_AGENT],
     ...(sources.length > 0 ? { sources } : {}),
   };
 }
@@ -1104,12 +1156,8 @@ export function startSync() {
   if (hostId) connection(null).onStatus((status, { info }) => status === "open" && info && deviceReady(info));
   const api = client();
   api.onEvent(handleEvent);
-  if (hostId) {
-    connection(hostId).onEvent((event) => event.event === "update.progress" && updateProgressed("host", event.data));
-  }
   api.onStatus((status, { info, reconnected }) => {
     if (info && !hostId) deviceReady(info);
-    if (info && hostId) machineReady("host", info);
     if (status === "open") shownHostAnswers();
     else if (status === "closed") void checkShownHost();
     const drafts = info && !get().app ? restoreDrafts(info.remoteClient && !hostId) : undefined;
@@ -1123,7 +1171,7 @@ export function startSync() {
             draftStorageKey = null;
             draftStorageLocal = false;
             sendAttempts.clear();
-            set({ authLost: true, drafts: {}, outgoing: {}, unconfirmedDrafts: {}, draftNotices: {}, sideDrafts: {} });
+            set({ authLost: true, drafts: {}, outgoing: {}, unconfirmedDrafts: {}, draftNotices: {} });
           } else {
             set({ authLost: true });
           }
@@ -1204,7 +1252,6 @@ export function startSync() {
 /** The core serving the page has answered, whichever host the window shows. */
 function deviceReady(info: AppInfo) {
   set({ device: info });
-  machineReady("device", info);
   if (info.remoteClient) {
     if (hostId) {
       // A paired device controls the machine it is paired with, not that machine's own hosts.
@@ -1265,15 +1312,32 @@ function routePatch(route: Route): Partial<State> {
   return {
     route,
     mobileSidebarOpen: false,
-    ...(leavesChildDrawer(get().route, route) ? { rightDrawer: null } : {}),
+    ...panelPatch(get().route, route),
     ...(find && (route.view !== "thread" || route.threadId !== find.threadId) ? { find: null } : {}),
   };
 }
 
-function leavesChildDrawer(from: Route, to: Route) {
-  const kind = get().rightDrawer?.kind;
-  if (kind !== "child" && kind !== "children" && kind !== "side") return false;
-  return from.view !== to.view || (from.view === "thread" && to.view === "thread" && from.threadId !== to.threadId);
+/** Each thread keeps its own side panel, so leaving one brings back the panel of the next. */
+function panelPatch(from: Route, to: Route): Partial<State> {
+  const next = to.view === "thread" ? to.threadId : null;
+  if (from.view === "thread" && from.threadId === next) return {};
+  const panel = next ? get().panels[next] : undefined;
+  return { rightDrawer: (panel?.open && panel.tabs.find((tab) => drawerKey(tab) === panel.active)) || null, panelMaximized: false };
+}
+
+function panelOf(threadId: string): PanelTabs {
+  const { panels, rightDrawer } = get();
+  return panels[threadId] ?? { tabs: rightDrawer ? [rightDrawer] : [], active: rightDrawer && drawerKey(rightDrawer), open: !!rightDrawer };
+}
+
+function setPanel(threadId: string, panel: PanelTabs) {
+  const active = panel.open ? (panel.tabs.find((tab) => drawerKey(tab) === panel.active) ?? null) : null;
+  set({ panels: { ...get().panels, [threadId]: panel }, rightDrawer: active, ...(active ? {} : { panelMaximized: false }) });
+}
+
+function shownThreadId() {
+  const route = get().route;
+  return route.view === "thread" ? route.threadId : null;
 }
 
 const gitInflight = new Map<string, Promise<GitStatusResult | null>>();
@@ -1329,6 +1393,7 @@ function sidebarOrder() {
         !get().unreadCompleted[thread.id] &&
         (prefs.sidebarScope === "all" || thread.source === "verre") &&
         (filters.showArchived || !thread.archived) &&
+        isShownAgent(thread.agentId) &&
         (filters.agentIds.length === 0 || filters.agentIds.includes(thread.agentId)) &&
         (filters.sources.length === 0 || filters.sources.includes(thread.source)) &&
         (!thread.internal || filters.showInternal || filters.sources.includes("exec")) &&
@@ -1382,6 +1447,7 @@ function applyStoredDraft(drafts: Map<string, Draft>, key: string, stored: Store
   drafts.set(key, {
     text: stored.text,
     mentioned: stored.mentioned,
+    quotes: stored.quotes ?? [],
     attachments: (stored.attachments ?? []).map((attachment) => ({ ...attachment, id: nextAttachmentId(), url: "" })),
   });
   if (stored.images) setDraftNotice(key, "imagesLost");
@@ -1438,6 +1504,24 @@ function storedDraft(key: string): StoredDraft | null {
   const sent = get().outgoing[key];
   if (!sent || sent.stage === "delivered") return storeDraft(typed, sendAttempts.get(key));
   return typed ? storeDraft(joinDrafts(sent.draft, typed)) : storeDraft(sent.draft, sendAttempts.get(key));
+}
+
+const SIDE_DRAFT = "side:";
+
+/** The composer draft of a side question. It lasts as long as its tab. */
+export function sideDraftKey(chat: string) {
+  return SIDE_DRAFT + chat;
+}
+
+function isSideDraft(key: string) {
+  return key.startsWith(SIDE_DRAFT);
+}
+
+function isBlankSideChat(state: State, threadId: string, chat: string) {
+  return (
+    !(state.sideQuestions[threadId] ?? []).some((entry) => entry.chat === chat) &&
+    !(state.open[threadId]?.sideAnswers ?? []).some((answer) => state.sideChats[answer.id] === chat)
+  );
 }
 
 export function isSending(state: State, key: string) {
@@ -1534,8 +1618,10 @@ const uploads = new Map<number, Promise<string>>();
 const previews = new Set<number>();
 
 function persistDrafts(changedKey: string, movedFrom?: string, removed?: ReadonlySet<string>) {
+  if (isSideDraft(changedKey)) return;
   if (draftStorageKey) {
     const stored = [...new Set([...Object.keys(get().drafts), ...Object.keys(get().outgoing)])].flatMap((key) => {
+      if (isSideDraft(key)) return [];
       const draft = storedDraft(key);
       return draft ? [[key, draft]] : [];
     });
@@ -1765,25 +1851,94 @@ export const actions = {
     if (thread) actions.navigate({ view: "thread", threadId: thread.id });
   },
 
-  openRawDrawer() {
-    set({ rightDrawer: { kind: "raw" } });
+  /** Shows a tab of the side panel, opening it first when needed. A new tab page gives way to it. */
+  openPanel(drawer: RightDrawer) {
+    const threadId = shownThreadId();
+    if (!threadId) return;
+    if (drawer.kind === "side" && !drawer.id) {
+      actions.openSideChat(threadId, true);
+      return;
+    }
+    const key = drawerKey(drawer);
+    const { tabs, active } = panelOf(threadId);
+    const known = tabs.findIndex((tab) => drawerKey(tab) === key);
+    const home = active === "home" ? tabs.findIndex((tab) => tab.kind === "home") : -1;
+    const next = tabs.slice();
+    if (known >= 0) {
+      next[known] = drawer;
+      if (home >= 0 && key !== "home") next.splice(home, 1);
+    } else if (home >= 0) next[home] = drawer;
+    else next.push(drawer);
+    setPanel(threadId, { tabs: next, active: key, open: true });
   },
 
-  openChangesDrawer() {
-    set({ rightDrawer: { kind: "changes" } });
+  closePanelTab(key: string) {
+    const threadId = shownThreadId();
+    if (!threadId) return;
+    const panel = panelOf(threadId);
+    const index = panel.tabs.findIndex((tab) => drawerKey(tab) === key);
+    if (index < 0) return;
+    const tabs = panel.tabs.filter((_, position) => position !== index);
+    const closed = panel.tabs[index]!;
+    if (closed.kind === "side" && closed.id) actions.updateDraft(sideDraftKey(closed.id), () => emptyDraft);
+    const neighbour = tabs[Math.min(index, tabs.length - 1)];
+    const active = panel.active === key ? (neighbour ? drawerKey(neighbour) : null) : panel.active;
+    setPanel(threadId, { tabs, active, open: panel.open && tabs.length > 0 });
+  },
+
+  stepPanelTab(delta: 1 | -1) {
+    const threadId = shownThreadId();
+    if (!threadId) return;
+    const { tabs, active, open } = panelOf(threadId);
+    if (!open || tabs.length < 2) return;
+    const index = tabs.findIndex((tab) => drawerKey(tab) === active);
+    actions.openPanel(tabs[(index + delta + tabs.length) % tabs.length]!);
+  },
+
+  togglePanel() {
+    const threadId = shownThreadId();
+    if (!threadId) return;
+    const panel = panelOf(threadId);
+    if (get().rightDrawer) {
+      setPanel(threadId, { ...panel, open: false });
+      return;
+    }
+    if (panel.tabs.length > 0) setPanel(threadId, { ...panel, open: true });
+    else actions.openPanel({ kind: swarmOfThread(threadId, parentLookup(get().threads)) ? "swarm" : "home" });
+  },
+
+  /** The overview card and the side panel share the space at the right, so the panel hides the card. */
+  toggleOverview() {
+    const hidden = !!get().rightDrawer;
+    if (hidden) actions.closeDrawer();
+    if (!get().overviewFits) set({ overviewFloating: hidden || !get().overviewFloating });
+    else setOverviewOpen(hidden || !usePrefs.getState().overviewOpen);
+  },
+
+  openTerminal(cwd: string) {
+    actions.openPanel({ kind: "terminal", id: randomId(), cwd });
+  },
+
+  togglePanelMaximized() {
+    set({ panelMaximized: !get().panelMaximized && !!get().rightDrawer });
+  },
+
+  openRawDrawer() {
+    actions.openPanel({ kind: "files", view: "raw" });
   },
 
   toggleChangesDrawer() {
-    set({ rightDrawer: get().rightDrawer?.kind === "changes" ? null : { kind: "changes" } });
+    if (get().rightDrawer?.kind === "changes") actions.closeDrawer();
+    else actions.openPanel({ kind: "changes" });
   },
 
   openChildrenDrawer(parentId: string) {
-    set({ rightDrawer: { kind: "children", parentId } });
+    actions.openPanel({ kind: "children", parentId });
     void loadChildren(parentId).catch(() => undefined);
   },
 
   openChildDrawer(threadId: string, fromParentId?: string) {
-    set({ rightDrawer: fromParentId ? { kind: "child", threadId, fromParentId } : { kind: "child", threadId } });
+    actions.openPanel(fromParentId ? { kind: "child", threadId, fromParentId } : { kind: "child", threadId });
   },
 
   /** Every session linked to a parent, including ones no tool call points at. */
@@ -1813,11 +1968,15 @@ export const actions = {
   },
 
   closeDrawer() {
-    set({ rightDrawer: null });
+    const threadId = shownThreadId();
+    if (threadId) setPanel(threadId, { ...panelOf(threadId), open: false });
+    else set({ rightDrawer: null, panelMaximized: false });
   },
 
   toggleRawDrawer() {
-    set({ rightDrawer: get().rightDrawer?.kind === "raw" ? null : { kind: "raw" } });
+    const drawer = get().rightDrawer;
+    if (drawer?.kind === "files" && drawer.view === "raw") actions.closeDrawer();
+    else actions.openRawDrawer();
   },
 
   clearResumedThread(threadId: string) {
@@ -2135,7 +2294,7 @@ export const actions = {
       if (get().outgoing[key]?.id !== id) return;
       patchOutgoing(key, id, { stage: "requested" });
       await deliver([
-        ...(draft.text.trim() ? [{ type: "text" as const, text: draft.text }] : []),
+        ...(draft.text.trim() ? [{ type: "text" as const, text: expandQuotes(draft.text, draft.quotes) }] : []),
         ...images,
         ...draft.mentioned
           .filter((path) => draft.text.includes(`@${path}`))
@@ -2368,20 +2527,23 @@ export const actions = {
     }
   },
 
-  openSideDrawer() {
-    set({ rightDrawer: { kind: "side" } });
+  /** Opens a side question: the one on screen when it can take more, else a new one. Returns its id. */
+  openSideChat(threadId: string, fresh = false): string {
+    const shown = get().rightDrawer;
+    if (shown?.kind === "side" && shown.id && (!fresh || isBlankSideChat(get(), threadId, shown.id))) return shown.id;
+    const id = randomId();
+    actions.openPanel({ kind: "side", id });
+    return id;
   },
 
-  setSideDraft(threadId: string, text: string) {
-    const { [threadId]: _, ...rest } = get().sideDrafts;
-    set({ sideDrafts: text ? { ...rest, [threadId]: text } : rest });
-  },
-
-  /** Adds a quote to the end of the side question box and opens the side panel. */
-  quoteAside(threadId: string, quote: string) {
-    const current = get().sideDrafts[threadId] ?? "";
-    const { text } = insertBlock(current, current.length, current.length, quote);
-    set({ sideDrafts: { ...get().sideDrafts, [threadId]: text }, rightDrawer: { kind: "side" } });
+  /** Starts a side question about selected text. Returns the draft it is in. */
+  quoteAside(threadId: string, selected: string): string {
+    const key = sideDraftKey(actions.openSideChat(threadId));
+    actions.updateDraft(key, (draft) => {
+      const { text, quotes } = insertQuote(draft, draft.text.length, draft.text.length, selected);
+      return { ...draft, text, quotes };
+    });
+    return key;
   },
 
   clearSide(threadId: string) {
@@ -2394,10 +2556,16 @@ export const actions = {
       .catch((error: unknown) => toast.error(errorMessage(error)));
   },
 
-  askSide(threadId: string, question: string) {
+  /** Takes away a side question that failed. */
+  dismissSideQuestion(threadId: string, id: number) {
+    const left = (get().sideQuestions[threadId] ?? []).filter((entry) => entry.id !== id);
+    set({ sideQuestions: { ...get().sideQuestions, [threadId]: left } });
+  },
+
+  askSide(threadId: string, chat: string, question: string) {
     const earlier = get().sideQuestions[threadId] ?? [];
     const id = ++sideQuestionSeq;
-    set({ sideQuestions: { ...get().sideQuestions, [threadId]: [...earlier, { id, question, error: null }] } });
+    set({ sideQuestions: { ...get().sideQuestions, [threadId]: [...earlier, { id, chat, question, error: null }] } });
     const settle = (error: string | null) => {
       const settled = (get().sideQuestions[threadId] ?? []).flatMap((entry) =>
         entry.id !== id ? [entry] : error === null ? [] : [{ ...entry, error }],
@@ -2407,13 +2575,14 @@ export const actions = {
     client()
       .request("threads.sideQuestion", { threadId, question })
       .then(({ answer }) => {
-        settle(null);
+        const answered = (sides: SideAnswer[]) => sides.findLast((side) => side.question === question && side.answer === answer && !get().sideChats[side.id]);
         // The core reports the answer it kept just before this. Older ones keep none.
         patchOpen(threadId, ({ sideAnswers }) =>
-          sideAnswers.some((side) => side.question === question && side.answer === answer)
-            ? {}
-            : { sideAnswers: [...sideAnswers, { id: `local:${id}`, ts: Date.now(), question, answer }] },
+          answered(sideAnswers) ? {} : { sideAnswers: [...sideAnswers, { id: `local:${id}`, ts: Date.now(), question, answer }] },
         );
+        const kept = answered(get().open[threadId]?.sideAnswers ?? []);
+        if (kept) set({ sideChats: { ...get().sideChats, [kept.id]: chat } });
+        settle(null);
       })
       .catch((error: unknown) => settle(errorMessage(error)));
   },
@@ -2428,7 +2597,7 @@ export const actions = {
   },
 
   openPreviewDrawer(cwd: string, path: string, line?: number) {
-    set({ rightDrawer: { kind: "preview", cwd, path, ...(line ? { line } : {}) } });
+    actions.openPanel({ kind: "file", cwd, path, ...(line ? { line } : {}) });
   },
 
   async openExternal(cwd: string, target: OpenTarget, path?: string, line?: number) {
@@ -2625,7 +2794,7 @@ export const actions = {
     const drafts = { ...get().drafts };
     const previous = drafts[key] ?? emptyDraft;
     const draft = update(previous);
-    const changed = draft.text !== previous.text || draft.attachments !== previous.attachments || draft.mentioned !== previous.mentioned;
+    const changed = draft.text !== previous.text || draft.attachments !== previous.attachments || draft.mentioned !== previous.mentioned || draft.quotes !== previous.quotes;
     if (changed && !isSending(get(), key)) sendAttempts.delete(key);
     if (draft.text || draft.attachments.length || draft.mentioned.length) drafts[key] = draft;
     else delete drafts[key];
@@ -2643,7 +2812,7 @@ export const actions = {
   /** Puts a sent message back in the composer, above whatever is already there. Returns false when
    * part of it has no data left to restore. */
   restoreDraft(key: string, content: ContentBlock[]): boolean {
-    const text = content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
+    const { text, quotes } = draftOfMessage(content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n"));
     const mentioned = content.flatMap((block) => (block.type === "file" ? [block.path] : []));
     const images = content.filter((block) => block.type === "image");
     const attachments = images.flatMap(({ mimeType, data }) => {
@@ -2651,7 +2820,7 @@ export const actions = {
       const blob = new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], { type: mimeType });
       return [{ id: nextAttachmentId(), mimeType, size: blob.size, blob, url: URL.createObjectURL(blob) }];
     });
-    actions.updateDraft(key, (current) => joinDrafts<DraftAttachment>({ text, mentioned, attachments }, current));
+    actions.updateDraft(key, (current) => joinDrafts<DraftAttachment>({ text, mentioned, quotes, attachments }, current));
     actions.uploadAttachments(attachments);
     return attachments.length === images.length;
   },

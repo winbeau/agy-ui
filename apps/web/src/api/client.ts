@@ -2,7 +2,7 @@ import { PROTOCOL_VERSION, type AuthApi, type Transport } from "./protocol";
 import { getSession } from "./session";
 import { hostId } from "./hosts";
 import { HostTransport } from "./HostTransport";
-import { WsTransport, fetchWorkspacePdf as fetchPdfHttp, httpAuth, wsUrl } from "./ws";
+import { WsTransport, fetchWorkspacePdf as fetchFileHttp, httpAuth, wsUrl } from "./ws";
 
 export const isMock =
   import.meta.env.VITE_MOCK === "1" || new URLSearchParams(location.search).get("mock") === "1";
@@ -80,7 +80,9 @@ const MOCK_PDF = [
   "%%EOF",
 ].join("\n");
 
-export async function fetchWorkspacePdf(cwd: string, path: string, signal?: AbortSignal): Promise<Blob> {
-  if (isMock) return new Blob([MOCK_PDF], { type: "application/pdf" });
-  return fetchPdfHttp(cwd, path, signal);
+/** The bytes of a PDF, an Office file or media in a workspace. */
+export async function fetchWorkspaceFile(cwd: string, path: string, signal?: AbortSignal): Promise<Blob> {
+  if (!isMock) return fetchFileHttp(cwd, path, signal);
+  if (/\.pdf$/i.test(path)) return new Blob([MOCK_PDF], { type: "application/pdf" });
+  throw new Error(`The sample data has no bytes for ${path}`);
 }
