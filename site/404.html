@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
+    <title>Page not found · AgyUI</title>
+    <script>
+      // GitHub Pages has no rewrites: an address inside the demo that is not a file ends up here,
+      // and the demo's own page puts it back into the address bar.
+      const demo = "%BASE%demo/";
+      if (location.pathname.startsWith(demo) && !/\.\w+$/.test(location.pathname)) {
+        const route = location.pathname.slice(demo.length) + location.search + location.hash;
+        document.documentElement.style.display = "none";
+        location.replace(`${demo}?route=${encodeURIComponent(route)}`);
+      }
+    </script>
+    <link rel="icon" type="image/svg+xml" href="%BASE%icon.svg" />
+    <link rel="stylesheet" href="%BASE%style.css" />
+    <script src="%BASE%boot.js"></script>
+  </head>
+  <body>
+    <main class="missing">
+      <img src="%BASE%icon.svg" width="72" height="72" alt="" />
+      <h1><span lang="en">There is no page here</span><span lang="zh-Hans">这里没有页面</span></h1>
+      <p><a class="button" href="%BASE%"><span lang="en">Go to AgyUI</span><span lang="zh-Hans">前往 AgyUI</span></a></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,484 @@
+/* Colours, radii and weights are the app's own, from apps/web/src/index.css. */
+@font-face {
+  font-family: "Google Sans Flex Variable";
+  font-display: swap;
+  font-weight: 1 1000;
+  src: url("fonts/google-sans-flex.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212;
+}
+
+:root {
+  color-scheme: light dark;
+  --shell: light-dark(#fafafa, #111114);
+  --paper: light-dark(#ffffff, #131317);
+  --text: light-dark(#0a0a0c, #ffffff);
+  --secondary: light-dark(#3f3f46, #bcbdc6);
+  --muted: light-dark(#71717a, #92939b);
+  --line: light-dark(rgb(10 10 12 / 8%), rgb(255 255 255 / 8%));
+  --edge: light-dark(rgb(0 0 0 / 14%), rgb(255 255 255 / 14%));
+  --fill: light-dark(rgb(10 10 12 / 3.8%), rgb(255 255 255 / 4.2%));
+  --fill-strong: light-dark(rgb(10 10 12 / 7.5%), rgb(255 255 255 / 7.5%));
+  --primary: light-dark(#2f75c3, #2f71e3);
+  --link: light-dark(#2a5d99, #7fb0ea);
+  --mono: "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+  --page: min(100vw - 3rem, 88rem);
+}
+
+:root[lang="en"] [lang="zh-Hans"]:not(button),
+:root[lang="zh-Hans"] [lang="en"]:not(button) {
+  display: none;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html {
+  background: var(--shell);
+  color: var(--text);
+  font: 350 1rem/1.6 "Google Sans Flex Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-size-adjust: 100%;
+  text-wrap: pretty;
+}
+
+:root[lang="zh-Hans"] {
+  font-weight: 400;
+}
+
+body > * {
+  width: var(--page);
+  margin-inline: auto;
+}
+
+a {
+  color: var(--link);
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-color: currentColor;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+b,
+dt,
+h2 {
+  font-weight: 550;
+}
+
+code,
+kbd {
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+
+:not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 0.3em;
+  background: var(--fill-strong);
+}
+
+.lead code {
+  padding: 0.05em 0.25em;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 0.35em;
+  border: 1px solid var(--edge);
+  border-radius: 0.35em;
+  background: var(--paper);
+  font-family: inherit;
+  text-align: center;
+}
+
+kbd + kbd {
+  margin-inline-start: 0.2em;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.5rem;
+  padding: 0 1.1rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--paper);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 450;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: color-mix(in srgb, var(--text) 5%, var(--paper));
+}
+
+.button.primary {
+  border-color: transparent;
+  background: var(--primary);
+  color: #fff;
+}
+
+.button.primary:hover {
+  background: color-mix(in srgb, var(--primary) 90%, #000);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1.25rem;
+  height: 3.5rem;
+  font-size: 0.875rem;
+}
+
+.top a {
+  color: var(--secondary);
+  text-decoration: none;
+}
+
+.top a:hover {
+  color: var(--text);
+}
+
+.languages {
+  display: flex;
+  gap: 0.125rem;
+}
+
+.languages button {
+  min-height: 2rem;
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.languages button:hover {
+  color: var(--text);
+}
+
+.languages button[aria-pressed="true"] {
+  background: var(--fill-strong);
+  color: var(--text);
+}
+
+.intro {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.25rem 1.5rem;
+  padding-block: 1rem 2.5rem;
+}
+
+.icon {
+  display: block;
+  /* The icon keeps the empty margin of the macOS grid. */
+  margin-inline-start: -0.625rem;
+}
+
+h1 {
+  font-size: 2.25rem;
+  font-weight: 450;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.lead {
+  max-width: 34em;
+  margin-top: 0.375rem;
+  color: var(--secondary);
+  font-size: 1.25rem;
+  line-height: 1.45;
+}
+
+.get {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.5rem 0.625rem;
+}
+
+.note {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.stage {
+  overflow: hidden;
+  border-radius: 0.75rem;
+  outline: 0.5px solid var(--edge);
+  background: var(--shell);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 32px rgb(0 0 0 / 7%);
+}
+
+.stage iframe {
+  display: block;
+  width: 100%;
+  height: clamp(36rem, 86vh, 56rem);
+  border: 0;
+}
+
+.stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.embedded .picture,
+.embedded .still,
+:root:not(.embedded) .live {
+  display: none;
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  padding-top: 1rem;
+}
+
+.caption p {
+  max-width: 56em;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.split {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1rem 2rem;
+  margin-top: 5rem;
+}
+
+h2 {
+  font-size: 1.25rem;
+  line-height: 1.4;
+}
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 3rem;
+}
+
+.features > div {
+  padding-block: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.features > div:nth-child(-n + 2) {
+  padding-top: 0.125rem;
+  border-top: 0;
+}
+
+dd,
+.install {
+  color: var(--secondary);
+}
+
+dd {
+  margin-top: 0.125rem;
+  font-size: 0.9375rem;
+}
+
+.install {
+  max-width: 44rem;
+}
+
+ol {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  margin-block: 1.5rem;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+li {
+  position: relative;
+  padding-inline-start: 2.5rem;
+  counter-increment: step;
+}
+
+li::before {
+  content: counter(step);
+  position: absolute;
+  inset: 0.05rem auto auto 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--fill-strong);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 450;
+  line-height: 1.5rem;
+  text-align: center;
+}
+
+.install b {
+  color: var(--text);
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: 0.75rem;
+  padding: 0.375rem 0.375rem 0.375rem 0;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--paper);
+  color: var(--text);
+}
+
+pre {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 1rem;
+  overflow-x: auto;
+}
+
+.command .button {
+  min-height: 2.25rem;
+  min-width: 4.75rem;
+}
+
+#copy.copied .idle,
+#copy:not(.copied) .done {
+  display: none;
+}
+
+.aside {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem 2rem;
+  margin-top: 5rem;
+  padding-block: 1.5rem 3rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+footer p:first-of-type,
+footer p:nth-of-type(2) {
+  max-width: 52em;
+}
+
+footer a + a {
+  margin-inline-start: 1.25rem;
+}
+
+.missing {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 1rem;
+  min-height: 100dvh;
+  text-align: center;
+}
+
+.missing h1 {
+  font-size: 1.5rem;
+}
+
+@media (max-width: 959px) {
+  .intro {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .get {
+    grid-column: 1 / -1;
+    justify-content: start;
+  }
+
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 4rem;
+  }
+}
+
+@media (max-width: 639px) {
+  :root {
+    --page: calc(100vw - 2.5rem);
+  }
+
+  .intro {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 0 2rem;
+  }
+
+  .icon {
+    width: 5.5rem;
+    height: 5.5rem;
+    margin-inline-start: -0.5rem;
+  }
+
+  .get {
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
+  }
+
+  .button {
+    min-height: 2.75rem;
+  }
+
+  .stage {
+    width: min(100%, 20rem);
+    margin-inline: auto;
+    border-radius: 1.5rem;
+  }
+
+  .caption {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .features > div:nth-child(2) {
+    padding-top: 1rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .command {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0.375rem;
+  }
+
+  .command .button {
+    min-height: 2.5rem;
+  }
+
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

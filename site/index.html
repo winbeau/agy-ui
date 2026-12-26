@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111114" media="(prefers-color-scheme: dark)" />
+    <title>AgyUI: the Antigravity app's interface for the agy command line</title>
+    <meta name="description" content="The Antigravity app's interface, for the agy command line you already use. Try the real interface in your browser on demo data." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="AgyUI" />
+    <meta property="og:description" content="The Antigravity app's interface, for the agy command line you already use." />
+    <meta property="og:url" content="https://winbeau.github.io/agy-ui/" />
+    <meta property="og:image" content="https://winbeau.github.io/agy-ui/images/en/hero.webp" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="https://winbeau.github.io/agy-ui/" />
+    <link rel="icon" type="image/svg+xml" href="icon.svg" />
+    <link rel="preload" href="fonts/google-sans-flex.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script src="boot.js"></script>
+    <script src="main.js" defer></script>
+  </head>
+  <body>
+    <header class="top">
+      <a href="https://github.com/winbeau/agy-ui">GitHub</a>
+      <div class="languages" role="group" aria-label="Language">
+        <button type="button" data-language="en" lang="en">English</button>
+        <button type="button" data-language="zh" lang="zh-Hans">简体中文</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro">
+        <img class="icon" src="icon.svg" width="112" height="112" alt="" />
+        <div class="pitch">
+          <h1>AgyUI</h1>
+          <p class="lead" lang="en">The Antigravity app's interface, for the <code>agy</code> command line you already use.</p>
+          <p class="lead" lang="zh-Hans">把 Antigravity 桌面版的界面，带给你已经在用的 <code>agy</code> 命令行。</p>
+        </div>
+        <div class="get">
+          <a class="button primary" href="https://github.com/winbeau/agy-ui/releases/latest">
+            <span lang="en">Download for macOS</span><span lang="zh-Hans">下载 macOS 版</span>
+          </a>
+          <a class="button" href="https://github.com/winbeau/agy-ui">
+            <span lang="en">Source on GitHub</span><span lang="zh-Hans">在 GitHub 上看源码</span>
+          </a>
+          <p class="note" lang="en">For Macs with Apple silicon</p>
+          <p class="note" lang="zh-Hans">适用于 Apple 芯片的 Mac</p>
+        </div>
+      </section>
+
+      <section class="demo" id="demo">
+        <div class="stage">
+          <a class="picture" data-demo href="demo/">
+            <picture lang="en">
+              <source media="(max-width: 639px)" srcset="images/en/phone.webp" width="780" height="1688" />
+              <img src="images/en/hero.webp" width="2720" height="1700" loading="lazy" alt="A conversation in AgyUI with a swarm at work" />
+            </picture>
+            <picture lang="zh-Hans">
+              <source media="(max-width: 639px)" srcset="images/zh/phone.webp" width="780" height="1688" />
+              <img src="images/zh/hero.webp" width="2720" height="1700" loading="lazy" alt="AgyUI 里一个正在运行 Swarm 的对话" />
+            </picture>
+          </a>
+        </div>
+        <div class="caption">
+          <p lang="en"><span class="live">This is the real interface, running in your browser on demo data. Click anything, send a message: nothing leaves this page.</span><span class="still">The demo is the real interface on demo data. Nothing you type in it is sent anywhere.</span></p>
+          <p lang="zh-Hans"><span class="live">这就是真实的界面，用演示数据在你的浏览器里运行。随便点，也可以发消息：内容不会离开这个页面。</span><span class="still">演示就是真实的界面，用的是演示数据。你在里面输入的内容不会发送到任何地方。</span></p>
+          <a class="button" data-demo href="demo/">
+            <span lang="en">Open the demo full screen</span><span lang="zh-Hans">全屏打开演示</span>
+          </a>
+        </div>
+      </section>
+
+      <section class="split" aria-labelledby="features">
+        <h2 id="features"><span lang="en">What it does</span><span lang="zh-Hans">功能</span></h2>
+        <dl class="features" lang="en">
+          <div><dt>Conversations</dt><dd>Every conversation <code>agy</code> keeps, grouped by project and searchable. Start one here and continue it in the terminal, or the other way round.</dd></div>
+          <div><dt>Swarms</dt><dd>Overview, Board, Members and Graph of a running swarm, updated live: who works on what, who is stuck and who needs you.</dd></div>
+          <div><dt>Side panel</dt><dd>Tabs for review of changed files, files and artifacts, a terminal, and side questions.</dd></div>
+          <div><dt>File preview</dt><dd>Markdown, Word, Excel, PowerPoint, PDF, notebooks, HTML, CSV, images, audio and video, without leaving the conversation.</dd></div>
+          <div><dt>Quotes</dt><dd>Select text in an answer, a document or the terminal and press <kbd>⌘</kbd><kbd>L</kbd> to quote it, or <kbd>⌘</kbd><kbd>E</kbd> to ask about it on the side.</dd></div>
+          <div><dt>Side questions</dt><dd><code>/btw</code> answers a quick question in its own tab. The main conversation never sees it.</dd></div>
+          <div><dt>Models and quota</dt><dd>Pick the model and its thinking level in one menu. The sidebar shows what is left of your quota.</dd></div>
+          <div><dt>Other devices</dt><dd>Pair a phone or a second computer over your own network or Tailscale.</dd></div>
+        </dl>
+        <dl class="features" lang="zh-Hans">
+          <div><dt>对话</dt><dd><code>agy</code> 保存的所有对话，按项目分组，可以搜索。在这里开始的对话可以到终端里继续，反过来也行。</dd></div>
+          <div><dt>Swarm</dt><dd>概览、消息板、成员和关系图，实时更新：谁在做什么、谁卡住了、谁在等你。</dd></div>
+          <div><dt>侧边面板</dt><dd>用标签页查看改动、文件和产物，使用终端，或者提侧边问题。</dd></div>
+          <div><dt>文件预览</dt><dd>Markdown、Word、Excel、PowerPoint、PDF、Notebook、HTML、CSV、图片、音频和视频，不用离开对话。</dd></div>
+          <div><dt>引用</dt><dd>在回答、文档或终端里选中文字，按 <kbd>⌘</kbd><kbd>L</kbd> 引用，按 <kbd>⌘</kbd><kbd>E</kbd> 在侧边提问。</dd></div>
+          <div><dt>侧边提问</dt><dd><code>/btw</code> 在单独的标签页里回答一个小问题，不会进入主对话。</dd></div>
+          <div><dt>模型和额度</dt><dd>在一个菜单里选模型和思考强度。侧边栏显示剩余额度。</dd></div>
+          <div><dt>其他设备</dt><dd>通过自己的局域网或 Tailscale 配对手机或另一台电脑。</dd></div>
+        </dl>
+      </section>
+
+      <section class="split" aria-labelledby="install">
+        <h2 id="install"><span lang="en">Install</span><span lang="zh-Hans">安装</span></h2>
+        <div class="install">
+          <p lang="en">You need a Mac with Apple silicon and the <a href="https://antigravity.google/">Antigravity CLI</a>, signed in. To check, run <code>agy</code> in a terminal once.</p>
+          <p lang="zh-Hans">需要一台 Apple 芯片的 Mac，以及已经登录的 <a href="https://antigravity.google/">Antigravity CLI</a>。在终端里运行一次 <code>agy</code> 就能确认。</p>
+          <ol>
+            <li>
+              <p lang="en">Download the dmg from the <a href="https://github.com/winbeau/agy-ui/releases/latest">latest release</a>, open it and drag <b>AgyUI</b> into <b>Applications</b>.</p>
+              <p lang="zh-Hans">从<a href="https://github.com/winbeau/agy-ui/releases/latest">最新版本</a>下载 dmg，打开后把 <b>AgyUI</b> 拖进<b>应用程序</b>。</p>
+            </li>
+            <li>
+              <p lang="en">Run this once. The app is not notarized by Apple, so macOS blocks its first launch otherwise:</p>
+              <p lang="zh-Hans">运行一次下面的命令。应用没有经过 Apple 公证，不运行的话 macOS 会拦住第一次启动：</p>
+              <div class="command">
+                <pre tabindex="0"><code id="command">xattr -dr com.apple.quarantine /Applications/AgyUI.app</code></pre>
+                <button type="button" class="button" id="copy">
+                  <span class="idle"><span lang="en">Copy</span><span lang="zh-Hans">复制</span></span>
+                  <span class="done"><span lang="en">Copied</span><span lang="zh-Hans">已复制</span></span>
+                </button>
+              </div>
+              <p class="aside" lang="en">Without the command, open AgyUI once and then allow it under <b>System Settings › Privacy &amp; Security › Open Anyway</b>.</p>
+              <p class="aside" lang="zh-Hans">也可以不用命令：先打开一次 AgyUI，再到<b>系统设置 › 隐私与安全性</b>里点<b>仍要打开</b>。</p>
+            </li>
+            <li>
+              <p lang="en">Open AgyUI. Your projects and conversations are already there.</p>
+              <p lang="zh-Hans">打开 AgyUI，你的项目和对话已经在里面了。</p>
+            </li>
+          </ol>
+          <p class="aside" lang="en">There are no builds for Intel Macs, Windows or Linux yet.</p>
+          <p class="aside" lang="zh-Hans">目前没有 Intel Mac、Windows 和 Linux 的安装包。</p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <p lang="en">AgyUI is an independent project. It is not made, endorsed or supported by Google. Antigravity and Gemini are trademarks of Google LLC.</p>
+      <p lang="zh-Hans">AgyUI 是独立项目，不是 Google 制作的，也没有得到 Google 的认可或支持。Antigravity 和 Gemini 是 Google LLC 的商标。</p>
+      <p>
+        <a href="https://github.com/winbeau/agy-ui#readme"><span lang="en">Documentation</span><span lang="zh-Hans">文档</span></a>
+        <a href="https://github.com/winbeau/agy-ui/blob/main/LICENSE"><span lang="en">MIT license</span><span lang="zh-Hans">MIT 许可证</span></a>
+      </p>
+    </footer>
+  </body>
+</html>
