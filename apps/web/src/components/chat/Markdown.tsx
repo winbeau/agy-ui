@@ -458,6 +458,8 @@ function inline(tokens: Token[] | undefined, renderMath: MathRenderFn | null, ke
         return "tokens" in token && token.tokens ? <Fragment key={key}>{inline(token.tokens, renderMath, `${key}.`, plain)}</Fragment> : <PlainText key={key} text={decode(token.text)} />;
       case "escape":
         return <Fragment key={key}>{decode(token.text)}</Fragment>;
+      case "checkbox":
+        return <input key={key} type="checkbox" checked={!!(token as Tokens.Checkbox).checked} readOnly />;
       case "strong":
         return <strong key={key}>{inline((token as Tokens.Strong).tokens, renderMath, `${key}.`, plain)}</strong>;
       case "em":
@@ -626,7 +628,6 @@ function blocks(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix = ""
         const list = token as Tokens.List;
         const items = list.items.map((item, itemIndex) => (
           <li key={itemIndex} className={item.task ? "task-list-item" : undefined}>
-            {item.task ? <input type="checkbox" checked={!!item.checked} readOnly /> : null}
             {item.loose
               ? blocks(item.tokens, renderMath, `${key}.${itemIndex}.`, streaming)
               : listItemInline(item.tokens, renderMath, `${key}.${itemIndex}.`, streaming)}
@@ -657,6 +658,7 @@ function blocks(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix = ""
 
 function listItemInline(tokens: Token[], renderMath: MathRenderFn | null, keyPrefix: string, streaming = false): ReactNode {
   return tokens.map((token, index) => {
+    if (token.type === "checkbox") return <Fragment key={index}>{inline([token], renderMath, `${keyPrefix}${index}.`)}</Fragment>;
     if (token.type === "text") {
       const text = token as Tokens.Text;
       return <Fragment key={index}>{text.tokens ? inline(text.tokens, renderMath, `${keyPrefix}${index}.`) : decode(text.text)}</Fragment>;
