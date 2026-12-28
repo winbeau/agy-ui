@@ -10,8 +10,8 @@ use std::{
 
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 use verre_agent_api::{
-    AgentError, ItemDraft, Result, SendGate, Session, SessionEvent, SideChat, SideProgress,
-    StartRequest, Transcript,
+    AgentError, CompactionLookup, Compactions, ItemDraft, Result, SendGate, Session, SessionEvent,
+    SideChat, SideProgress, StartRequest, Transcript,
 };
 use verre_proto::{rpc::*, *};
 
@@ -2553,6 +2553,12 @@ impl Thread {
                 context: self.side_context(session.as_ref()),
                 progress,
                 stop: stop.clone(),
+                compactions: self.recording_agent().map(|agent| -> CompactionLookup {
+                    Arc::new(move |id| Compactions {
+                        running_since: agent.compacting_since(id, now()),
+                        newest: agent.recorded_compaction(id).and_then(|item| item.ts),
+                    })
+                }),
             };
             if chat.is_stopped() {
                 return Err(SideChat::cancelled());
@@ -2560,12 +2566,17 @@ impl Thread {
             let thread_id = self.state.lock().unwrap().summary.id.clone();
             let report = async {
                 while shown.changed().await.is_ok() {
-                    let SideProgress { answer, step } = shown.borrow_and_update().clone();
+                    let SideProgress {
+                        answer,
+                        step,
+                        compacting_since,
+                    } = shown.borrow_and_update().clone();
                     core.publish(ServerEvent::ThreadSide {
                         thread_id: thread_id.clone(),
                         chat: id.clone(),
                         answer,
                         step,
+                        compacting_since,
                     });
                     tokio::time::sleep(SIDE_PROGRESS_INTERVAL).await;
                 }

@@ -34,11 +34,13 @@ export function SidePanel({ threadId, chat }: { threadId: string; chat: string }
   });
   const supported = useStore((s) => canAskSide(s, threadId));
   // A side question starts from what the conversation's context holds.
-  const usage = useStore((s) => s.open[threadId]?.usage);
+  const parentUsage = useStore((s) => s.open[threadId]?.usage);
   const listRef = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const answers = useMemo(() => all.filter((answer) => sideChatOf(answer) === chat), [all, chat]);
   const questions = useMemo(() => asked.filter((entry) => entry.chat === chat), [asked, chat]);
+  const compactingSince = questions.find((entry) => entry.error === null)?.progress?.compactingSince;
+  const usage = useMemo(() => (parentUsage && compactingSince ? { ...parentUsage, compactingSince } : parentUsage), [parentUsage, compactingSince]);
   const pending = questions.some((entry) => entry.error === null);
   const empty = answers.length + questions.length === 0;
 
@@ -151,8 +153,8 @@ function LiveStep({ entry }: { entry: SideQuestion }) {
   const t = useT();
   const now = useNow(1000);
   const { progress } = entry;
-  if (progress?.answer && !progress.step) return null;
-  const label = !progress ? t("step.working") : progress.step ? liveStepText(progress.step, t) : t("item.thinking");
+  if (progress?.answer && !progress.step && !progress.compactingSince) return null;
+  const label = progress?.compactingSince ? t("compaction.running") : !progress ? t("step.working") : progress.step ? liveStepText(progress.step, t) : t("item.thinking");
   return (
     <div className="flex min-w-0 gap-2 text-sm">
       <span role="status" className="live-tool-shine min-w-0 truncate">

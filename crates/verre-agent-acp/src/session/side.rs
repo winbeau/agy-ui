@@ -7,7 +7,8 @@ use std::{sync::Arc, time::Duration};
 use serde_json::json;
 use tokio::{sync::mpsc, time::Instant};
 use verre_agent_api::{
-    AgentError, Result, SessionEvent, SideChat, SideProgress, SIDE_QUESTION_MARK,
+    AgentError, CompactionLookup, Compactions, Result, SessionEvent, SideChat, SideProgress,
+    SIDE_QUESTION_MARK,
 };
 use verre_proto::{rpc::ErrorCode, ItemKind, RequestResolution, SideAnswer, ToolCall, ToolStatus};
 
@@ -19,8 +20,13 @@ use crate::{
 
 /// How long a branch may answer follow-ups. It shows the conversation as it was when it was made.
 const BRANCH_LIFE: Duration = Duration::from_secs(10 * 60);
-/// How long the agent may stay silent while it answers.
-const QUIET_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// How long the agent may go without a word of its answer, whatever else it does.
+const WORDLESS_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// How often to look whether the branch compacts its context. The agent needs a few seconds for its
+/// next step after a compaction, and must not get to take it.
+const LOOK_INTERVAL: Duration = Duration::from_secs(1);
+/// How long the agent may take to stop.
+const STOP_LIMIT: Duration = Duration::from_secs(20);
 
 pub(super) struct Branch {
     session: Arc<AcpSession>,
@@ -59,7 +65,20 @@ impl AcpSession {
                 side_question_prompt(question, earlier),
             ),
         };
-        let answer = branch.ask(&prompt, chat).await;
+        let mut answer = branch.ask(&prompt, chat).await;
+        if matches!(answer, Ok(None)) {
+            // The question is the newest message again, and there is plenty of room now.
+            let prompt = side_question_prompt(question, earlier);
+            answer = branch.ask(&prompt, chat).await;
+        }
+        let answer = answer.and_then(|answer| {
+            answer.ok_or_else(|| {
+                AgentError::new(
+                    ErrorCode::Internal,
+                    "The agent lost the side question while it compacted the context",
+                )
+            })
+        });
         let unwanted = match chat.filter(|_| answer.is_ok()) {
             Some(chat) => self.keep_branch(chat, branch),
             None => Some(branch),
@@ -211,15 +230,23 @@ impl Branch {
         self.made.elapsed() < BRANCH_LIFE
     }
 
-    async fn ask(&mut self, prompt: &str, chat: Option<&SideChat>) -> Result<String> {
+    /// The answer, or nothing when the agent compacted the context first. It takes the question for
+    /// a part of the work it sums up then, forgets that it may only read, and goes on with the work
+    /// of the main conversation instead of answering. So it is stopped before it does.
+    async fn ask(&mut self, prompt: &str, chat: Option<&SideChat>) -> Result<Option<String>> {
         while self.events.try_recv().is_ok() {}
         let session = Arc::clone(&self.session);
+        let compactions = chat.and_then(|chat| chat.compactions.clone());
+        let asked_at = unix_ms();
         let mut answer = Answer::default();
+        let mut worded_at = Instant::now();
+        let mut look_at = worded_at + LOOK_INTERVAL;
         let report = |answer: &Answer| {
             if let Some(chat) = chat {
                 chat.progress.send_replace(SideProgress {
                     answer: answer.text(),
                     step: answer.step.clone(),
+                    compacting_since: answer.compacting_since,
                 });
             }
         };
@@ -243,27 +270,56 @@ impl Branch {
             tokio::select! {
                 biased;
                 Some(event) = self.events.recv() => {
+                    let words = answer.length();
                     if answer.take(event, &session) {
                         report(&answer);
+                    }
+                    if answer.length() != words {
+                        worded_at = Instant::now();
                     }
                 }
                 reply = &mut reply => {
                     reply.map_err(agent_error)?;
                     break None;
                 }
-                () = &mut stopped => break Some(SideChat::cancelled()),
-                () = tokio::time::sleep(QUIET_LIMIT) => break Some(AgentError::new(
-                    ErrorCode::Internal,
-                    "The agent stopped responding to the side question",
-                )),
+                () = &mut stopped => break Some(Err(SideChat::cancelled())),
+                () = tokio::time::sleep_until(worded_at + WORDLESS_LIMIT) => {
+                    break Some(Err(AgentError::new(
+                        ErrorCode::Internal,
+                        "The agent did not answer the side question in time",
+                    )));
+                }
+                () = tokio::time::sleep_until(look_at), if compactions.is_some() => {
+                    let found = look_up(compactions.clone(), &session.id).await;
+                    if found.newest.is_some_and(|began| began >= asked_at) {
+                        break Some(Ok(None));
+                    }
+                    if answer.compacting_since != found.running_since {
+                        answer.compacting_since = found.running_since;
+                        report(&answer);
+                    }
+                    look_at = Instant::now() + LOOK_INTERVAL;
+                }
             }
         };
-        if let Some(error) = interrupted {
+        if let Some(outcome) = interrupted {
             let _ = session
                 .connection
                 .notify("session/cancel", json!({ "sessionId": session.id }))
                 .await;
-            return Err(error);
+            if outcome.is_ok() {
+                // The next prompt has to wait for the end of this one.
+                let ended = tokio::time::timeout(STOP_LIMIT, &mut reply).await;
+                if ended.is_err() {
+                    return Err(AgentError::new(
+                        ErrorCode::Internal,
+                        "The agent did not stop after it compacted the context",
+                    ));
+                }
+                session.state.lock().unwrap().end_message();
+                report(&Answer::default());
+            }
+            return outcome;
         }
         // Otherwise the end of this answer would be reported during the next one.
         session.state.lock().unwrap().end_message();
@@ -277,14 +333,28 @@ impl Branch {
                 "Antigravity gave no text answer to the side question",
             ));
         }
-        Ok(text)
+        Ok(Some(text))
     }
+}
+
+async fn look_up(lookup: Option<CompactionLookup>, id: &str) -> Compactions {
+    let id = id.to_owned();
+    let look = tokio::task::spawn_blocking(move || lookup.map(|look| look(&id)));
+    look.await.ok().flatten().unwrap_or_default()
+}
+
+fn unix_ms() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |since| {
+        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+    })
 }
 
 #[derive(Default)]
 struct Answer {
     messages: Vec<(String, String)>,
     step: Option<ToolCall>,
+    compacting_since: Option<i64>,
 }
 
 impl Answer {
@@ -340,6 +410,10 @@ impl Answer {
             }
             _ => false,
         }
+    }
+
+    fn length(&self) -> usize {
+        self.messages.iter().map(|(_, text)| text.len()).sum()
     }
 
     fn text(&self) -> String {

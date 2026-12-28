@@ -98,6 +98,16 @@ it("shows a stopped question as stopped", async () => {
   expect(list()[0]).toMatchObject({ id: "a", running: false });
 });
 
+it("shows since when the context is compacted before the answer", () => {
+  request.mockReturnValue(new Promise(() => undefined));
+  actions.askSide("thread", "a", "Why?");
+  const since = () => useStore.getState().sideQuestions.thread![0]!.progress?.compactingSince;
+  deliver({ event: "thread.side", data: { threadId: "thread", chat: "a", answer: "", step: null, compactingSince: 5 } });
+  expect(since()).toBe(5);
+  deliver({ event: "thread.side", data: { threadId: "thread", chat: "a", answer: "", step: null } });
+  expect(since()).toBeUndefined();
+});
+
 it("shows an answer while it grows, and then the kept one in its place", () => {
   request.mockReturnValue(new Promise(() => undefined));
   actions.askSide("thread", "a", "Why?");

@@ -596,7 +596,7 @@ impl Session for FakeSession {
     ) -> Result<String> {
         chat.progress.send_replace(SideProgress {
             answer: format!("Thinking about {question}"),
-            step: None,
+            ..SideProgress::default()
         });
         if question == "Wait?" {
             chat.stopped().await;

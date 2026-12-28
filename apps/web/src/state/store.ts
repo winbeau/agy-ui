@@ -201,7 +201,7 @@ export interface ThreadFind {
 export interface SideQuestion extends PendingSideQuestion {
   id: number;
   /** The answer so far and the tool call under way; null until the agent has the question. */
-  progress: { answer: string; step: ToolCall | null } | null;
+  progress: { answer: string; step: ToolCall | null; compactingSince?: number } | null;
 }
 
 export interface LightboxImage {
@@ -756,9 +756,9 @@ function handleEvent(event: ServerEvent) {
       break;
     }
     case "thread.side": {
-      const { threadId, chat, answer, step } = event.data;
+      const { threadId, chat, answer, step, compactingSince } = event.data;
       patchSideQuestions(threadId, (entries) =>
-        entries.map((entry) => (entry.chat === chat && entry.error === null ? { ...entry, progress: { answer, step } } : entry)),
+        entries.map((entry) => (entry.chat === chat && entry.error === null ? { ...entry, progress: { answer, step, compactingSince } } : entry)),
       );
       break;
     }

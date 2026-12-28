@@ -21,7 +21,7 @@ use verre_proto::{
 
 pub use async_trait::async_trait;
 pub use own_sessions::{Opening, OwnSessions, SIDE_QUESTION_MARK};
-pub use side_chat::{SideChat, SideProgress};
+pub use side_chat::{CompactionLookup, Compactions, SideChat, SideProgress};
 pub use wirelog::WireLog;
 
 pub mod detection;

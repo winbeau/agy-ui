@@ -16,7 +16,12 @@ answer: string,
 /**
  * The tool call under way, without its input, output and content.
  */
-step: ToolCall | null, } } | { "event": "thread.completed", "data": { thread: ThreadSummary, } } | { "event": "threads.upserted", "data": { threads: Array<ThreadSummary>, } } | { "event": "threads.removed", "data": { threadIds: Array<string>, } } | { "event": "agents.updated", "data": { agents: Array<AgentInfo>, } } | { "event": "agents.changed", "data": { agent: AgentInfo, } } | { "event": "agents.optionsChanged", "data": { agentId: string, } } | { "event": "projects.updated", "data": { projects: Array<Project>, } } | { "event": "index.progress", "data": { agentId: string, scanned: number, total: number, done: boolean, } } | { "event": "remote.updated", "data": { status: RemoteStatus, } } | { "event": "storage.updated", "data": { status: StorageStatus, } } | { "event": "app.navigate", "data": { threadId: string, 
+step: ToolCall | null, 
+/**
+ * Since when the agent has been compacting what it knows of the conversation, while it
+ * does.
+ */
+compactingSince?: number, } } | { "event": "thread.completed", "data": { thread: ThreadSummary, } } | { "event": "threads.upserted", "data": { threads: Array<ThreadSummary>, } } | { "event": "threads.removed", "data": { threadIds: Array<string>, } } | { "event": "agents.updated", "data": { agents: Array<AgentInfo>, } } | { "event": "agents.changed", "data": { agent: AgentInfo, } } | { "event": "agents.optionsChanged", "data": { agentId: string, } } | { "event": "projects.updated", "data": { projects: Array<Project>, } } | { "event": "index.progress", "data": { agentId: string, scanned: number, total: number, done: boolean, } } | { "event": "remote.updated", "data": { status: RemoteStatus, } } | { "event": "storage.updated", "data": { status: StorageStatus, } } | { "event": "app.navigate", "data": { threadId: string, 
 /**
  * The saved host the thread lives on; missing for a thread of this machine.
  */

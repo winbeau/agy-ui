@@ -98,6 +98,11 @@ pub enum ServerEvent {
         answer: String,
         /// The tool call under way, without its input, output and content.
         step: Option<ToolCall>,
+        /// Since when the agent has been compacting what it knows of the conversation, while it
+        /// does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number")]
+        compacting_since: Option<i64>,
     },
     #[serde(rename = "thread.completed")]
     ThreadCompleted { thread: ThreadSummary },

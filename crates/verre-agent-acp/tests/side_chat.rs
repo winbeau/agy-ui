@@ -6,7 +6,7 @@ use std::{
     env, fs,
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -14,7 +14,8 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
 use verre_agent_acp::{AcpAgent, DeleteCommand, SpawnSpec};
 use verre_agent_api::{
-    Agent, Result, Session, SessionEvent, SideChat, SideProgress, StartRequest, SIDE_QUESTION_MARK,
+    Agent, Compactions, Result, Session, SessionEvent, SideChat, SideProgress, StartRequest,
+    SIDE_QUESTION_MARK,
 };
 use verre_proto::{rpc::ErrorCode, ContentBlock, SideAnswer, ToolStatus};
 
@@ -87,6 +88,7 @@ fn chunk(session: &str, kind: &str, message: &str, text: &str) {
 fn fake() {
     let mut forks = 0;
     let mut prompts = 0;
+    let mut at_work = None;
     for line in io::stdin().lock().lines() {
         let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
         let id = message["id"].clone();
@@ -117,6 +119,9 @@ fn fake() {
             }
             "session/close" | "session/cancel" => {
                 record(format!("{method} {session}"));
+                if let Some(id) = at_work.take() {
+                    output(json!({"id":id,"result":{"stopReason":"cancelled"}}));
+                }
                 if id.is_null() {
                     continue;
                 }
@@ -139,6 +144,12 @@ fn fake() {
                     match question {
                         "Slow?" => {
                             chunk(session, "agent_message_chunk", &first, "It ");
+                            continue;
+                        }
+                        // Goes on with the work of the main conversation, as after a compaction.
+                        "Full?" if instructed && at_work.is_none() && prompts < 3 => {
+                            chunk(session, "agent_message_chunk", &first, "Next step.");
+                            at_work = Some(id);
                             continue;
                         }
                         "Crash?" => std::process::exit(71),
@@ -209,6 +220,7 @@ fn chat(id: &str, context: &str) -> Asked {
             context: context.into(),
             progress,
             stop: stopped,
+            compactions: None,
         },
         progress: seen,
         stop,
@@ -288,6 +300,11 @@ impl Bench {
     }
 }
 
+fn unix_ms() -> i64 {
+    let since = std::time::UNIX_EPOCH.elapsed().unwrap();
+    since.as_millis().try_into().unwrap()
+}
+
 fn stored(root: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(root)
         .unwrap()
@@ -306,6 +323,7 @@ async fn suites() {
     stopping_ends_the_question_and_its_branch().await;
     a_refused_permission_and_an_error_keep_nothing().await;
     a_branch_expires().await;
+    a_question_lost_to_a_compaction_is_asked_again().await;
     an_agent_that_exits_leaves_nothing().await;
     leaving_the_conversation_takes_its_branches().await;
 }
@@ -397,6 +415,55 @@ async fn a_branch_that_fell_behind_is_replaced() {
     let log = bench.log();
     assert!(log.contains(&"ask fork-2 How? instructed=true earlier=1".to_owned()));
     assert!(log.contains(&"session/close fork-1".to_owned()));
+    bench.end().await;
+}
+
+async fn a_question_lost_to_a_compaction_is_asked_again() {
+    let bench = Bench::new().await;
+    let mut asked = chat("a", "1");
+    // One from before the question, then one that runs for two looks, then its record.
+    let looks = Arc::new(Mutex::new(0));
+    let began = unix_ms();
+    let seen = looks.clone();
+    asked.chat.compactions = Some(Arc::new(move |id: &str| {
+        assert_eq!(id, "fork-1");
+        let mut looks = seen.lock().unwrap();
+        *looks += 1;
+        match *looks {
+            1 | 2 => Compactions {
+                running_since: Some(began),
+                newest: Some(began - 60_000),
+            },
+            3 => Compactions {
+                running_since: None,
+                newest: Some(unix_ms()),
+            },
+            _ => Compactions::default(),
+        }
+    }));
+    let shown = async {
+        let shown = asked
+            .progress
+            .wait_for(|shown| shown.compacting_since.is_some())
+            .await
+            .unwrap();
+        assert_eq!(shown.compacting_since, Some(began));
+    };
+    let answering = bench.session.side_chat(&asked.chat, "Full?", &[]);
+    let (answer, ()) = tokio::join!(answering, shown);
+    assert_eq!(answer.unwrap(), "Because so.\n\nFull?");
+    assert_eq!(
+        bench.log(),
+        [
+            "fork parent -> fork-1",
+            "ask fork-1 Full? instructed=true earlier=0",
+            "session/cancel fork-1",
+            "ask fork-1 Full? instructed=true earlier=0",
+        ]
+    );
+    assert_eq!(asked.progress.borrow().compacting_since, None);
+    bench.session.end_side_chat("a").await;
+    bench.until_stored(&["parent"]).await;
     bench.end().await;
 }
 
