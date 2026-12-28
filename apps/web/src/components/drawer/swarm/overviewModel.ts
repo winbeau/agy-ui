@@ -12,6 +12,7 @@ export interface SwarmTask {
   state: TaskState;
   issue: Issue | null;
   issueText: string | null;
+  compacting: boolean;
   /** What the member does now, or what it last posted. */
   note: string | null;
 }
@@ -129,6 +130,7 @@ export function swarmOverview(board: Pick<SwarmSnapshot, "goal" | "groups" | "ra
       state,
       issue: member.killed ? null : issueOf(member),
       issueText: member.activity?.issueText ?? null,
+      compacting: state === "active" && !!member.activity?.compacting,
       note: (state === "active" ? member.activity?.text : null) || post,
     };
   });

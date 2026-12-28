@@ -87,7 +87,7 @@ export function resolveMessageEditActions({
       continue;
     }
 
-    if (item.type === "notice") continue;
+    if (item.type === "notice" || item.type === "compaction") continue;
 
     seenConversation = true;
     inTurn = true;

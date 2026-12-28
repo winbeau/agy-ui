@@ -324,6 +324,7 @@ impl Core {
     pub(crate) async fn history_worker(self: Arc<Self>) {
         let mut workers = JoinSet::new();
         workers.spawn(self.clone().live_index_worker());
+        workers.spawn(self.clone().compaction_worker());
         let mut changed = self.registry_changed.subscribe();
         loop {
             let registry = self.registry();
@@ -1294,6 +1295,18 @@ impl Core {
                 .and_then(std::convert::identity)
         } else {
             read.await
+        }
+    }
+
+    /// Agents say nothing while they compact the context of a conversation.
+    async fn compaction_worker(self: Arc<Self>) {
+        let mut interval = time::interval(Duration::from_millis(1500));
+        interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            for actor in self.sessions.snapshot() {
+                actor.check_compaction().await;
+            }
         }
     }
 

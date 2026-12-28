@@ -60,7 +60,7 @@ it("tells a parked member from a working one that shares its phase", () => {
   expect(memberState(member({}))).toBe("working");
   expect(memberState(member({ wakeMode: "mentions" }))).toBe("waiting");
   expect(memberState(member({ wakeMode: "anything" }))).toBe("waiting");
-  const activity = { running: false, text: null, issue: null, issueText: null, steps: 4, updatedAt: 0 };
+  const activity = { running: false, text: null, issue: null, issueText: null, compacting: false, steps: 4, updatedAt: 0 };
   expect(memberState(member({ activity }))).toBe("waiting");
   expect(memberState(member({ wakeMode: "mentions", activity: { ...activity, running: true } }))).toBe("working");
   expect(memberState(member({ phase: "STOPPED" }))).toBe("stopped");

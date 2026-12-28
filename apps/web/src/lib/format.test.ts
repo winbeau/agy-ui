@@ -8,7 +8,8 @@ describe("contextLevel", () => {
     expect(contextLevel({ ...usage, contextUsed: 300, contextWindow: 200 })?.percent).toBe(100);
     expect(contextLevel({ ...usage, contextPercent: 0 })).toEqual({ percent: 0 });
     expect(contextLevel({ ...usage, contextPercent: 42 })).toEqual({ percent: 42 });
-    expect(contextLevel({ ...usage, contextWindow: 200 })).toBeNull();
+    expect(contextLevel({ ...usage, contextWindow: 200 })).toEqual({ percent: null });
+    expect(contextLevel(usage)).toBeNull();
     expect(contextLevel(null)).toBeNull();
   });
 });

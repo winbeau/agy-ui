@@ -20,6 +20,8 @@ use crate::{
     service::CachedOptions, Core,
 };
 
+/// How far the times an agent records and those at which its events arrive can lie apart.
+const COMPACTION_SLACK_MS: i64 = 2000;
 const DORMANT_THREADS: usize = 64;
 const RETAINED_EVENTS: usize = 256;
 const RETAINED_SENDS: usize = 256;
@@ -148,6 +150,8 @@ struct Timeline {
     side_answers: Vec<SideAnswer>,
     /// A live session added items since the timeline was last built from stored history.
     session_items: bool,
+    /// When the agent last said or did something here, in Unix milliseconds.
+    active_at: i64,
     /// Running tool calls that were sent as updates, by item ID.
     tool_updates: HashMap<String, ToolUpdates>,
 }
@@ -1208,6 +1212,7 @@ impl Thread {
                 let Some(thread) = thread.upgrade() else {
                     return;
                 };
+                thread.settle_compaction(generation, &event).await;
                 if event == SessionEvent::AuthRequired {
                     let id = {
                         let state = thread.state.lock().unwrap();
@@ -1248,6 +1253,113 @@ impl Thread {
                 }
             }
         });
+    }
+
+    /// Looks whether the agent is compacting the context, which it does not say itself.
+    pub(crate) async fn check_compaction(&self) {
+        /// Longer than any compaction takes.
+        const RECENT_MS: i64 = 5 * 60 * 1000;
+        let (native_id, before, live) = {
+            let state = self.state.lock().unwrap();
+            let live = state.session.is_some();
+            let before = state.usage.compacting_since;
+            let may = if live {
+                state.status == ThreadStatus::Running
+            } else {
+                now() - state.summary.updated_at < RECENT_MS
+            };
+            if !may && before.is_none() {
+                return;
+            }
+            (state.summary.native_id.clone(), before, live)
+        };
+        let Some(agent) = self.recording_agent() else {
+            return;
+        };
+        let look = tokio::task::spawn_blocking(move || agent.compacting_since(&native_id, now()));
+        let Ok(since) = look.await else {
+            return;
+        };
+        if let (true, Some(before), None) = (live, before, since) {
+            // Its record is there before the agent goes on.
+            let generation = self.state.lock().unwrap().generation;
+            self.add_recorded_compaction(generation, before).await;
+        }
+        let Some(core) = self.core.upgrade() else {
+            return;
+        };
+        self.state.lock().unwrap().set_compacting(&core, since);
+    }
+
+    /// What the agent does next ends a compaction, so its record comes first.
+    async fn settle_compaction(&self, generation: u64, event: &SessionEvent) {
+        /// The record is written right after the event that follows the compaction.
+        const RECORDED_WITHIN: Duration = Duration::from_millis(300);
+        /// No compaction is over sooner, so one that nobody noticed may lie behind such a silence.
+        const SILENCE_MS: i64 = 8000;
+        let ends = match event {
+            // The user can write while the agent compacts.
+            SessionEvent::Item(draft) => !matches!(draft.kind, ItemKind::UserMessage { .. }),
+            SessionEvent::TextDelta { .. }
+            | SessionEvent::Usage(_)
+            | SessionEvent::Closed { .. } => true,
+            _ => false,
+        };
+        if !ends {
+            return;
+        }
+        let (shown, active_at) = {
+            let mut state = self.state.lock().unwrap();
+            let active_at = std::mem::replace(&mut state.active_at, now());
+            (state.usage.compacting_since, active_at)
+        };
+        let silent = active_at > 0 && now() - active_at >= SILENCE_MS;
+        let Some(since) = shown.or(silent.then_some(active_at)) else {
+            return;
+        };
+        let until = tokio::time::Instant::now() + RECORDED_WITHIN;
+        while !self.add_recorded_compaction(generation, since).await
+            && shown.is_some()
+            && tokio::time::Instant::now() < until
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if let Some(core) = self.core.upgrade() {
+            self.state.lock().unwrap().set_compacting(&core, None);
+        }
+    }
+
+    /// Adds the compaction that began at `since`, once the agent has recorded it.
+    async fn add_recorded_compaction(&self, generation: u64, since: i64) -> bool {
+        let Some(agent) = self.recording_agent() else {
+            return false;
+        };
+        let native_id = self.state.lock().unwrap().summary.native_id.clone();
+        let look = tokio::task::spawn_blocking(move || agent.recorded_compaction(&native_id));
+        let Ok(Some(mut recorded)) = look.await else {
+            return false;
+        };
+        if recorded
+            .ts
+            .is_none_or(|ts| ts < since - COMPACTION_SLACK_MS)
+        {
+            return false;
+        }
+        recorded.turn_id = {
+            let state = self.state.lock().unwrap();
+            state.items.last().and_then(|item| item.turn_id.clone())
+        };
+        self.handle(generation, SessionEvent::Item(recorded));
+        let mut state = self.state.lock().unwrap();
+        let newest = state.items.len().saturating_sub(1);
+        state.forget_compacted(newest);
+        true
+    }
+
+    fn recording_agent(&self) -> Option<Arc<dyn verre_agent_api::Agent>> {
+        let agent_id = self.state.lock().unwrap().summary.agent_id.clone();
+        let agent = self.core.upgrade()?.registry().get(&agent_id).ok()?;
+        agent.records_steps().then_some(agent)
     }
 
     /// Live events may leave out the result of a call and the title the agent gives it. The
@@ -1408,6 +1520,8 @@ impl Thread {
                     );
                 }
                 state.report_usage(usage);
+                let newest = state.items.len().saturating_sub(1);
+                state.forget_compacted(newest);
                 None
             }
             SessionEvent::AuthRequired => None,
@@ -2803,6 +2917,26 @@ impl Timeline {
         }) && self.confirmed_turn_ends.insert(id)
     }
 
+    /// Until the agent goes on after a compaction, what it says about its context is how much the
+    /// compaction had to read.
+    fn forget_compacted(&mut self, newest: usize) {
+        let compacted = self.items.get(newest).map(|item| &item.kind);
+        if let (Some(ItemKind::Compaction { .. }), Some(turn)) =
+            (compacted, &mut self.usage.last_turn)
+        {
+            turn.context_used = None;
+        }
+    }
+
+    fn set_compacting(&mut self, core: &Core, since: Option<i64>) {
+        let since = since.filter(|since| self.active_at < since + COMPACTION_SLACK_MS);
+        if self.usage.compacting_since != since {
+            self.usage.compacting_since = since;
+            let usage = self.usage.clone();
+            self.emit(core, ThreadEvent::Usage { usage });
+        }
+    }
+
     fn tool_status(&self, call_id: &str) -> Option<ToolStatus> {
         self.items.iter().rev().find_map(|item| match &item.kind {
             ItemKind::ToolCall(tool) if tool.call_id == call_id => Some(tool.status),
@@ -2938,6 +3072,7 @@ impl Timeline {
             side_stops: HashMap::new(),
             side_answers: Vec::new(),
             session_items: false,
+            active_at: 0,
             tool_updates: HashMap::new(),
         }
     }
@@ -3455,6 +3590,7 @@ impl Timeline {
                 if let Some(usage) = usage {
                     self.usage.last_turn = Some(usage.clone());
                 }
+                self.forget_compacted(index.saturating_sub(1));
             }
         }
         if let ItemKind::Request(request) = &item.kind {
@@ -4071,6 +4207,12 @@ fn estimated_item_bytes(item: &Item, cap: usize) -> usize {
                     .saturating_add(request.title.len())
                     .saturating_add(request.detail.as_deref().map_or(0, str::len))
                     .saturating_add(256),
+            );
+        }
+        ItemKind::Compaction { summary, .. } => {
+            add(
+                &mut total,
+                summary.as_ref().map_or(48, |text| text.len() + 48),
             );
         }
         ItemKind::Notice { text, detail, .. } => {
@@ -5723,6 +5865,8 @@ mod tests {
     struct Resumer {
         native_id: String,
         asked: Arc<Mutex<Vec<(String, String)>>>,
+        compacting: Arc<Mutex<Option<i64>>>,
+        compaction: Arc<Mutex<Option<ItemDraft>>>,
     }
 
     #[verre_agent_api::async_trait]
@@ -5792,10 +5936,174 @@ mod tests {
         ) -> Result<Arc<dyn Session>> {
             Ok(Arc::new(Self {
                 native_id: native_id.into(),
-                asked: self.asked.clone(),
+                ..self.clone()
             }))
         }
+        fn records_steps(&self) -> bool {
+            true
+        }
+        fn compacting_since(&self, _: &str, _: i64) -> Option<i64> {
+            *self.compacting.lock().unwrap()
+        }
+        fn recorded_compaction(&self, _: &str) -> Option<ItemDraft> {
+            self.compaction.lock().unwrap().clone()
+        }
         async fn shutdown(&self) {}
+    }
+
+    #[tokio::test]
+    async fn a_compaction_shows_although_the_agent_says_nothing_about_it() {
+        let root = tempfile::tempdir().unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
+        let agent = Resumer::default();
+        let registry = crate::registry::Registry::new([
+            Arc::new(agent.clone()) as Arc<dyn verre_agent_api::Agent>
+        ])
+        .unwrap();
+        let core = Core::new(home, registry);
+        let (thread, generation) = attached(&core);
+        let (events, received) = mpsc::unbounded_channel();
+        thread.listen(generation, received);
+        let send = |event| {
+            events.send(event).unwrap();
+            tokio::time::sleep(Duration::from_millis(100))
+        };
+        let message = |id: &str, kind| {
+            SessionEvent::Item(ItemDraft {
+                id: id.into(),
+                ts: None,
+                turn_id: None,
+                kind,
+            })
+        };
+        let text = |id: &str| {
+            message(
+                id,
+                ItemKind::AgentMessage {
+                    text: "On it".into(),
+                    streaming: false,
+                },
+            )
+        };
+        let shown = || thread.state.lock().unwrap().usage.compacting_since;
+        let ids = || {
+            let state = thread.state.lock().unwrap();
+            let ids = state.items.iter().map(|item| item.id.clone());
+            ids.collect::<Vec<_>>()
+        };
+
+        let began = now() - 20_000;
+        *agent.compacting.lock().unwrap() = Some(began);
+        thread.check_compaction().await;
+        assert_eq!(shown(), None, "nothing runs");
+        send(SessionEvent::Status(ThreadStatus::Running)).await;
+        thread.check_compaction().await;
+        assert_eq!(shown(), Some(began));
+        let content = vec![ContentBlock::Text { text: "Hi".into() }];
+        send(message("hi", ItemKind::UserMessage { content })).await;
+        assert_eq!(shown(), Some(began), "the user can write meanwhile");
+
+        // The record is written a moment after the event that ends the compaction. That event
+        // still tells how much the compaction had to read.
+        let context = |used| {
+            Some(TokenUsage {
+                context_used: used,
+                context_window: Some(1_000),
+                ..TokenUsage::default()
+            })
+        };
+        let report = |used| {
+            SessionEvent::Usage(ThreadUsage {
+                last_turn: context(Some(used)),
+                ..ThreadUsage::default()
+            })
+        };
+        thread.state.lock().unwrap().usage.last_turn = context(Some(500));
+        events.send(report(510)).unwrap();
+        events
+            .send(message(
+                "end",
+                ItemKind::TurnEnd {
+                    stop_reason: StopReason::EndTurn,
+                    duration_ms: None,
+                    usage: context(Some(510)),
+                    run: Default::default(),
+                },
+            ))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(ids(), ["hi"]);
+        *agent.compacting.lock().unwrap() = None;
+        *agent.compaction.lock().unwrap() = Some(ItemDraft {
+            id: "step-7".into(),
+            ts: Some(began),
+            turn_id: None,
+            kind: ItemKind::Compaction {
+                status: ToolStatus::Completed,
+                summary: Some("So far".into()),
+            },
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(ids(), ["hi", "step-7", "end"]);
+        assert_eq!(shown(), None);
+        let known = || thread.state.lock().unwrap().usage.last_turn.clone();
+        assert_eq!(known(), context(None));
+        send(SessionEvent::Status(ThreadStatus::Running)).await;
+        send(text("next")).await;
+        send(report(40)).await;
+        assert_eq!(known(), context(Some(40)));
+
+        // It was only a slow answer: nothing is added, and the same silence does not count again.
+        let silent = now() - 1_000;
+        thread.state.lock().unwrap().active_at = 0;
+        *agent.compacting.lock().unwrap() = Some(silent + 10_000);
+        thread.check_compaction().await;
+        assert_eq!(shown(), Some(silent + 10_000));
+        *agent.compacting.lock().unwrap() = Some(silent - 10_000);
+        send(text("slow")).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(ids(), ["hi", "step-7", "end", "next", "slow"]);
+        thread.check_compaction().await;
+        assert_eq!(shown(), None);
+
+        // One that nobody noticed is there before what comes after it.
+        thread.state.lock().unwrap().active_at = now() - 30_000;
+        if let Some(record) = &mut *agent.compaction.lock().unwrap() {
+            record.id = "step-20".into();
+            record.ts = Some(now() - 29_000);
+        }
+        send(text("later")).await;
+        assert_eq!(ids()[5..], ["step-20", "later"]);
+    }
+
+    #[tokio::test]
+    async fn a_conversation_that_runs_elsewhere_shows_its_compaction_too() {
+        let root = tempfile::tempdir().unwrap();
+        let home =
+            crate::home::Home::open(root.path().join(".agy-ui"), root.path().into()).unwrap();
+        let agent = Resumer::default();
+        let registry = crate::registry::Registry::new([
+            Arc::new(agent.clone()) as Arc<dyn verre_agent_api::Agent>
+        ])
+        .unwrap();
+        let core = Core::new(home, registry);
+        let mut state = Timeline::new(new_summary("antigravity", "c1", "c1".into(), None));
+        state.summary.updated_at = now() - 30_000;
+        let thread = Arc::new(Thread::new(&core, state));
+        let shown = || thread.state.lock().unwrap().usage.compacting_since;
+        let began = now() - 20_000;
+        *agent.compacting.lock().unwrap() = Some(began);
+        thread.check_compaction().await;
+        assert_eq!(shown(), Some(began));
+        *agent.compacting.lock().unwrap() = None;
+        thread.check_compaction().await;
+        assert_eq!(shown(), None);
+        // One that has rested for long is not looked up.
+        thread.state.lock().unwrap().summary.updated_at = now() - 3_600_000;
+        *agent.compacting.lock().unwrap() = Some(began);
+        thread.check_compaction().await;
+        assert_eq!(shown(), None);
     }
 
     #[tokio::test]

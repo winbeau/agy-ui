@@ -100,7 +100,8 @@ function MemberRow({ member, task, live, needsYou, current, onOpen }: RowProps &
         : { text: coordinator ? t("swarm.coordinator") : task, className: "text-muted-foreground" };
   /** A member at work or in trouble shows its task on a line of its own, below its state. */
   const taskLine = !coordinator && (issue || working) ? task : null;
-  const line = issue ? (member.activity?.issueText ?? t(ISSUE_TEXT[issue].line)) : (working && member.activity?.text) || post;
+  const doing = working ? (member.activity?.compacting ? t("compaction.running") : member.activity?.text) : null;
+  const line = issue ? (member.activity?.issueText ?? t(ISSUE_TEXT[issue].line)) : doing || post;
 
   const className = "-mx-2.5 mt-0.5 grid w-[calc(100%+1.25rem)] grid-cols-[3.125rem_minmax(0,1fr)] gap-x-3 rounded-[10px] p-2.5 text-start";
   const content = (
@@ -116,7 +117,7 @@ function MemberRow({ member, task, live, needsYou, current, onOpen }: RowProps &
         {taskLine ? <span className="mt-px truncate text-xs text-muted-foreground">{taskLine}</span> : null}
         {line ? (
           <span title={line} className={cn("mt-0.5 truncate text-[0.8125rem] leading-[1.5]", issue || working ? "text-secondary-foreground" : "text-muted-foreground")}>
-            <span className={cn(live && working && !issue && member.activity?.text && "live-tool-shine")}>{line}</span>
+            <span className={cn(live && !issue && doing && "live-tool-shine")}>{line}</span>
           </span>
         ) : null}
       </span>

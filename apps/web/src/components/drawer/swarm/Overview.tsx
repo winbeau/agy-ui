@@ -285,7 +285,8 @@ function Team({ members, live, needsYou, onOpen }: { members: SwarmMember[]; liv
   const { coordinator, active, standingBy } = useMemo(() => memberSections(members), [members]);
   const crew = [...active, ...standingBy];
   const shown = all || crew.length <= CREW ? crew : crew.slice(0, CREW - 1);
-  const doing = coordinator ? (coordinator.activity?.running && coordinator.activity.text) || (coordinator.lastPost ? postLine(coordinator.lastPost.text) : null) : null;
+  const activity = coordinator?.activity;
+  const doing = coordinator ? (activity?.running && (activity.compacting ? t("compaction.running") : activity.text)) || (coordinator.lastPost ? postLine(coordinator.lastPost.text) : null) : null;
   if (!coordinator && crew.length === 0) return null;
   return (
     <section className="mt-2 flex flex-col gap-2">

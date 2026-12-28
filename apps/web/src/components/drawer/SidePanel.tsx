@@ -33,6 +33,8 @@ export function SidePanel({ threadId, chat }: { threadId: string; chat: string }
     return s.agents.find((entry) => entry.id === agentId);
   });
   const supported = useStore((s) => canAskSide(s, threadId));
+  // A side question starts from what the conversation's context holds.
+  const usage = useStore((s) => s.open[threadId]?.usage);
   const listRef = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const answers = useMemo(() => all.filter((answer) => sideChatOf(answer) === chat), [all, chat]);
@@ -136,6 +138,7 @@ export function SidePanel({ threadId, chat }: { threadId: string; chat: string }
           onStop={() => actions.stopSide(threadId, chat)}
           placeholder={t("composer.placeholder")}
           agent={agent}
+          usage={usage}
           autoFocus
         />
       </div>

@@ -7,8 +7,8 @@ use std::{
 
 use verre_agent_acp::AcpAgent;
 use verre_agent_api::{
-    async_trait, Agent, AgentOptions, EventSink, Result, Session, SessionPage, SessionRecord,
-    StartRequest, Transcript,
+    async_trait, Agent, AgentOptions, EventSink, ItemDraft, Result, Session, SessionPage,
+    SessionRecord, StartRequest, Transcript,
 };
 use verre_proto::{rpc::AuthenticateResult, AgentInfo, ThreadSource, ToolCall};
 use verre_store_antigravity::{ListCache, Store};
@@ -348,6 +348,14 @@ impl Agent for Antigravity {
 
     fn recorded_step(&self, native_id: &str, call_id: &str) -> Option<ToolCall> {
         Store::open(self.roots.last()?).tool_call(native_id, call_id)
+    }
+
+    fn compacting_since(&self, native_id: &str, now: i64) -> Option<i64> {
+        Store::open(self.roots.last()?).compacting_since(native_id, now)
+    }
+
+    fn recorded_compaction(&self, native_id: &str) -> Option<ItemDraft> {
+        Store::open(self.roots.last()?).compaction(native_id)
     }
 
     fn open_elsewhere(&self, native_id: &str) -> bool {

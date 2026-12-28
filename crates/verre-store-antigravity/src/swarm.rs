@@ -37,8 +37,9 @@ pub struct SwarmHead {
     /// Newest activity in ms, the members' transcripts included.
     pub updated_at: i64,
     /// Members whose transcript has been quiet long enough for a failed step, or for silence, to
-    /// count. No file changes when that happens.
+    /// count. No transcript changes when that happens, nor when a member compacts its context.
     quiet: (usize, usize),
+    compacting: usize,
 }
 
 /// Normalize either `antigravity:<uuid>` or `<uuid>` into a validated raw session id.
@@ -74,6 +75,7 @@ pub fn swarm_head(cli_root: &Path, session_id: &str) -> Option<SwarmHead> {
     let now = now_ms();
     let mut updated_at = latest_swarm_mtime(&dir);
     let mut quiet = (0, 0);
+    let mut compacting = 0;
     for member in roster(&dir) {
         let Some(at) = transcript_mtime(cli_root, &member) else {
             continue;
@@ -82,12 +84,16 @@ pub fn swarm_head(cli_root: &Path, session_id: &str) -> Option<SwarmHead> {
         if !member.killed {
             quiet.0 += usize::from(now - at >= activity::SETTLED_MS);
             quiet.1 += usize::from(now - at > activity::STUCK_MS);
+            compacting += member.conversation_id.as_deref().map_or(0, |id| {
+                usize::from(activity::compacting(cli_root, id, now - at, now))
+            });
         }
     }
     Some(SwarmHead {
         last_seq: board_stats(&dir).0,
         updated_at,
         quiet,
+        compacting,
     })
 }
 

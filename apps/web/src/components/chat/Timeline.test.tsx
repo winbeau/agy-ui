@@ -43,9 +43,9 @@ const call = (seconds: number | null, patch: Partial<ItemOf<"tool_call">>): Item
 const edit = (seconds: number | null, lines: number, patch: Partial<ItemOf<"tool_call">> = {}) =>
   call(seconds, { kind: "edit", title: "Edit a.ts", content: [{ type: "diff", path: "/w/a.ts", oldText: null, newText: Array(lines).fill("changed_line").join("\n"), unified: null }], ...patch });
 
-function render(items: Item[], status = "idle") {
+function render(items: Item[], status = "idle", compactingSince?: number) {
   const summary = { id: "t", agentId: "agy", status, cwd: "/w", title: "T", live: status !== "idle" };
-  useStore.setState({ threads: { t: summary }, open: { t: { summary, items, options: [], queue: [], hasMore: false } } } as never);
+  useStore.setState({ threads: { t: summary }, open: { t: { summary, items, options: [], queue: [], hasMore: false, usage: { lastTurn: null, total: null, rateLimits: [], compactingSince } } } } as never);
   // A static render reads the store's initial state.
   Object.assign(useStore.getInitialState(), useStore.getState());
   const html = renderToStaticMarkup(<Timeline threadId="t" />);
@@ -99,6 +99,26 @@ it("opens a step on what it was about, not on its raw data", () => {
   const old = rows({ kind: "edit", title: "Edited a.ts", locations: [{ path: "/w/a.ts", line: null }], content: [{ type: "text", text: "+10 -9" }] });
   expect(old).toContain("+10");
   expect(old).toContain("−9");
+});
+
+it("says that the context is being compacted, below the work so far", () => {
+  const since = Date.now() - 21_000;
+  const { html, text } = render([user(0), call(1, {}), call(9, { title: "pnpm build" })], "running", since);
+  expect(text).toMatch(/\|Ran commands\|Compacting context\|2\ds\|$/);
+  expect(html.match(/live-tool-shine/g)).toHaveLength(1);
+  expect(render([user(0)], "running", since).text).not.toContain("|Working|");
+  // A subagent runs in the process of its parent, so its own state says nothing.
+  expect(render([user(0), call(1, {})], "idle", since).text).toContain("|Compacting context|");
+});
+
+it("shows a finished compaction as a divider that is never folded", () => {
+  const compaction = (patch: Partial<ItemOf<"compaction">>): Item => ({ ...base(null), type: "compaction", status: "completed", summary: null, ...patch });
+  const done = render([user(0), call(1, {}), compaction({ summary: "Where things stand" }), call(20, {}), answer(39), end(40)]);
+  expect(done.text).toMatch(/\|Ran pnpm test\|Context compacted\|[^|]+\|All done\.\|/);
+  expect(done.html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>Context compacted/);
+  expect(done.text).not.toContain("Where things stand");
+  expect(render([user(0), compaction({}), answer(9), end(10)]).html).not.toMatch(/<button[^>]*>Context compacted/);
+  expect(render([user(0), compaction({ status: "failed" }), answer(9), end(10)]).text).toContain("|Context wasn&#x27;t compacted|");
 });
 
 it("lets reports without any work stand alone", () => {

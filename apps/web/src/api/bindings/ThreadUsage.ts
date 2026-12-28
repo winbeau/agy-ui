@@ -2,4 +2,8 @@
 import type { RateLimit } from "./RateLimit";
 import type { TokenUsage } from "./TokenUsage";
 
-export type ThreadUsage = { lastTurn: TokenUsage | null, total: TokenUsage | null, rateLimits: Array<RateLimit>, };
+export type ThreadUsage = { lastTurn: TokenUsage | null, total: TokenUsage | null, rateLimits: Array<RateLimit>, 
+/**
+ * Since when the agent has been compacting the context, while it does.
+ */
+compactingSince?: number, };

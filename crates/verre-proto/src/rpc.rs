@@ -1811,6 +1811,8 @@ pub struct SwarmActivity {
     /// `error`, `quota` or `stuck`.
     pub issue: Option<String>,
     pub issue_text: Option<String>,
+    /// The member's context is being compacted, which can take a minute.
+    pub compacting: bool,
     pub steps: u32,
     #[ts(type = "number")]
     pub updated_at: i64,

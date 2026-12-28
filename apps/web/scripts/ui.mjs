@@ -83,6 +83,26 @@ check("a step opens on its content", SWARM, async ({ click, evaluate, textOnScre
   assert(!await evaluate(`Boolean(${waiting}.querySelector("[aria-expanded]"))`), "a step without content opens");
 });
 
+check("a compaction is a divider that opens on its summary", SWARM, async ({ click, evaluate, textOnScreen }) => {
+  const divider = `document.querySelector('[data-compaction="completed"]')`;
+  await waitFor(() => evaluate(`Boolean(${divider})`), "the divider");
+  assert.equal(await evaluate(`${divider}.innerText.trim()`), "Context compacted");
+  await click('[data-compaction="completed"] button');
+  await textOnScreen("Where things stand");
+  assert(!await evaluate(`Boolean(document.querySelector("[data-compacting]"))`), "the ring blinks although nothing is compacted");
+});
+
+check("a compaction under way shows in the side panel, and the ring there blinks", `${SWARM}?panel=swarm`, async ({ click, evaluate, textOnScreen }) => {
+  await textOnScreen("Compacting context");
+  await click("[data-right-drawer] button", "@board-view");
+  const ring = (root) => `[...document.querySelectorAll('[role="img"][aria-label*="Context: "]')].find((e) => ${root}e.closest("[data-right-drawer]"))`;
+  await waitFor(() => evaluate(`Boolean(${ring("")})`), "the ring in the side panel");
+  await textOnScreen("Compacting context");
+  const animation = (root) => evaluate(`getComputedStyle(${ring(root)}.querySelector("svg")).animationName`);
+  assert.equal(await animation(""), "blink");
+  assert.equal(await animation("!"), "none");
+});
+
 check("a board post opens and folds with a click", `${SWARM}?panel=swarm`, async ({ click, evaluate }) => {
   await click('[role="tab"]', "Board");
   await waitFor(() => evaluate(`(() => {

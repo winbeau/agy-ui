@@ -12,4 +12,8 @@ text: string | null,
 /**
  * `error`, `quota` or `stuck`.
  */
-issue: string | null, issueText: string | null, steps: number, updatedAt: number, };
+issue: string | null, issueText: string | null, 
+/**
+ * The member's context is being compacted, which can take a minute.
+ */
+compacting: boolean, steps: number, updatedAt: number, };

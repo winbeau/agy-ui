@@ -61,7 +61,7 @@ Conversation files without a summary row are listed from the file itself (`traje
 
 Tables: `steps(idx, step_type, status, has_subtrajectory, metadata, error_details, permissions, task_details, render_info, step_payload, step_format)`, `trajectory_meta(trajectory_id, cascade_id, trajectory_type, source)` (source `1` desktop, `17` CLI), `trajectory_metadata_blob` (`id = 'main'`: `1.1` workspace URI, `2` created, `7` workspace URI, `18` project id), `gen_metadata` (model request context, by far the largest table, not read), `executor_metadata`, `parent_references`, `battle_mode_infos`. `step_format` was always `0` and `permissions` was empty. `render_info` repeats the tool display data (`140.2.3`, below) for about half of the tool steps, and `task_details` repeats payload field `148` (background task state of `run_command` and `schedule`); both are covered by `step_payload`.
 
-Only `idx`, `step_type`, `status`, `step_payload` and `error_details` are read.
+Only `idx`, `step_type`, `status`, `step_payload` and `error_details` are read, and of the newest `gen_metadata` row the size of the context window (`3.13.2.22`). How full the context is comes from the model usage of the newest answer (`5.9` of its payload: `2` input, `3` output, `5` cached input; their sum is what `usage_update` reports in a live session).
 
 ### Step envelope (`step_payload`)
 
@@ -83,7 +83,7 @@ Status: `3` done, `5` done and compacted (the app stripped arguments and raw res
 | 14 user input | 19 | 178 | `UserMessage`, starts a turn |
 | 15 planner response | 20 | 3995 | `Reasoning`, `AgentMessage`, and a placeholder `ToolCall` per call |
 | 17 ephemeral system message | 24 | 15 | `Notice` (info) |
-| 23 context compaction | 30 | 14 | `Notice` (info) "Context compacted", summary in `detail` |
+| 23 context compaction | 30 | 14 | `Compaction` with its status and summary |
 | 101 system / inter-agent message | 114 | 322 | `UserMessage` when it is the opening prompt of a sub-agent, otherwise `Notice` (info) |
 | 132 tool execution | 140 | 8239 | `ToolCall` (replaces the planner placeholder with the same call id, keeping its position) |
 | anything else | first non-envelope field | 0 | `ToolCall` kind `Other`, name `antigravity_step_<type>`, title from the first readable string |
@@ -96,7 +96,7 @@ Error details on a non-tool step add a `Notice` (error).
 
 **17, ephemeral** (`24`): `3.2` text.
 
-**23, compaction** (`30`): `5` summary text; `14`, `20`, `26`, `30` carried-over state (not read).
+**23, compaction** (`30`): `5` summary text; `14`, `20`, `26`, `30` carried-over state (not read). The row is written only once the compaction is done, and `agy acp` reports nothing meanwhile, so for about a minute (9 to 139 s in 155 of them) nothing tells it from a slow answer. AgyUI infers one that is under way (`context.rs`): at once after a `/compact`, otherwise when the newest answer had 508,000 tokens or more in its context, every tool it called has finished, and nothing was recorded for 15 s. Measured on 2026-12-28 against 18,014 requests, this finds 95 of 100 compactions, and 95 of 100 it names are one. A wrong guess goes away with the answer and leaves nothing behind.
 
 **101, system message** (`114`): `1` formatted text with a header, `2` display (`1` title, `10.1` body), `3` kind (`agent_message`, `task_notification`, `plan_mode_handoff`, `plan_mode_handback`, `plan_mode_review`, `side_question_boundary`, or empty for system and plugin messages), `4` routing (`2` recipient conversation, `3` sender conversation, `4` body).
 

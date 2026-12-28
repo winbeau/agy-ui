@@ -751,7 +751,7 @@ fn reads_every_step_kind() {
         matches!(&items[8].kind, ItemKind::Notice { level: NoticeLevel::Info, text, .. } if text == "please continue")
     );
     assert!(
-        matches!(&items[9].kind, ItemKind::Notice { text, detail: Some(detail), .. } if text == "Context compacted" && detail == "summary text")
+        matches!(&items[9].kind, ItemKind::Compaction { status: ToolStatus::Completed, summary: Some(summary) } if summary == "summary text")
     );
     assert!(
         matches!(&items[10].kind, ItemKind::Notice { text, detail: Some(detail), .. } if text == "Task finished" && detail == "output")
@@ -904,6 +904,163 @@ fn reads_uncheckpointed_frames_of_a_live_writer_without_disturbing_it() {
         "the writer could clean up after itself"
     );
     assert_eq!(Store::open(&root).read("1234-7").unwrap().items.len(), 3);
+}
+
+fn answer(idx: i64, context: Option<[u64; 3]>, calls: usize) -> StepRow {
+    let mut about = meta(T0 + idx * 1000);
+    if let Some([input, output, cached]) = context {
+        let counts = Enc::new().uint(2, input).uint(3, output).uint(5, cached);
+        about = about.msg(9, counts);
+    }
+    let body = (0..calls).fold(Enc::new().str(1, "ok"), |body, call| {
+        body.msg(7, Enc::new().str(1, &format!("call-{call}")))
+    });
+    (idx, 15, 3, step(15, 3, about, 20, body), None)
+}
+
+fn insert(conn: &Connection, row: StepRow) {
+    conn.execute(
+        "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?1, ?2, ?3, ?4)",
+        params![row.0, row.1, row.2, row.3],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_compaction_is_told_from_the_steps_before_it() {
+    let tmp = TempDir::new("compacting");
+    let root = tmp.0.join("antigravity");
+    fs::create_dir_all(root.join("conversations")).unwrap();
+    let full = Some([6_372, 4_029, 498_335]);
+    let result = |idx: i64| {
+        let about = meta(T0 + idx * 1000).ts(8, T0 + idx * 1000 + 500);
+        (idx, 132, 3, step(132, 3, about, 140, Enc::new()), None)
+    };
+    let done = |idx| {
+        let body = Enc::new().str(5, "So far");
+        (
+            idx,
+            23,
+            3,
+            step(23, 3, meta(T0 + idx * 1000), 30, body),
+            None,
+        )
+    };
+    let mut case = 0;
+    let mut since = |rows: &[StepRow], after: i64| {
+        case += 1;
+        let id = format!("1234-{case}");
+        drop(create_conversation(
+            &root.join(format!("conversations/{id}.db")),
+            None,
+            rows,
+        ));
+        let newest = T0 + rows.last().unwrap().0 * 1000;
+        Store::open(&root)
+            .compacting_since(&id, newest + after)
+            .map(|at| at - T0)
+    };
+    let tools_done = [user_step(0, "go"), answer(1, full, 1), result(2)];
+    assert_eq!(since(&tools_done, 10_000), None, "an answer may still come");
+    assert_eq!(since(&tools_done, 20_000), Some(2_500));
+    assert_eq!(since(&tools_done, 400_000), None, "nothing takes this long");
+    let small = [
+        user_step(0, "go"),
+        answer(1, Some([9, 9, 400_000]), 1),
+        result(2),
+    ];
+    assert_eq!(since(&small, 20_000), None, "there is room left");
+    let at_work = [user_step(0, "go"), answer(1, full, 2), result(2)];
+    assert_eq!(since(&at_work, 20_000), None, "a tool still runs");
+    let over = [user_step(0, "go"), answer(1, full, 0)];
+    assert_eq!(since(&over, 20_000), None, "the turn is over");
+    let next = [user_step(0, "go"), answer(1, full, 0), user_step(2, "on")];
+    assert_eq!(since(&next, 20_000), Some(2_000));
+    let meanwhile = [
+        user_step(0, "go"),
+        answer(1, full, 1),
+        result(2),
+        user_step(9, "a message that came meanwhile"),
+    ];
+    assert_eq!(since(&meanwhile, 1_000), None);
+    assert_eq!(since(&meanwhile, 10_000), Some(2_500));
+    let past = [user_step(0, "go"), answer(1, full, 1), result(2), done(3)];
+    assert_eq!(since(&past, 20_000), None, "it is done");
+
+    let asked = [
+        user_step(0, "hi"),
+        answer(1, None, 0),
+        user_step(2, "/compact keep the plan"),
+    ];
+    assert_eq!(since(&asked, 100), Some(2_000), "the user asked for it");
+    let asked = [user_step(0, "/compact"), done(1)];
+    assert_eq!(since(&asked, 100), None);
+    let mentioned = [user_step(0, "what does /compact do?")];
+    assert_eq!(since(&mentioned, 100), None);
+}
+
+#[test]
+fn a_compaction_shows_once_it_is_done() {
+    let tmp = TempDir::new("compaction");
+    let root = tmp.0.join("antigravity");
+    fs::create_dir_all(root.join("conversations")).unwrap();
+    let path = root.join("conversations/1234-9.db");
+    let body = Enc::new().str(5, "What happened so far");
+    let row = (1, 23, 3, step(23, 3, meta(T0 + 5), 30, body), None);
+    let writer = create_conversation(
+        &path,
+        None,
+        &[user_step(0, "go"), row, user_step(2, "came meanwhile")],
+    );
+    let store = Store::open(&root);
+    let found = store.compaction("1234-9").unwrap();
+    assert_eq!((&*found.id, found.ts), ("step-1", Some(T0 + 5)));
+    let ItemKind::Compaction { status, summary } = &found.kind else {
+        panic!("not a compaction: {found:?}");
+    };
+    assert_eq!(*status, ToolStatus::Completed);
+    assert_eq!(summary.as_deref(), Some("What happened so far"));
+    assert_eq!(store.read("1234-9").unwrap().items[1].kind, found.kind);
+
+    for idx in 3..40 {
+        insert(&writer, user_step(idx, "more"));
+    }
+    assert_eq!(store.compaction("1234-9"), None);
+    assert_eq!(store.compaction("../1234-9"), None);
+}
+
+#[test]
+fn a_transcript_says_how_full_the_context_is() {
+    let tmp = TempDir::new("context");
+    let root = tmp.0.join("antigravity");
+    fs::create_dir_all(root.join("conversations")).unwrap();
+    let path = root.join("conversations/1234-8.db");
+    let conn = create_conversation(
+        &path,
+        None,
+        &[
+            user_step(0, "go"),
+            answer(1, Some([9_684, 7_218, 511_273]), 0),
+            answer(2, Some([15_605, 635, 21_178]), 0),
+            answer(3, None, 0),
+        ],
+    );
+    let context = || {
+        let usage = Store::open(&root).read("1234-8").unwrap().usage.last_turn?;
+        Some((usage.context_used, usage.context_window?))
+    };
+    assert_eq!(context(), None, "a store without the size of the window");
+
+    let model = Enc::new().uint(22, 1_048_576);
+    let about = Enc::new().msg(3, Enc::new().msg(13, Enc::new().msg(2, model)));
+    conn.execute_batch("CREATE TABLE gen_metadata (idx integer PRIMARY KEY, data blob);")
+        .unwrap();
+    conn.execute("INSERT INTO gen_metadata VALUES (0, ?1)", [about.build()])
+        .unwrap();
+    assert_eq!(context(), Some((Some(37_418), 1_048_576)));
+    let body = Enc::new().str(5, "So far");
+    insert(&conn, (4, 23, 3, step(23, 3, meta(T0 + 4), 30, body), None));
+    assert_eq!(context(), Some((None, 1_048_576)), "it was emptied since");
 }
 
 #[test]

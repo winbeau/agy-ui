@@ -13,6 +13,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogPopup, DialogTitle, Tip } from "../ui/overlay";
 import { Spinner } from "../ui/primitives";
 import { focusComposer } from "./Composer";
+import { CompactingRow, CompactionRow } from "./CompactionRow";
 import { isNativeForkTurnId, resolveMessageEditActions } from "./historyEdit";
 import { NowContext, ThreadCwdContext, UnobservedCallsContext } from "./threadContext";
 import { AnswerFooter, AgentMessage, NoticeRow, PlanCard, Reasoning, RequestItem, ToolCallRow, TurnEnd, UserMessage } from "./Items";
@@ -271,6 +272,7 @@ function spacing(previous: Segment | undefined, current: Segment) {
   // An older turn's footer is invisible until hovered and already leaves most of the gap.
   if (before.type === "turn_end") return "mt-3";
   if (item.type === "user_message") return "mt-6";
+  if (item.type === "compaction" || before.type === "compaction") return "mt-3";
   const prevLog = previous.kind === "group" || isLogRow(before);
   const currLog = current.kind === "group" || isLogRow(item);
   // The message's own row of actions is part of the distance to what follows.
@@ -365,6 +367,8 @@ function ItemView({
       return <PlanCard item={item} />;
     case "request":
       return <RequestItem item={item} threadId={threadId} nested={nested} />;
+    case "compaction":
+      return <CompactionRow item={item} />;
     case "notice":
       return <NoticeRow item={item} nested={nested} />;
     case "turn_end":
@@ -652,10 +656,12 @@ function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segme
   }, [items]);
 
   const outgoing = useStore((s) => isPrimary && !!shownOutgoing(s, threadId));
+  const compactingSince = useStore((s) => s.open[threadId]?.usage?.compactingSince);
   const lastRow = rows.at(-1);
+  const atEnd = lastRow === model.segments.at(-1);
   // A line of work that still runs says so itself.
   const showWorkingRow =
-    working && !outgoing && !hasVisibleLive && lastRow === model.segments.at(-1) && !(lastRow?.kind === "group" && lastRow.live);
+    working && !outgoing && !hasVisibleLive && !compactingSince && atEnd && !(lastRow?.kind === "group" && lastRow.live);
   const [choices] = useState<WorkChoices>(() => new Map());
   const clock: TurnClock = { threadId, turnKey, seedTs };
 
@@ -672,7 +678,7 @@ function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segme
                   data-group-items={current.items.map((entry) => entry.id).join("\n")}
                   className={spacing(segments[index - 1], current)}
                 >
-                  <WorkGroup items={current.items} live={current.live} times={times} choices={choices} clock={clock} />
+                  <WorkGroup items={current.items} live={current.live && !compactingSince} times={times} choices={choices} clock={clock} />
                 </div>
               );
             }
@@ -726,7 +732,11 @@ function TimelineRows({ rows, model, items, threadId, isPrimary }: { rows: Segme
           })}
         </TimelineClock>
       </UnobservedCallsContext>
-      {showWorkingRow ? (
+      {compactingSince && atEnd ? (
+        <div className="mt-3">
+          <CompactingRow key={compactingSince} since={compactingSince} />
+        </div>
+      ) : showWorkingRow ? (
         <div className={lastRow && last(lastRow).type === "user_message" ? "mt-3" : "mt-2"}>
           <LiveLine key={turnKey} clock={clock} label={t("step.working")} />
         </div>

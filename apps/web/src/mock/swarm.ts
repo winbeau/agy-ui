@@ -58,7 +58,7 @@ function member(name: string, conversationId: string, model: string, patch: Part
 }
 
 function activity(now: number, patch: Partial<SwarmActivity>): SwarmActivity {
-  return { running: false, text: null, issue: null, issueText: null, steps: 24, updatedAt: now - MIN, ...patch };
+  return { running: false, text: null, issue: null, issueText: null, compacting: false, steps: 24, updatedAt: now - MIN, ...patch };
 }
 
 /** What the core reads off the board for each member: its brief and its newest post. */
@@ -333,7 +333,7 @@ function liveSwarm(now: number): MockSwarm {
           }),
           member("board-view", "a4e2c8d1-0b57-49f3-8c16-5d7e9f20b3a1", "claude-opus-5-5-high", {
             lastReadSeq: lastSeq - 1,
-            activity: activity(now, { running: true, text: "Edit src/components/drawer/swarm/Board.tsx", steps: 212 }),
+            activity: activity(now, { running: true, compacting: true, text: "Edit src/components/drawer/swarm/Board.tsx", steps: 212 }),
           }),
           member("copy-i18n", "c90b7f64-2e1d-4a85-b3c9-18f6d5a0e472", "gemini-helium-high", { wakeMode: "mentions", lastReadSeq: lastSeq, activity: activity(now, {}) }),
           member("core-reader", "58d3a1be-97c4-4f62-a0e8-6b1c2d9f7354", "gemini-4-carbon-high", { wakeMode: "mentions", waitSince: now - 9 * MIN, lastReadSeq: lastSeq - 6, activity: activity(now, {}) }),

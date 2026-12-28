@@ -568,13 +568,24 @@ pub trait Agent: Send + Sync + 'static {
     fn session_watch(&self) -> Option<SessionWatch> {
         None
     }
-    /// Whether `recorded_step` can add to what live events say about a tool call.
+    /// Whether `recorded_step`, `recorded_compaction` and `compacting_since` can add to what live
+    /// events say.
     fn records_steps(&self) -> bool {
         false
     }
     /// A recent tool call as the agent's own record has it, with its result and the title the
     /// agent itself shows. Reads files, so it must not run on an async thread.
     fn recorded_step(&self, _native_id: &str, _call_id: &str) -> Option<ToolCall> {
+        None
+    }
+    /// Since when the agent has been compacting the context of a session, in Unix milliseconds,
+    /// while it does. Reads files, so it must not run on an async thread.
+    fn compacting_since(&self, _native_id: &str, _now: i64) -> Option<i64> {
+        None
+    }
+    /// The compaction the session has just gone through, as its history shows it. Reads files, so
+    /// it must not run on an async thread.
+    fn recorded_compaction(&self, _native_id: &str) -> Option<ItemDraft> {
         None
     }
     /// Whether another program of the user has the session open or in memory, so that going on both

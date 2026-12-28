@@ -13,11 +13,12 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension};
 use verre_agent_api::{AgentError, Result, SessionRecord, Transcript, SIDE_QUESTION_MARK};
-use verre_proto::{rpc::ErrorCode, ItemKind, ThreadSource, ToolCall};
+use verre_proto::{rpc::ErrorCode, ItemKind, ThreadSource, ThreadUsage, ToolCall};
 
 use crate::wire::{timestamp_ms, Msg};
 
 mod activity;
+mod context;
 pub mod steps;
 #[cfg(test)]
 mod store_tests;
@@ -521,6 +522,10 @@ fn read_call(path: &Path, call_id: &str) -> rusqlite::Result<Option<verre_agent_
     Ok(None)
 }
 
+fn conversation_path(root: &Path, id: &str) -> PathBuf {
+    root.join("conversations").join(format!("{id}.db"))
+}
+
 fn shorten(s: &str, max: usize) -> String {
     let line = s
         .lines()
@@ -560,7 +565,7 @@ impl Store {
     }
 
     fn conversation_path(&self, id: &str) -> PathBuf {
-        self.root.join("conversations").join(format!("{id}.db"))
+        conversation_path(&self.root, id)
     }
 
     /// All conversations whose file lives in this store, newest first. The summaries database
@@ -752,8 +757,11 @@ impl Store {
         let items = read_steps(&path).map_err(read_error)?;
         Ok(Transcript {
             items,
+            usage: ThreadUsage {
+                last_turn: context::read_usage(&path).ok().flatten(),
+                ..ThreadUsage::default()
+            },
             store_ids: true,
-            ..Transcript::default()
         })
     }
 
@@ -772,6 +780,22 @@ impl Store {
             )
             .ok()?;
         Msg(&payload).msg(5)?.msg(1).and_then(timestamp_ms)
+    }
+
+    /// Since when the agent has been compacting the context of a conversation, while it does.
+    pub fn compacting_since(&self, conversation_id: &str, now: i64) -> Option<i64> {
+        if !valid_id(conversation_id) {
+            return None;
+        }
+        context::compacting_since(&self.conversation_path(conversation_id), now).ok()?
+    }
+
+    /// The compaction among the newest steps of a conversation, as `read` shows it.
+    pub fn compaction(&self, conversation_id: &str) -> Option<verre_agent_api::ItemDraft> {
+        if !valid_id(conversation_id) {
+            return None;
+        }
+        context::read_compaction(&self.conversation_path(conversation_id)).ok()?
     }
 
     /// One of the latest tool calls of a conversation, as `read` shows it.

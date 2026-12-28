@@ -1633,6 +1633,7 @@ mod tests {
                     context_percent: None,
                 }),
                 rate_limits: Vec::new(),
+                compacting_since: None,
             }
         );
 

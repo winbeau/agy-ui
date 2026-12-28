@@ -103,6 +103,7 @@
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --color-zinc-25: oklch(99.2% 0 0);
   --animate-status-pulse: status-pulse 2s infinite;
+  --animate-blink: blink 1.2s steps(8) infinite;
   --animate-drawer-in: drawer-in 220ms var(--ease-drawer);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
@@ -166,6 +167,12 @@
       transform: translateX(16px);
     }
   }
+  @keyframes blink {
+    50% {
+      opacity: 0.15;
+    }
+  }
+
   @keyframes status-pulse {
     0%,
     40% {

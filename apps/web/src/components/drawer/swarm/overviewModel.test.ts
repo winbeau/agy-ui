@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SwarmActivity, SwarmMember, SwarmSnapshot } from "~/api/types";
 import { memberSections, swarmOverview, taskState } from "./overviewModel";
 
-const activity = (patch: Partial<SwarmActivity> = {}): SwarmActivity => ({ running: false, text: null, issue: null, issueText: null, steps: 1, updatedAt: 0, ...patch });
+const activity = (patch: Partial<SwarmActivity> = {}): SwarmActivity => ({ running: false, text: null, issue: null, issueText: null, compacting: false, steps: 1, updatedAt: 0, ...patch });
 const post = (text: string, seq = 1) => ({ seq, agent: "", text, time: null, kind: null, requestId: null, mentions: [] });
 const member = (name: string, patch: Partial<SwarmMember> = {}): SwarmMember => ({
   name, conversationId: name, role: name === "coordinator" ? "coordinator" : "worker", phase: patch.killed ? "KILLED" : "RUNNING", desiredState: "RUNNING", model: null, desiredModel: null,
@@ -36,6 +36,7 @@ describe("swarmOverview", () => {
     expect(model.counts).toEqual({ blocked: 1, active: 1, review: 1, queued: 1, stopped: 1, done: 2 });
     expect(model.running.map((task) => task.member)).toEqual(["stuck", "moving", "review"]);
     expect(model.running.map((task) => task.note)).toEqual(["earlier", "Run the tests", "Numbers are in"]);
+    expect(model.tasks.some((task) => task.compacting)).toBe(false);
   });
 
   it("titles a task by the plan, then the brief, then the name", () => {

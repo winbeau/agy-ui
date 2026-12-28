@@ -128,7 +128,8 @@ export function samePath(a: string | null | undefined, b: string | null | undefi
 }
 
 export interface ContextLevel {
-  percent: number;
+  /** Null between a compaction and the next answer: the context has room again, but nobody says how much. */
+  percent: number | null;
   /** Token counts, from agents that report them. */
   tokens?: { used: number; window: number };
 }
@@ -136,5 +137,6 @@ export interface ContextLevel {
 export function contextLevel(usage: TokenUsage | null | undefined): ContextLevel | null {
   const { contextUsed: used, contextWindow: window, contextPercent } = usage ?? {};
   if (used && window) return { percent: Math.min(100, Math.round((used / window) * 100)), tokens: { used, window } };
-  return contextPercent === undefined ? null : { percent: contextPercent };
+  if (contextPercent !== undefined) return { percent: contextPercent };
+  return window ? { percent: null } : null;
 }

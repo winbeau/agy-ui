@@ -445,13 +445,14 @@ impl Builder {
                 );
             }
             STEP_COMPACTION => {
-                let summary = p.msg(30).and_then(|m| m.text(5));
-                self.notice(
+                let summary = p.msg(30).and_then(|m| m.text(5)).map(str::to_owned);
+                self.push(
                     format!("step-{idx}"),
                     ts,
-                    NoticeLevel::Info,
-                    "Context compacted".into(),
-                    summary.map(|s| json!(s)),
+                    ItemKind::Compaction {
+                        status: status_of(status, false),
+                        summary,
+                    },
                 );
             }
             _ => self.unknown(idx, ts, step_type, status, p),

@@ -6,6 +6,7 @@ import type { PlanEntry } from "./PlanEntry";
 import type { StopReason } from "./StopReason";
 import type { TokenUsage } from "./TokenUsage";
 import type { ToolCall } from "./ToolCall";
+import type { ToolStatus } from "./ToolStatus";
 import type { TurnRun } from "./TurnRun";
 import type { JsonValue } from "./serde_json/JsonValue";
 
@@ -13,4 +14,8 @@ export type ItemKind = { "type": "user_message", content: Array<ContentBlock>, }
 /**
  * Markdown.
  */
-text: string, streaming: boolean, } | { "type": "reasoning", text: string, streaming: boolean, } | { "type": "tool_call" } & ToolCall | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "request" } & InteractionRequest | { "type": "notice", level: NoticeLevel, text: string, detail: JsonValue | null, } | { "type": "turn_end", stopReason: StopReason, usage: TokenUsage | null, durationMs: number | null, run?: TurnRun, };
+text: string, streaming: boolean, } | { "type": "reasoning", text: string, streaming: boolean, } | { "type": "tool_call" } & ToolCall | { "type": "plan", entries: Array<PlanEntry>, } | { "type": "request" } & InteractionRequest | { "type": "compaction", status: ToolStatus, 
+/**
+ * Markdown. What the model goes on with, once the agent has recorded it.
+ */
+summary: string | null, } | { "type": "notice", level: NoticeLevel, text: string, detail: JsonValue | null, } | { "type": "turn_end", stopReason: StopReason, usage: TokenUsage | null, durationMs: number | null, run?: TurnRun, };

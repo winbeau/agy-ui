@@ -416,6 +416,11 @@ class Builder {
     return this;
   }
 
+  compaction(summary: string) {
+    this.items.push({ ...this.base(48_000), type: "compaction", status: "completed", summary });
+    return this;
+  }
+
   end(durationMs: number, tokens: TokenUsage | null, stopReason: ItemOf<"turn_end">["stopReason"] = "end_turn", run: ItemOf<"turn_end">["run"] = MOCK_RUN) {
     this.items.push({ ...this.base(500), type: "turn_end", stopReason, usage: tokens, durationMs, run });
     return this;
@@ -1195,7 +1200,13 @@ function swarmThreads({ board }: MockSwarm, cwd: string, request: string, openin
   const posts = (name: string) => board.messages.filter((message) => message.agent === name);
   const started = Date.parse(board.createdAt ?? "") || board.updatedAt;
   const options = agentOptions.antigravity!;
-  const thread = (nativeId: string, items: Item[], patch: Partial<ThreadSummary> & Pick<ThreadSummary, "title" | "updatedAt">): MockThread => ({
+  const tokens = usage(38_000, 2_100, 1_000_000);
+  const thread = (
+    nativeId: string,
+    items: Item[],
+    patch: Partial<ThreadSummary> & Pick<ThreadSummary, "title" | "updatedAt">,
+    spent: ThreadUsage = { lastTurn: tokens, total: tokens, rateLimits: [] },
+  ): MockThread => ({
     summary: {
       id: `antigravity:${nativeId}`,
       agentId: "antigravity",
@@ -1221,7 +1232,7 @@ function swarmThreads({ board }: MockSwarm, cwd: string, request: string, openin
     items,
     options: structuredClone(options.options),
     commands: options.commands,
-    usage: { lastTurn: usage(38_000, 2_100, 1_000_000), total: usage(38_000, 2_100, 1_000_000), rateLimits: [] },
+    usage: spent,
     raw: rawLog("antigravity", cwd, items),
   });
 
@@ -1249,6 +1260,7 @@ function swarmThreads({ board }: MockSwarm, cwd: string, request: string, openin
     const last = board.messages.at(-1)!.seq;
     lead
       .tool({ kind: "other", name: "read_board", title: `Read ${read.length} messages from board`, content: [{ type: "markdown", text: read.map((message) => `**@${message.agent}** · #${message.seq}\n\n${message.text}`).join("\n\n") }] })
+      .compaction(`## Where things stand\n\n- ${workers.length} members are at work; the board holds their plans and results.\n- Decided: every member posts a plan before it changes files.\n\n## Next\n\nWait for the open results, then review them together.`)
       .tool({ kind: "other", name: "post_message", title: `Posted #${own.seq} to board`, content: [{ type: "markdown", text: own.text }] })
       .tool({ kind: "other", name: "swarm_wait", title: `Waiting for board messages after #${last}`, input: { since: last }, status: "in_progress" });
   }
@@ -1271,8 +1283,11 @@ function swarmThreads({ board }: MockSwarm, cwd: string, request: string, openin
         .reasoning("Read the brief and the files it names before posting a plan.")
         .tool({ kind: "read", name: "view_file", title: "Read docs/UI.md", content: [{ type: "text", text: "118 lines" }] });
       for (const message of own.slice(0, 4)) b.tool({ kind: "other", name: "swarm_post", title: "Post to the board" }).agent(message.text);
-      if (working) b.tool({ kind: "execute", name: "run_command", title: "pnpm test", status: "in_progress", content: [{ type: "terminal", command: "pnpm test", cwd, output: "", exitCode: null }] });
-      else b.end(26 * MIN, usage(38_000, 2_100, 1_000_000), "end_turn", run);
+      const compacting = working && !!member.activity?.compacting;
+      if (working && !compacting) b.tool({ kind: "execute", name: "run_command", title: "pnpm test", status: "in_progress", content: [{ type: "terminal", command: "pnpm test", cwd, output: "", exitCode: null }] });
+      else if (!working) b.end(26 * MIN, usage(38_000, 2_100, 1_000_000), "end_turn", run);
+      const full = usage(509_000, 1_300, 1_000_000);
+      const spent = compacting ? { lastTurn: full, total: full, rateLimits: [], compactingSince: now - 21_000 } : undefined;
       return thread(member.conversationId!, b.items, {
         title: member.name,
         preview: own.at(-1)?.text.slice(0, 80) ?? null,
@@ -1280,7 +1295,7 @@ function swarmThreads({ board }: MockSwarm, cwd: string, request: string, openin
         parent: { threadId: coordinatorId, callId, confidence: "exact" },
         model: member.appliedModel,
         ...(working ? { status: "running" as const, live: true } : {}),
-      });
+      }, spent);
     }),
   ];
 }

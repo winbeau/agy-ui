@@ -702,7 +702,14 @@ pub enum ItemKind {
         entries: Vec<PlanEntry>,
     },
     Request(InteractionRequest),
-    /// Hook output, compaction, warnings and errors that the agent surfaced.
+    /// The agent replaces the earlier messages in the model's context with a summary. The
+    /// conversation keeps them.
+    Compaction {
+        status: ToolStatus,
+        /// Markdown. What the model goes on with, once the agent has recorded it.
+        summary: Option<String>,
+    },
+    /// Hook output, warnings and errors that the agent surfaced.
     Notice {
         level: NoticeLevel,
         text: String,
@@ -784,6 +791,10 @@ pub struct ThreadUsage {
     pub last_turn: Option<TokenUsage>,
     pub total: Option<TokenUsage>,
     pub rate_limits: Vec<RateLimit>,
+    /// Since when the agent has been compacting the context, while it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub compacting_since: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

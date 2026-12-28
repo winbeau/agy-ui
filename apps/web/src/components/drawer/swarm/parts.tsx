@@ -113,7 +113,7 @@ export function useTaskNote() {
     if (task.issue === "stuck") return t("swarm.stuckDetail");
     if (task.issue === "quota" && !task.issueText) return t("swarm.outOfQuota", { name: task.member });
     if (task.issue) return task.issueText ? t("swarm.errorDetail", { text: task.issueText }) : t("swarm.lastStepFailed");
-    return task.note;
+    return task.compacting ? t("compaction.running") : task.note;
   };
 }
 

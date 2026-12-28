@@ -58,6 +58,7 @@ fn kind_label(kind: &ItemKind) -> String {
         ItemKind::ToolCall(t) => format!("tool {:?} {}", t.kind, t.name.as_deref().unwrap_or("?")),
         ItemKind::Plan { .. } => "plan".into(),
         ItemKind::Request(_) => "request".into(),
+        ItemKind::Compaction { status, .. } => format!("compaction {status:?}"),
         ItemKind::Notice { level, .. } => format!("notice {level:?}"),
         ItemKind::TurnEnd { .. } => "turn_end".into(),
     }

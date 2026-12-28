@@ -1039,7 +1039,7 @@ export function Composer(props: ComposerProps) {
                 </PopoverPopup>
               </Popover>
             ) : null}
-            {contextVisible ? <ContextMeter {...context} /> : null}
+            {contextVisible ? <ContextMeter {...context} compacting={!!props.usage?.compactingSince} /> : null}
             {!props.readOnly && window.isSecureContext ? (
               <VoiceButton contextTerms={voiceContextTerms} onTranscript={insertTranscript} />
             ) : null}
@@ -1122,12 +1122,14 @@ function HeldMessage({ text, disabled, actions: choices, onClose }: { text: stri
   );
 }
 
-function ContextMeter({ percent, tokens }: ContextLevel) {
+function ContextMeter({ percent, tokens, compacting }: ContextLevel & { compacting: boolean }) {
   const t = useT();
-  const tone: UsageTone = percent >= 90 ? "error" : percent >= 80 ? "warning" : null;
-  const summary = t("composer.contextUsed", { n: percent });
+  const level = percent ?? 0;
+  const tone: UsageTone = level >= 90 ? "error" : level >= 80 ? "warning" : null;
+  const summary = percent === null ? t("composer.contextUnknown") : t("composer.contextUsed", { n: percent });
   const details = (
     <div className="flex flex-col gap-0.5">
+      {compacting ? <span className="text-foreground">{t("compaction.running")}</span> : null}
       <span className="text-foreground">{summary}</span>
       {tokens ? (
         <span className="text-muted-foreground tabular-nums">
@@ -1138,8 +1140,8 @@ function ContextMeter({ percent, tokens }: ContextLevel) {
   );
   return (
     <Tip label={details}>
-      <span role="img" tabIndex={0} aria-label={summary} className="inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-        <Ring percent={percent} tone={tone ?? "neutral"} />
+      <span role="img" tabIndex={0} aria-label={compacting ? `${t("compaction.running")} · ${summary}` : summary} data-compacting={compacting || undefined} className="inline-flex size-7 shrink-0 items-center justify-center rounded-full outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+        <Ring percent={level} tone={tone ?? "neutral"} className={cn(compacting && "motion-safe:animate-blink")} />
       </span>
     </Tip>
   );

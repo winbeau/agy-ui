@@ -7,10 +7,12 @@ use serde_json::Value;
 use verre_proto::rpc::SwarmActivity;
 
 use crate::{
+    context,
     tasks::{self, Task},
     transcript::{
         argument, calls_of, cut, one_line, tail_lines, text_of, transcript_path, FileCache,
     },
+    Store,
 };
 
 const TAIL_BYTES: u64 = 256 * 1024;
@@ -35,6 +37,14 @@ struct Failure {
     /// The model itself failed, which counts at once.
     model: bool,
     text: String,
+}
+
+/// Whether a member whose transcript has been still for `quiet` ms is compacting its context.
+pub(crate) fn compacting(cli_root: &Path, conversation: &str, quiet: i64, now: i64) -> bool {
+    (1000..=context::LONGEST_MS).contains(&quiet)
+        && Store::open(cli_root)
+            .compacting_since(conversation, now)
+            .is_some()
 }
 
 pub(crate) struct MemberActivity {
@@ -69,6 +79,7 @@ pub(crate) fn of_member(
         None if stuck => (Some("stuck"), Some("No recent progress")),
         None => (None, None),
     };
+    let compacting = running && command.is_none() && compacting(cli_root, conversation, quiet, now);
     Some(MemberActivity {
         working: running && !stuck,
         activity: SwarmActivity {
@@ -80,6 +91,7 @@ pub(crate) fn of_member(
             },
             issue: issue.map(str::to_owned),
             issue_text: issue_text.map(str::to_owned),
+            compacting,
             steps: digest.steps,
             updated_at,
         },
