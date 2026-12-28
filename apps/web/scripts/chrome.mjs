@@ -12,6 +12,9 @@ const browserPath = process.env.CHROME_PATH || (process.platform === "win32"
     ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     : "/usr/bin/google-chrome");
 
+/** The first start on a fresh machine can take well over ten seconds. */
+const START_TIMEOUT = 60_000;
+
 export async function waitFor(check, description, timeout = 10_000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -51,7 +54,7 @@ export async function openBrowser({ profile, flags = [] }) {
         if (error.code === "EBUSY" || error.code === "ENOENT" || error.code === "EACCES") return null;
         throw error;
       }
-    }, "Chromium");
+    }, "Chromium", START_TIMEOUT);
     socket = new WebSocket(`ws://127.0.0.1:${port}${devtools}`);
     await once(socket, "open", { signal: AbortSignal.timeout(10_000) });
   } catch (error) {
