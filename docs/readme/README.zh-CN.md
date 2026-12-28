@@ -61,7 +61,7 @@ AgyUI 是 Google Antigravity CLI 的图形界面。它启动你本机的官方 `
 
 需要一台 Apple 芯片的 Mac，以及已经登录的 [Antigravity CLI](https://antigravity.google/)。在终端里运行一次 `agy` 就能确认。
 
-1. 从[最新版本](https://github.com/winbeau/agy-ui/releases/latest)下载 **AgyUI-0.9.4.dmg**，打开后把 **AgyUI** 拖进**应用程序**。
+1. 从[最新版本](https://github.com/winbeau/agy-ui/releases/latest)下载 **AgyUI-0.9.5.dmg**，打开后把 **AgyUI** 拖进**应用程序**。
 2. 运行一次下面的命令。应用没有经过 Apple 公证，不运行的话 macOS 会拦住第一次启动：
 
    ```bash

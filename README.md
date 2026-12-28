@@ -61,7 +61,7 @@ The interface comes in light and dark and in eight languages.
 
 You need a Mac with Apple silicon and the [Antigravity CLI](https://antigravity.google/), signed in. To check, run `agy` in a terminal once.
 
-1. Download **AgyUI-0.9.4.dmg** from the [latest release](https://github.com/winbeau/agy-ui/releases/latest), open it and drag **AgyUI** into **Applications**.
+1. Download **AgyUI-0.9.5.dmg** from the [latest release](https://github.com/winbeau/agy-ui/releases/latest), open it and drag **AgyUI** into **Applications**.
 2. Run this once. The app is not notarized by Apple, so macOS blocks its first launch otherwise:
 
    ```bash
